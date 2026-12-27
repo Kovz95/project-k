@@ -117,6 +117,9 @@ Ranks; Pair Rank's judges and snapshots; In-App Channels' routing; "lists that l
 buttons (macro, rates, FINRA, RS ratings, ADV) as more of `run_now`. Each wraps a route or action that is already
 there. A delete or an overwrite still takes a yes each time.
 Under way (2026-12-26), in the session that built B6 and C, so the other one can leave it: one pull request a page.
+1. **A chart's notes** (2026-12-26): `edit_chart_note` lists a chart's notes and changes or removes one, as Charts' own
+   edit and delete do (the update sends the text, day and colour whole). A note on another chart is refused; it is
+   marked destructive, and deletes only when the person asked for that note to go.
 
 ### B. Run what the pages compute (in progress)
 
@@ -573,6 +576,30 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     which rows; with values, each shown cell's revisions (both, oldest first, for a cell revised twice), old and new,
     with the upload's time and workbook. The table's rule for finding a cell's revisions (by row, cadence and period
     end) moved as it stood from `components/FundamentalsTable.tsx` into `lib/fundamentalRevisions.ts`.
+17. **Ratings' loved / unloved quadrants** (2026-12-26): the page sorts a name's Buy% into them in its verdict backtest
+    (a name's Backtest button), so they are one more run on `run_page`, `ratings_verdict`, beside the page's other runs:
+    each state's dates and forward returns, the verdict, today's state and the analyst-follow correlation, on daily or
+    monthly bars with the modal's settings. The modal's code moved as it stood into `lib/ratingsBacktest.ts` and
+    `lib/ratingsBacktestLoad.ts`. The page's nightly screen is not part of it (its save is A3's).
+18. **Yield Correlation's dashboard** (2026-12-26): `yield_sensitivity` takes `view: "dashboard"`, one name's page as
+    `GET /api/yc/dashboard` answers it (the server computes it all): the full-period correlations and their
+    autocorrelation-adjusted significance, the newest rolling correlation, beta, curve, spread and real-rate readings
+    with where each stands in its own history, the excess return, the yields, the regime table and the regime now; with
+    `every`, the rolling 10-year lines a value a period. The page's windows, frequencies and opening choice moved as
+    they stood into `lib/ycChoices.ts`.
+19. **The yield-curve spread's technicals** (2026-12-26): the page's Spread TA tab computes them in the browser, so they
+    are one more run on `run_page`, `spread_technicals`: the spread with its RSI, MACD, Bollinger Bands and moving
+    averages, the newest reading of each and with `bars` the newest points. The tab's choices moved as they stood into
+    `lib/spreadTaChoices.ts`, its indicators into `lib/spreadTechnicals.ts`.
+20. **The Short Interest page's verdict backtest** (2026-12-26): the list hadn't named it. A name's Backtest button on
+    the page opens the same kernel as Ratings' (17), on short interest: one more run on `run_page`, `si_verdict`, with
+    the page's source switch (the workbook's or FINRA's). The modal's monthly preset and run moved as they stood into
+    `lib/siVerdict.ts`, its loading into `lib/siVerdictLoad.ts`. The page's nightly screen is not part of it (A3).
+21. **The Global Universe's own rows** (2026-12-26): the page builds its table in the browser (the rows, each one's next
+    earnings and last report, its filters and sort), so they are one more run on `run_page`, `global_universe`, with the
+    page's level filters, search, pasted tickers, Reported filter, sort and Group by headers. The page's code moved as
+    it stood into `lib/globalUniverseRows.ts`, `lib/globalUniverseChoices.ts`, `lib/earningsStatus.ts` and
+    `lib/universeGroups.ts`. Its column funnels and tag columns stay the page's.
 
 ## 5. Rules that stay
 
@@ -625,9 +652,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 183 covered, 18 partly, 28 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 243: 184 covered, 18 partly, 27 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
-| Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
+| Server routes | 272: 181 covered, 0 partly, 30 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -644,7 +671,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Any indicator's readings on a name or a ratio | ✅ `indicator_readings`, `list_indicators`, `pair_readings` |
 |  | A valuation or fundamental series as a pane | ✅ `metric_history`, `formula_series`, `metric_pair` |
 |  | A dated note on a chart | ✅ `add_chart_note` |
-|  | Change or remove a note | ☐ A4 |
+|  | Change or remove a note | ✅ `edit_chart_note` |
 |  | Create an alert from what is on the chart | ✅ `create_alerts` |
 |  | Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open | ✅ `save_chart` |
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
@@ -1012,12 +1039,12 @@ Routes:
   /api/workspaces/:id/update`
 - **A2** (4): `GET /api/screener-presets`, `POST /api/screener-presets`, `DELETE /api/screener-presets/:id`, `POST
   /api/screener-presets/:id/delete`
-- **A4** (19): `POST /api/alerts/hits/read`, `DELETE /api/annotations/:id`, `POST /api/annotations/:id/delete`,
-  `POST /api/annotations/:id/update`, `DELETE /api/daily-ranks/setups/:id`, `POST /api/finra-si/refresh`, `POST
-  /api/liquidity/adv-nightly`, `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET /api/lists/similar`,
-  `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
-  /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
-  /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
+- **A4** (16): `POST /api/alerts/hits/read`, `DELETE /api/daily-ranks/setups/:id`, `POST /api/finra-si/refresh`,
+  `POST /api/liquidity/adv-nightly`, `POST /api/lists/keep-both`, `POST /api/lists/merge`, `GET
+  /api/lists/similar`, `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST
+  /api/ranking-templates/:id/delete`, `POST /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST
+  /api/setups-log/:id/update`, `POST /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`,
+  `POST /api/yc/refresh`
 
 Actions:
 

@@ -3341,6 +3341,45 @@ export function siteWriteTools(k: Kit): void {
     return { saved: true, id: made?.id ?? null, ticker: t, date: a.date, text, notes_on_this_chart: have.length + 1, ...chartUrl(d, t) };
   }), true);
 
+  // Charts' own edit and delete of a note (ChartArea's updateAnnotation: the text, day and colour whole; its delete).
+  tool("edit_chart_note", {
+    title: "Change or remove a note on a chart",
+    description: "Change or remove one of the dated notes on a stock's chart, as editing or deleting one on Charts does. With `ticker` alone it lists that chart's notes (id, date, text, colour) and changes nothing. With `note` (an id from that list, or add_chart_note's answer) and any of `text`, `date`, `color`, it saves the note with those changed and the rest as they are. `remove: true` deletes the note for good: only when the person asked for that note to go. A note on another chart is refused.",
+    inputSchema: {
+      ticker: z.string().min(1).max(40).describe("the chart's ticker, as the note was added"),
+      note: z.number().int().min(1).optional().describe("the note's id; left out, the chart's notes are listed"),
+      text: z.string().min(1).max(500).optional(), date: DAY_ARG.optional().describe("the day it marks, YYYY-MM-DD"),
+      color: z.string().regex(/^#[0-9a-fA-F]{6}$/).optional().describe("a hex colour"),
+      remove: z.boolean().default(false).describe("delete the note (no undo)"),
+    },
+    annotations: { ...DELETES, title: "Change or remove a note on a chart" },
+  }, (async (a: { ticker: string; note?: number; text?: string; date?: string; color?: string; remove: boolean }) => {
+    const t = upper(a.ticker);
+    if (!okTicker(t)) throw new Error(`"${a.ticker}" isn't a ticker`);
+    type Note = { id: number; ticker: string; date: string; text: string; color?: string };
+    const have = ((need(await api.get(`/api/annotations?ticker=${seg(t)}`), "the chart's notes") ?? []) as Note[]).filter((n) => n.ticker === t);
+    const shown = (n: Note) => ({ id: n.id, date: n.date, text: n.text, color: n.color ?? "#f59e0b" });
+    const changes = a.text != null || a.date != null || a.color != null;
+    if (a.note == null) {
+      if (changes || a.remove) throw new Error("say which note: `note`, its id (with the ticker alone, its chart's notes are listed)");
+      return { ticker: t, notes: have.map(shown).sort((x, y) => (x.date < y.date ? -1 : x.date > y.date ? 1 : x.id - y.id)), ...chartUrl(d, t) };
+    }
+    const n = have.find((x) => x.id === a.note);
+    if (!n) throw new Error(`${t}'s chart has no note ${a.note}: ${have.length ? `its notes are ${have.map((x) => x.id).join(", ")}` : "it has none"}`);
+    if (a.remove) {
+      if (changes) throw new Error("remove the note, or change it: one of the two");
+      need(await api.post(`/api/annotations/${n.id}/delete`, {}), "deleting the note");
+      return { removed: true, ticker: t, was: shown(n), notes_on_this_chart: have.length - 1, ...chartUrl(d, t) };
+    }
+    if (!changes) throw new Error("give what to change (text, date or color), or remove: true");
+    const text = a.text == null ? n.text : a.text.trim();
+    if (!text) throw new Error("the note needs some text");
+    const was = shown(n), now = { text, date: a.date ?? was.date, color: a.color ?? was.color };
+    if (now.text === was.text && now.date === was.date && now.color === was.color) return { changed: false, ticker: t, note: was };
+    need(await api.post(`/api/annotations/${n.id}/update`, now), "saving the note");
+    return { changed: true, ticker: t, id: n.id, was, now: { id: n.id, date: now.date, text: now.text, color: now.color }, ...chartUrl(d, t) };
+  }), true);
+
   // ── A chart, saved to open (docs/mcp-full-app-plan.md A1): one of Charts' own saved charts ──
 
   /** Bar sizes, finest first: an indicator may be computed on coarser bars than the chart's, never finer. */

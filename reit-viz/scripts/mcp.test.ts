@@ -735,6 +735,21 @@ function mountSite(app: express.Express) {
     site.notes.push(note);
     res.json(note);
   });
+  // The routes' own answers: the note as saved, { ok: true }, a 404 for an id that isn't there.
+  app.post("/api/annotations/:id/update", (req, res) => {
+    kept(req);
+    const n = site.notes.find((x) => x.id === Number(req.params.id));
+    if (!n) return void res.status(404).json({ error: "Annotation not found" });
+    Object.assign(n, req.body, { updatedAt: "t2" });
+    res.json(n);
+  });
+  app.post("/api/annotations/:id/delete", (req, res) => {
+    kept(req);
+    const i = site.notes.findIndex((x) => x.id === Number(req.params.id));
+    if (i < 0) return void res.status(404).json({ error: "Annotation not found" });
+    site.notes.splice(i, 1);
+    res.json({ ok: true });
+  });
   // Charts' saved charts: the routes' own shapes (server/routes.ts "Custom Charts").
   app.get("/api/custom-charts", (_req, res) => void res.json(site.charts));
   app.post("/api/custom-charts", (req, res) => {
@@ -2734,10 +2749,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_alert", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_signal_read", "set_tag"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart, a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename or delete a list; save or change a Daily Ranks list; mark the Inbox read or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template, a new Setups log\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2747,7 +2762,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan"]);
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "edit_chart_note"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3083,6 +3098,30 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match((await run("add_chart_note", { ticker: "ZZZQ", date: "2026-12-01", text: "x" })).error!, /the site doesn't know ZZZQ/);
   assert.equal((await run("add_chart_note", { ticker: "AAA", date: "2026-12-02", text: "x", color: "#22C55E" })).error, null);
   assert.equal((posted("/api/annotations")[0] as { color: string }).color, "#22C55E");
+
+  // edit_chart_note: the chart's notes listed, Charts' own update (the note whole) and delete; another chart's refused.
+  fresh();
+  const listed = (await run("edit_chart_note", { ticker: "aaa" })).data;
+  assert.deepEqual(listed.notes.map((n: { id: number; date: string }) => [n.id, n.date]), [[1, "2026-12-01"], [3, "2026-12-02"], [2, "2026-12-18"]], "by day");
+  assert.equal(site.runs.length, 0, "a list changes nothing");
+  const moved2 = (await run("edit_chart_note", { ticker: "AAA", note: 2, date: "2026-12-19" })).data;
+  assert.deepEqual(posted("/api/annotations/2/update"), [{ text: "raised guide", date: "2026-12-19", color: "#f59e0b" }], "the text, day and colour whole, as Charts sends them");
+  assert.deepEqual([moved2.changed, moved2.was.date, moved2.now.date, moved2.now.text], [true, "2026-12-18", "2026-12-19", "raised guide"]);
+  fresh();
+  assert.deepEqual((await run("edit_chart_note", { ticker: "AAA", note: 2, date: "2026-12-19" })).data.changed, false);
+  assert.equal(site.runs.length, 0, "the same again: nothing sent");
+  assert.match((await run("edit_chart_note", { ticker: "AAA", note: 9, text: "x" })).error!, /AAA's chart has no note 9: its notes are 1, 2, 3/);
+  site.notes.push({ id: 4, ticker: "BBB", date: "2026-12-03", text: "other", color: "#f59e0b" });
+  assert.match((await run("edit_chart_note", { ticker: "AAA", note: 4, remove: true })).error!, /AAA's chart has no note 4/, "a note on another chart");
+  assert.match((await run("edit_chart_note", { ticker: "AAA", note: 2 })).error!, /give what to change/);
+  assert.match((await run("edit_chart_note", { ticker: "AAA", text: "x" })).error!, /say which note/);
+  assert.match((await run("edit_chart_note", { ticker: "AAA", note: 2, remove: true, text: "x" })).error!, /one of the two/);
+  assert.match((await run("edit_chart_note", { ticker: "AAA", note: 2, text: "   " })).error!, /needs some text/);
+  assert.equal(site.runs.length, 0, "nothing refused is sent");
+  const noteGone = (await run("edit_chart_note", { ticker: "AAA", note: 3, remove: true })).data;
+  assert.deepEqual([noteGone.removed, noteGone.was.text, noteGone.notes_on_this_chart], [true, "x", 2]);
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/annotations/3/delete"]);
+  site.notes = site.notes.filter((n) => n.id !== 4);
 
   // save_chart: the name has prices, the engine computes each indicator on the bars it is drawn on, the state is
   // built by the worker's own run from the page's defaults, and Charts' own save takes it.
