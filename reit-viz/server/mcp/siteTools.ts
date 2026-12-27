@@ -2013,16 +2013,18 @@ export function siteReadTools(k: Kit): void {
     title: "A list as an index",
     description: [
       "A saved list (or the names given) as one index, as the site's basket charts draw it: its level now, where that stands in its own history, today's weights (the largest first), the last time they were set, and which names it could price.",
-      "`list` is a saved list's name (saved_lists has them) and reads with its own weighting and rebalance; `tickers` are weighted equally. `every` adds the index's history, one value a period; `as_of` reads the holdings as they stood on an earlier day.",
+      "`list` is a saved list's name (saved_lists has them) and reads with its own weighting and rebalance; `tickers` are weighted equally. `every` adds the index's history, one value a period; `candles` its last daily candles; `as_of` reads the holdings as they stood on an earlier day.",
       "With `metric` (a name from list_metrics) it answers the members' plain average of that series instead, each name counted once whatever the list's weighting (the site's route weights a metric only by fixed weights, which a saved list doesn't carry), in the site's units: only workbook names carry one.",
     ].join(" "),
     inputSchema: {
       list: z.string().max(120).optional(), tickers: z.array(z.string()).min(1).max(1000).optional(), metric: z.string().max(80).optional(),
       as_of: DAY_ARG.optional(), every: EVERY.default("month"), lookback_years: YEARS, top: z.number().int().min(1).max(500).default(25),
+      candles: z.number().int().min(1).max(750).optional().describe("the index's last this many daily candles (open, high, low, close and volume, the members' volumes held in the index's proportions) as the site's basket charts draw them: the same index from the same route (POST /api/basket/ohlc answers it as rows). Not with `metric`"),
     },
     annotations: { ...READ_ONLY, title: "A list as an index" },
-  }, (async (a: { list?: string; tickers?: string[]; metric?: string; as_of?: string; every: "none" | "week" | "month"; lookback_years: number; top: number }, ctx: Ctx) => {
+  }, (async (a: { list?: string; tickers?: string[]; metric?: string; as_of?: string; every: "none" | "week" | "month"; lookback_years: number; top: number; candles?: number }, ctx: Ctx) => {
     if (!!a.list === !!a.tickers?.length) throw new Error("give a saved list's name or tickers, one of the two");
+    if (a.candles && a.metric?.trim()) throw new Error("`candles` are the price index's: not with `metric`");
     const wait = ctx.big ? JOB_CALL_MS : undefined;
     let name = "the names given", spec: Record<string, unknown>;
     if (a.list) {
@@ -2034,7 +2036,7 @@ export function siteReadTools(k: Kit): void {
       spec = { tickers: ((b.tickers ?? []) as string[]).map(upper), weighting: b.weighting, customWeights: b.customWeights, volLookback: b.volLookback, rebalance: b.rebalance };
     } else spec = { tickers: tickersOf(a.tickers!, 100, ctx), weighting: "equal" };
     const metric = a.metric?.trim();
-    const s = need(await api.post("/api/basket/series", { basket: spec, ...(metric ? { metric } : {}) }, wait), "the index") as { closes?: number[]; priceDates?: string[]; coverage?: Record<string, any> | null };
+    const s = need(await api.post("/api/basket/series", { basket: spec, ...(metric ? { metric } : {}) }, wait), "the index") as { closes?: number[]; opens?: number[]; highs?: number[]; lows?: number[]; volumes?: number[]; priceDates?: string[]; coverage?: Record<string, any> | null };
     const u = metric ? (await unitsOf([metric]))(metric) : 1;
     const pts: Pt[] = [];
     (s.priceDates ?? []).forEach((time, i) => { const v = s.closes?.[i]; if (typeof v === "number" && Number.isFinite(v)) pts.push({ time, value: v * u }); });
@@ -2062,6 +2064,11 @@ export function siteReadTools(k: Kit): void {
       });
     }
     if (hist) out.history = { every: a.every, dates: hist.map((p) => p.time), values: hist.map((p) => round(p.value)) };
+    if (a.candles) {
+      // The route's bars, the basket charts' candles (lib/basketOhlc reads /api/basket/ohlc, the same index as rows).
+      const days = s.priceDates ?? [], from = Math.max(0, days.length - a.candles), cut = (v: number[] | undefined) => (v ?? []).slice(from, days.length).map((x) => round(x));
+      out.candles = { dates: days.slice(from), open: cut(s.opens), high: cut(s.highs), low: cut(s.lows), close: cut(s.closes), volume: cut(s.volumes) };
+    }
     return out;
   }));
 

@@ -549,6 +549,20 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     (`TodayTab.tsx`) and the Book's position rule (`lib/bookStore.ts`, as `lib/bookPositions.ts`) moved as they stood
     into `lib/dailySizesView.ts`; run against the old code on 8,000 random lists, Books and volumes, the notes and side
     notes rendered from the old JSX.
+14. **Scatter's fit** (2026-12-26): `metric_cross_section` takes `fit` with two metrics: the page's fit of Y on X over
+    the names with both on the day, on its log axes if asked. It answers the page's line (from 3 names) with the label
+    it writes on the plot, or with `by` a line a group at a classification level (groups of 3 or more, as the page's
+    Regression choice draws them; a level the workbook doesn't use is refused with the levels it does), each name's
+    residual from the line over every name, the page's Outliers (the three furthest above, "expensive", and below,
+    "cheap", from 5 names), the mean response's band at a chosen level, and the LOESS curve with a span. The page
+    draws no path over time: `metric_history` on each of the two metrics reads a name's. The fit and its labels moved
+    as they stood from `pages/Scatter.tsx` into `lib/scatterFit.ts`; run against the old code on 30,000 random point
+    sets (zeros, negatives, ties, one X for every name, log axes, every level and switch).
+15. **A list's candles** (2026-12-26): `basket_index` takes `candles`: the index's last daily candles (open, high, low,
+    close, and the members' volumes in the index's proportions), as the basket charts draw them. `POST
+    /api/basket/ohlc`, which the charts read (`lib/basketOhlc.ts`), answers the same bars as rows that
+    `/api/basket/series`, which the tool already read, answers as arrays (both run `computeBasketIndex` on the same
+    spec), so the route is covered the same way and nothing moved.
 
 ## 5. Rules that stay
 
@@ -603,7 +617,7 @@ view only: a way of looking that an answer in words replaces.
 |---|---|
 | Things a person does on viz's pages | 241: 171 covered, 20 partly, 36 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
-| Server routes | 272: 177 covered, 0 partly, 34 to build, 41 off, 20 need none |
+| Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -992,8 +1006,7 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (4): `POST /api/basket/ohlc`, `GET /api/fundamentals/:ticker/revisions`, `GET /api/yc/dashboard`, `GET
-  /api/yc/spread-ta`
+- **C** (3): `GET /api/fundamentals/:ticker/revisions`, `GET /api/yc/dashboard`, `GET /api/yc/spread-ta`
 
 Actions:
 

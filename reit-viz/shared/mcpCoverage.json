@@ -557,7 +557,7 @@
   "GET /api/bars/status": {"is": "raw"},
   "POST /api/bars/sync": {"is": "off", "why": "data upkeep, run on its schedule or from Data Management"},
   "POST /api/basket/coverage": {"is": "same", "tools": ["basket_index"]},
-  "POST /api/basket/ohlc": {"is": "todo", "step": "C"},
+  "POST /api/basket/ohlc": {"is": "same", "tools": ["basket_index"]},
   "POST /api/basket/series": {"is": "tool", "tools": ["basket_index"]},
   "POST /api/basket/weights": {"is": "tool", "tools": ["basket_index"]},
   "GET /api/baskets": {"is": "tool", "tools": ["basket_index", "edit_list", "save_list"]},
