@@ -11,6 +11,8 @@ import {
   PAIR_RANK_DEFAULTS, PRESET_MULTIPLE, addedJudge, basisModeOf, canRunOf, confMinOf, ladderOf, pairingOf, presetPatch, presetSpecs, priceGateOf, runCfgOf, scopeOf, skippedOf,
 } from "@/lib/pairRankSettings";
 import { getJudge, WITHIN_CONF_MIN } from "@/lib/pairRank";
+import { pipeJudgeSpec } from "@/lib/pairRankJudgeBuild";
+import { STARTER_JUDGES } from "@/lib/pairRankPipe";
 import { computeClassTaxonomy } from "@/lib/classTaxonomy";
 
 // ── Browser stand-ins (the worker's) and a fake site ──
@@ -419,6 +421,13 @@ test("research-pair-rank: presets, judges and ladders as the page takes them, an
   assert.equal(comp.presetLabel, "Custom composite");
   assert.deepEqual(comp.judges.map((j: any) => [j.id, j.weight, j.sign, j.params ?? null]), [["mom", 2, -1, { l1: 21 }], ["rsi", 1, 1, null]]);
   assert.deepEqual(comp.settings.combine, { rule: "vote", minAgree: 0.5, voteTau: 0.1 });
+  // One with a builder judge (the connector's save_pair_composite `starter` / `saved`), as the page's "+ starter / my
+  // judges…" adds it: the run makes its judge from the pipe, under the judge's own name.
+  const fade = STARTER_JUDGES.find((x) => x.id === "pct8020")!;
+  const fadeSpec = pipeJudgeSpec({ ...fade.pipe, name: fade.label }, fade.sign);
+  const built = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { composite: { specs: [{ id: "mom", weight: 1, sign: 1 }, fadeSpec] } } });
+  assert.deepEqual(built.judges.map((j: any) => [j.id, j.label, j.sign]), [["mom", "Ratio momentum", 1], [fadeSpec.id, fade.label, -1]]);
+  assert.equal(built.ranked, 4);
   const lad = await run({ legs: ["UP1", "UP2", "MID", "DN1"], cfg: { ladder: { rungs: ["daily", "weekly"] } } });
   assert.equal(lad.rungCount, 2);
   assert.deepEqual(lad.settings.ladder.rungs, ["weekly", "daily"]);
