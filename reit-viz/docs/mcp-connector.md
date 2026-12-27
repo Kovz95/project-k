@@ -672,9 +672,9 @@ With `viz:write`:
       - **MA Cross** reads the configuration its Screen takes: a crossover's two lengths and types, or a price
         cross's one. The Screen's `cross` (fresh or standing) is the Screen's question alone: an entry names such
         settings (`screenOnly`), the tool refuses them and research_pages doesn't list them under Evaluate. The
-        tab's other inputs (the three-average signals' middle length, the slope, the indicator, the two legs) are
-        the page's opening values (`MA_CROSS_EVAL_DEFAULTS`, which the page's state reads), and the returns are the
-        name's own (the page's Relative basis stays the page's). Its side and wait are the Screen's `signal_side`
+        tab's other inputs (the three-average signals' lengths, the slope, the indicator, the two legs) open on the
+        page's values (`MA_CROSS_EVAL_DEFAULTS`, which the page's state reads) and are asked since B5 (below), and
+        the returns are the name's own (the page's Relative basis stays the page's). Its side and wait are the Screen's `signal_side`
         and `min_hold_bars`.
       - **Dual MA's Evaluate is a backtest**, not a record of signals: an entry says so (`trades`), the tool
         refuses a side, a target, a wait and a date range for it (the page reads every bar since 2000), and the
@@ -896,8 +896,43 @@ With `viz:write`:
       buttons read.
     - Checked on the engine: the three-average entries, the stacks, two combos, an average's slope and curvature
       turns, the price crossing it, and a rate of change against its average, each counted again from the closes.
-    - Still the page's: Screen and Evaluate on these signals, pairs, the names as one basket, a metric as the
-      input, W/D and M/D bars.
+    - Still the page's: pairs, the names as one basket, a metric as the input, W/D and M/D bars.
+  - **Those signals on Screen, a saved screen and Evaluate** (2026-12-27, B5): `research_screen`,
+    `save_research_screen` and `research_evaluate` take `signal` as `research_optimize` does.
+    - `server/mcp/maCrossSettings.ts` is what the four tools share: the settings the signals read with the page's
+      defaults and limits, which signal reads which (`MA_SHARED_READ_BY`, `MA_CONFIG_READ_BY`), the refusal of a
+      setting the signal doesn't read (`maStray`), a leg's reading (`maLegOf`), and one configuration's name
+      (`maConfigLabel`), scope (`maConfigScope`) and Evaluate inputs (`maConfigEval`).
+    - One configuration is named as the sweep names it, by the builders `lib/maSweep` itself calls, which moved
+      into `lib/maCrossDefaults` (`maTripleLabel`, `maComboLabel`, `maSlopeLabel`, `maIndicatorCrossLabel`,
+      `maLegLabel`, `maIndicatorName`, `MA_TRIPLE_PERIODS`): the nightly kind looks the configuration up by that
+      name. `lengths` is one of the sweep's eight sets ("50/100/200"), `with_price` the stack's price variant,
+      `length` an even 2 to 200 for a slope or an indicator as for a price cross.
+    - Long and short per signal: the price over all three averages or under them; the three lined up shortest on
+      top or on the bottom; a combo's legs both true or not; a slope, a curvature or the price's side up or down.
+    - `cross: fresh` is the engine's own window (the state entered, or the combo changed, within 63 bars). A slope
+      and an indicator have no fresh cross (`MA_FRESH_SIGNAL_TYPES`): the spec is still the page's, and the answer
+      says `cross: standing`.
+    - `family: all` on a Screen reads whichever of the three readings scored best on each name's own past (the
+      sweep's `bestCategory`), so the answer carries a `caution` saying two names' lines can be different readings.
+    - An indicator's row says its value and its average with a "$" (`maSignalDetailText` words every signal's
+      figures as prices, on the page's table and the Inbox card too): the Screen's `caution` says they aren't.
+    - A saved screen reopens the page on what its signal reads (`signalFamily`, `slopeLookback`, `indicatorSource`,
+      `indicatorSourcePeriod`, `legA`, `legB` and the averages' parameters): keys the page's restore reads.
+    - Evaluate hands the tab's state what the page's own does: three lengths as `evalFastPeriod`, `evalMidPeriod`
+      and `evalSlowPeriod`, `evalWithPrice`, the legs, the family, the indicator. With `family: all` a record is
+      the three readings' turns together, each bar once.
+    - **A fault of the page's, said and not changed** (`page_fault` on `research_optimize` and
+      `research_evaluate`): an indicator's slope and curvature turns are read from the ratio of its average to the
+      average `slope_lookback` bars before (`lib/maSweep` `detectSlopeCurvatureSignals`, `rocSeries`), which is the
+      wrong way round wherever that average is under nought, as a rate of change's or a momentum's often is. The
+      price-cross family, RSI and the price aren't touched, and a name's current line reads the plain difference,
+      so a Screen isn't either.
+    - Evaluate starts counting a signal's length and 5 bars in, where the sweep starts its length and 126 bars in:
+      an Evaluate can count a few early signals an Optimize of the same configuration doesn't. The page's, as it is.
+    - Checked on the real adapter and run: each name's line (side, fresh or standing) on three sets of three
+      averages, four stacks, three combos, four average lengths in each family and three indicators, and every
+      Evaluate signal on 29 configurations, counted again from the closes on simple averages.
   - **`basis: relative`** works since 2026-12-25. Until then the page's "Relative to peers" changed nothing in
     Optimize: the run loaded the peers' median and `computeForwardProfile` (`lib/forwardReturns`) never read it
     (found on production: the same numbers either way). Now the return to a horizon's end is less the peers'
