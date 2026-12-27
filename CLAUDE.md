@@ -725,7 +725,11 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     Analyzer, `scannerActiveBucket`; Fibonacci's ladder, `fibLadder`). The date ranges are the page's own (its Screen
     entry's `periods`). A page whose Evaluate isn't its Screen's configuration gives settings of its own (`own`: Gap
     Analysis, a page beside the Open gaps screen; its run is `lib/gapAnalysisRun.ts`, its defaults the pure
-    `lib/gapAnalysisDefaults.ts`), and a `detail` page can add what its run says of the names as a whole (`summary`). A page joins with one entry in `EVALUATE`; its configuration
+    `lib/gapAnalysisDefaults.ts`), and a `detail` page can add what its run says of the names as a whole (`summary`).
+    An entry can be a tab's (`valattr`, the Valuation Screener's Attribution tab: its "Study this setup", on the
+    tab's Screen settings and four of its own; the study's horizons, request and verdict are
+    `lib/attributionScreenDefaults.ts`, the tab's Load `server/alerts/adapters.ts` `attributionInputs`): it stands
+    for its hub page in the coverage list, and research_pages lists it under that page with its own `page`. A page joins with one entry in `EVALUATE`; its configuration
     is its `SCREENS` entry's (settings, refusals, name). Run the old handler's body against the module before the
     old body goes.
   - Tests: `research-run` (the real engine) and `mcp.test.ts`.

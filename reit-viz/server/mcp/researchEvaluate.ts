@@ -20,6 +20,7 @@ import { HARSI_DEFAULTS, HARSI_EVAL_DEFAULTS, harsiResample } from "@/lib/harsiD
 import { ZSCORE_DEFAULTS, Z_EVAL_DEFAULTS, Z_SCREEN_DEFAULTS, zFreqKey } from "@/lib/zscoreDefaults";
 import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/momentumDefaults";
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
+import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
@@ -82,6 +83,22 @@ const screenOf = (key: string): ScreenPage => {
 };
 
 const NOT_OFFERED = "pairs, a combined basket, a metric as the input series, the projected frequencies (W/D, M/D) and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those";
+
+/** The Attribution tab's Screen entry: its study reads the same settings, and some of its own. */
+const VALATTR = SCREENS.find((x) => x.key === "valattr")!;
+/** A study's clause as the tool takes it: a field, >= or <=, and a number. */
+export function attrClauseOf(text: string): AttrClause | null {
+  const m = /^\s*([A-Za-z]+)\s*(>=|<=)\s*(-?\d+(?:\.\d+)?)\s*$/.exec(text);
+  const field = m && ATTR_FIELDS.find((f) => f.key === m[1])?.key;
+  return m && field ? { field, op: m[2] === ">=" ? "gte" : "lte", value: Number(m[3]) } : null;
+}
+/** A condition built by hand (states, clauses or both) is the study's, in place of the preset's. */
+const attrCustom = (s: Row): boolean => (s.states as string[]).length > 0 || (s.clauses as string[]).length > 0;
+const attrCondOf = (s: Row): AttrCondition => (attrCustom(s)
+  ? { states: s.states, clauses: (s.clauses as string[]).map((x) => attrClauseOf(x)!) }
+  : ATTR_PRESETS.find((p) => p.key === s.preset)!.cond);
+/** A breakdown row's figures at the horizon and measure asked for. */
+const attrLite = (x: Row | null | undefined): Row => (x ? { with_a_return: x.n, avg_pct: sig(x.mean, 3), median_pct: sig(x.median, 3), positive_pct: sig(x.hit, 3) } : { with_a_return: 0 });
 
 export const EVALUATE: EvaluatePage[] = [
   {
@@ -369,6 +386,82 @@ export const EVALUATE: EvaluatePage[] = [
     },
     notOffered: "hourly bars, pairs and pair combos, the as-of replay, the threshold and time-to-fill curves, and the tabs narrowed to one name or one condition's bucket: the page itself has those. The gaps still open now, with their fill odds, are research_screen's (page gapfill)",
   },
+  {
+    // "Study this setup" is the Attribution tab's (a tab of the Valuation Screener, `valattr` as research_screen
+    // names it): the Screen's settings, with the condition built by hand and the study's own two.
+    key: "valattr", kind: "research-valattr-evaluate",
+    what: `The Valuation Screener's Attribution tab, "Study this setup", on workbook names: every past day a condition was met on any of the names (a preset's, or states and clauses of your own), and what the price did after. A name's price move over the window is split into the change in its multiple (re-rating) and in its estimate (revisions), which puts it in a state (${Object.values(ATTR_STATE_LABELS).map((x) => x.label).join(", ")}). Pooled: the events, each measure's forward return at each horizon (1M, 3M, 6M and the horizon asked for) beside the same measure on all days, the edge and its t by calendar month, the page's verdict at the horizon and measure asked for, the breakdowns by group and by year, and who meets the condition now. Each name: its events and what followed them. Moves and returns are log percent.`,
+    defaults: { frequency: "daily", datePreset: ATTR_SCREEN_DEFAULTS.lookback, side: "long", targetPct: 0, minHold: 0 },
+    settings: () => ({}),
+    own: {
+      frequencies: VALATTR.frequencies, periods: VALATTR.periods,
+      settings: (VALATTR.settings as z.ZodObject<z.ZodRawShape>).extend({
+        states: z.array(z.enum(ATTR_STATES as [string, ...string[]])).max(ATTR_STATES.length).default([]),
+        clauses: z.array(z.string().min(3).max(40)).max(8).default([]),
+        cooldown_bars: z.number().int().min(1).max(504).default(ATTR_STUDY_DEFAULTS.cooldown),
+        first_day_only: z.boolean().default(ATTR_STUDY_DEFAULTS.edgeOnly),
+      }).strict(),
+      doc: {
+        ...VALATTR.doc,
+        preset: `${VALATTR.doc.preset}. Left out of the study when states or clauses are given`,
+        states: `the condition's states, any of which counts: ${ATTR_STATES.join(", ")}. With clauses, both must hold`,
+        clauses: `the condition's clauses as text, all of which must hold: a field, >= or <=, and a number ("est >= 1", "multShare >= 80"). Fields: ${ATTR_FIELDS.map((f) => `${f.key} (${f.header})`).join(", ")}`,
+        cooldown_bars: "trading days after an event before the same name can make another",
+        first_day_only: "an event only on the day the condition turns true (true), or on any day it holds once the cooldown is over (false)",
+      },
+      refuse: (s) => {
+        const bad = (s.clauses as string[]).filter((x) => !attrClauseOf(x));
+        return bad.length ? `clauses: ${bad.map((x) => `"${x}"`).join(", ")} isn't a field, >= or <=, and a number. Fields: ${ATTR_FIELDS.map((f) => f.key).join(", ")}` : undefined;
+      },
+      asked: (s) => {
+        const { preset, ...rest } = VALATTR.asked(s);
+        return { ...(attrCustom(s) ? { condition: "custom", states: s.states, clauses: s.clauses } : { preset }), ...rest, cooldown_bars: s.cooldown_bars, first_day_only: s.first_day_only };
+      },
+    },
+    detail: {
+      why: "a study pools every event of the condition and reads each measure at fixed horizons",
+      // components/valuation/AttributionScreenerTab.tsx runStudy: the tab's state, what isn't asked being its default.
+      spec: ({ c, s, metas }) => ({
+        list: metas, groupField: s.group_by, basisMode: s.basis, basisPeriod: s.basis_period, windowDays: s.window_days, threshold: s.threshold, horizon: s.horizon_days, measure: s.measure,
+        lookback: c.period, cond: attrCondOf(s), cooldown: s.cooldown_bars, edgeOnly: s.first_day_only,
+      }),
+      summary: (data) => {
+        const hs = (data.horizons as number[]) ?? [], at = hs.indexOf(data.horizon);
+        const now = data.stats?.[data.measure]?.[at];
+        return {
+          names_read: data.loaded, events: data.events, names_with_events: data.names, ...(data.events ? { first_event: data.firstDate, last_event: data.lastDate } : {}),
+          horizon_days: data.horizon, measure: data.measure,
+          ...(data.verdict ? { verdict: data.verdict.label, verdict_rule: data.verdict.help } : {}),
+          ...(data.events && !now ? { no_reading: `no event has a ${data.measure} return at ${data.horizon} days: peers needs two other names given in the name's group, scope two other names given, and every measure that many days after the event` } : {}),
+          // The Stats-by-horizon table, for each measure: the events' forward return beside every tenth day's.
+          ...(data.events ? {
+            after_events: Object.fromEntries(Object.entries((data.stats as Record<string, (Row | null)[]>) ?? {}).map(([m, rows]) => [m, Object.fromEntries(hs.map((h, k) => {
+              const e = rows[k], b = data.baseline?.[m]?.[k] as Row | null;
+              return [h, e ? {
+                events: e.n, avg_pct: sig(e.mean, 3), median_pct: sig(e.median, 3), middle_half_pct: [sig(e.p25, 3), sig(e.p75, 3)], positive_pct: sig(e.hit, 3),
+                all_days_avg_pct: sig(b?.mean, 3), all_days_positive_pct: sig(b?.hit, 3), edge_pct: b ? sig(e.mean - b.mean, 3) : null, t_by_month: sig(e.tClust, 3),
+              } : null];
+            }))])),
+            // The breakdown tables, at the horizon and measure asked for.
+            by_group: ((data.byGroup as Row[]) ?? []).map((r) => ({ group: r.key, events: r.n, last_event: r.lastDate, ...attrLite(r.stat) })),
+            by_year: ((data.byYear as Row[]) ?? []).map((r) => ({ year: r.key, events: r.n, ...attrLite(r.stat) })),
+          } : {}),
+          meets_it_now: ((data.firingNow as Row[]) ?? []).map((f) => ({ ticker: f.ticker, days: f.days, ...(f.stale ? { stale: true } : {}), price_move_pct: sig(f.tot, 3), rerating_pct: sig(f.mult, 3), revisions_pct: sig(f.est, 3) })),
+        };
+      },
+      row: (r, a) => ({
+        group: r.group, basis: r.basis, bars: r.bars, from: r.from, to: r.to, events: r.n, ...(r.n ? { last_event: r.lastDate, ...attrLite(r.stat) } : {}),
+        ...(r.firing ? { meets_it_now: { days: r.firing.days, ...(r.firing.stale ? { stale: true } : {}) } } : {}),
+        ...(a.signals > 0 && r.n ? {
+          // Newest first; `after_pct` is the measure asked for, by the study's horizons in days.
+          record: ((r.log as Row[]) ?? []).slice(0, a.signals).map((e) => ({ date: e.date, state: e.state, price_move_pct: sig(e.tot, 3), rerating_pct: sig(e.mult, 3), revisions_pct: sig(e.est, 3), after_pct: Object.fromEntries(Object.entries((e.fwd as Row) ?? {}).map(([h, x]) => [h, sig(x, 3)])) })),
+          ...(r.n > Math.min(a.signals, ((r.log as Row[]) ?? []).length) ? { record_shown: Math.min(a.signals, ((r.log as Row[]) ?? []).length) } : {}),
+        } : {}),
+      }),
+      caution: "Events close together and in the same months aren't independent: read the t by month, and one condition among many tried may stand out by chance. A forward return against peers or the scope is against the other names given (peers: the others in the name's group), so a short list has few readings or none on those two, where the page reads its whole scope; abs and drift need no other name.",
+    },
+    notOffered: "the day-by-day path after an event with its band, the histogram, the By name table's sort and the triggers drawn on Charts: the page itself has those. The names that entered a state in the last five bars are research_screen's (page valattr)",
+  },
 ];
 export const EVALUATE_KEYS = EVALUATE.map((p) => p.key) as [string, ...string[]];
 
@@ -476,10 +569,10 @@ export function researchEvaluateTool(k: Kit): void {
   tool("research_evaluate", {
     title: "Research: evaluate",
     description: [
-      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how often the signal fired; at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t and the average worst move against; then the signals, newest first, each with its returns. Some pages answer their own view, with no side, target or wait: dualma a backtest, maslope an event study, universal its setups, scanner a name's buckets, fib its ladder, gapfill its gaps.",
-      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; the rest is the page's own). `side` is the way each signal is traded (the page's own unless given; a configuration's `signal_side` is the same thing), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
+      "One configuration of a Research page on the names given, signal by signal: the page's own Evaluate. For each name: how often the signal fired; at each horizon (1W to 1Y) the share that reached the target, the share that ended the right way, the average and median return, its t and the average worst move against; then the signals, newest first, with their returns. Some pages answer their own view (no side, target or wait): dualma a backtest, maslope an event study, universal its setups, scanner a name's buckets, fib its ladder, gapfill its gaps, valattr a condition's study.",
+      "`page` and `settings` name the configuration, the same one research_screen takes (research_pages lists them; defaults are the page's). `side` is the way each signal is traded (the page's own unless given; `signal_side` is the same thing), `target_return_pct` the move that counts as a hit, `min_hold_bars` the bars a new signal waits after the last.",
       "Returns are the price's own move in percent, so a short wins on a negative one. research_optimize finds the best configuration; this is one's whole record.",
-      "Up to 20 names a call (`tickers`, or a saved `list`). If it answers `running`, call again with the same arguments.",
+      "Up to 20 names a call (`tickers` or a saved `list`). If it answers `running`, call again with the same arguments.",
     ].join(" "),
     inputSchema: {
       page: z.enum(EVALUATE_KEYS), tickers: z.array(z.string()).max(200).optional(), list: z.string().max(120).optional(),

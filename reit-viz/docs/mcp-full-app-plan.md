@@ -192,9 +192,10 @@ Fractal Trendline backtest (its one Run with the sweep off, which `research_opti
 Hit-Rate (its Run's table of qualified setups, whole), the Reversion Scanner (a name's Signal Analyzer: every bucket
 of each of the four readings, with what followed it) and Fibonacci (a name's ladder: each level's touches, bounces
 and holds), and Gap Analysis (the gap study itself, pooled and name by name, on settings of its own: it is a page
-beside the Open gaps screen). Levels & Trendlines has no Evaluate of its own: its break score comes with
-`research_screen`'s rows. Left:
-- Valuation Screener: the Attribution tab's "Study this setup" (an event study of a valuation state across names).
+beside the Open gaps screen), and the Valuation Screener (its Attribution tab's "Study this setup": every past day
+a condition was met across the names, and what followed, with a condition built by hand in place of a preset's).
+Levels & Trendlines has no Evaluate of its own: its break score comes with `research_screen`'s rows. Done
+(2026-12-27): every page's Evaluate is run by a tool.
 
 **B4. Screen** (21 pages): which names meet one configuration now. The nightly adapters already run every page's
 screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's spec builder as a pure module
@@ -670,7 +671,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 243: 187 covered, 18 partly, 21 to build, 6 off, 11 need none |
+| Things a person does on viz's pages | 243: 188 covered, 18 partly, 20 to build, 6 off, 11 need none |
 | Things a person does in the alert section | 49: 36 covered, 0 partly, 3 to build, 9 off, 1 need none |
 | Server routes | 272: 189 covered, 0 partly, 17 to build, 46 off, 20 need none |
 | Alert section actions | 133: 71 covered, 0 partly, 13 to build, 47 off, 2 need none |
@@ -780,7 +781,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The verdict's track record | ✅ `run_page`, `page_runs` |
 |  | Attribution: a price move split into multiple and earnings | ✅ `run_page`, `page_runs` |
 |  | Bull and bear: your own target multiples, and the prices they give | ✅ `run_page`, `page_runs` |
-| **Valuation Screener** `/valuation-screener` `/pd-screener` `/attribution-screener` | Evaluate | ☐ B3 |
+| **Valuation Screener** `/valuation-screener` `/pd-screener` `/attribution-screener` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`pd-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Its nightly screen (`attribution-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |

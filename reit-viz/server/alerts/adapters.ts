@@ -235,20 +235,29 @@ const patternScreener: Adapter = async (spec) => {
 // The screen is a STATE per name, not an event: a hit = a name that ENTERED
 // a state within `enterDays` bars (optionally only the condition's states /
 // matching its value clauses). Identity = ticker + state + entry date.
-const attributionScreener: Adapter = async (spec) => {
-  const [{ loadBasisAligned }, { createAttrEngine }, ds, { ATTR_STATE_LABELS }] = await Promise.all([
-    import("@/lib/attribution"), import("@/lib/attributionScreen"), import("@/lib/dataService"), import("@/lib/attributionBacktest"),
-  ]);
-  const tickers = await resolveTargets(spec.targets, spec.universe);
+/** The Attribution tab's Load (components/valuation/AttributionScreenerTab.tsx loadData and pushToEngine): each
+ *  name's close, multiple and estimate on the basis asked for, tagged with its group, and the names left out
+ *  (no data for the basis, or a history no longer than the window and 20 bars). The nightly screen and the
+ *  connector's study (./research.ts) both load through it. */
+export async function attributionInputs(tickers: string[], spec: { groupField: string; basisMode: any; basisPeriod: any; windowDays: number }): Promise<{ inputs: any[]; skipped: string[] }> {
+  const { loadBasisAligned } = await import("@/lib/attribution");
   const metas = await classifiedMetas();
   const groupOf = new Map(metas.map((m: any) => [m.ticker, (m?.[spec.groupField] as string) || "—"]));
-  const inputs: any[] = [];
+  const inputs: any[] = [], skipped: string[] = [];
   for (const t of tickers) {
     try {
       const res = await loadBasisAligned(t, spec.basisMode, spec.basisPeriod);
       if (res && res.aligned.dates.length > spec.windowDays + 20) inputs.push({ ticker: t, group: groupOf.get(t) ?? "—", basis: `${res.basis} ${spec.basisPeriod}`, ...res.aligned });
-    } catch { /* skipped, as on the page */ }
+      else skipped.push(t);
+    } catch { skipped.push(t); /* skipped, as on the page */ }
   }
+  return { inputs, skipped };
+}
+
+const attributionScreener: Adapter = async (spec) => {
+  const [{ createAttrEngine }, { ATTR_STATE_LABELS }] = await Promise.all([import("@/lib/attributionScreen"), import("@/lib/attributionBacktest")]);
+  const tickers = await resolveTargets(spec.targets, spec.universe);
+  const { inputs } = await attributionInputs(tickers, spec);
   if (!inputs.length) throw new Error("no name in scope has both price and estimate data for this basis");
   let startDate = "";
   if (Number.isFinite(spec.lookbackYears)) {

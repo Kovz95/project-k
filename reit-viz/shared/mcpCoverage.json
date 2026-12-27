@@ -475,7 +475,7 @@
   "gapfill": {"label": "Gap Analysis", "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "universal": {"label": "Universal Hit-Rate", "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}},
   "stock": {"label": "Stock Screener", "screen": {"is": "tool", "tools": ["research_screen"]}},
-  "valscreen": {"label": "Valuation Screener", "evaluate": {"is": "todo", "step": "B3"}, "screen": {"is": "tool", "tools": ["research_screen"]}}
+  "valscreen": {"label": "Valuation Screener", "evaluate": {"is": "tool", "tools": ["research_evaluate"]}, "screen": {"is": "tool", "tools": ["research_screen"]}}
  },
  "nightly": {
   "alert-scanner": {"save": {"is": "tool", "tools": ["save_nightly_scan"]}},

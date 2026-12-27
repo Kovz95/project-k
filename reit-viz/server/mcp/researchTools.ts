@@ -848,7 +848,8 @@ export function researchTools(k: Kit): void {
     const key = HUB[want] ? want : screenByKey.get(want)?.hub ?? Object.entries(HUB).find(([, p]) => p.label.toLowerCase() === want)?.[0];
     if (!key) throw new Error(`no Research page "${a.page}": research_pages without a page lists them`);
     const hub = HUB[key], p = byKey.get(key), sc = screenByKey.get(key), tabs = SCREENS.filter((x) => x.hub === key);
-    const ev = EVALUATE.find((x) => x.key === key);
+    // The page's Evaluate, or a tab's (the Valuation Screener's is its Attribution tab's study): named by its own `page`.
+    const ev = EVALUATE.find((x) => x.key === key) ?? EVALUATE.find((x) => tabs.some((t) => t.key === x.key));
     const settingsOf = (x: { settings: z.ZodObject<z.ZodRawShape>; doc: Record<string, string> }) =>
       Object.fromEntries(Object.entries(x.settings.shape).map(([name, schema]) => [name, { ...settingOf(schema as z.ZodTypeAny), what: x.doc[name] }]));
     const head = {
@@ -856,7 +857,7 @@ export function researchTools(k: Kit): void {
       // Screen: one configuration, and the names firing it now.
       ...(sc ? { screen: { run_with: "research_screen", save_nightly_with: "save_research_screen", ...(tabs.length ? { page: sc.key } : {}), what: sc.what, every_run: screenEveryRun(sc), settings: settingsOf(sc), not_offered: sc.notOffered } } : {}),
       // Evaluate: the same configuration's record, signal by signal.
-      ...(ev ? { evaluate: { run_with: "research_evaluate", what: ev.what, every_run: evaluateEveryRun(ev), settings: settingsOf(evaluateSettings(ev)), not_offered: ev.notOffered } } : {}),
+      ...(ev ? { evaluate: { run_with: "research_evaluate", ...(ev.key !== key ? { page: ev.key } : {}), what: ev.what, every_run: evaluateEveryRun(ev), settings: settingsOf(evaluateSettings(ev)), not_offered: ev.notOffered } } : {}),
       // The page's other tabs that screen: each is its own `page` for research_screen.
       ...(tabs.length ? { screen_tabs: tabs.map((t) => ({ page: t.key, name: t.title, run_with: "research_screen", save_nightly_with: "save_research_screen", what: t.what, every_run: screenEveryRun(t), settings: settingsOf(t), not_offered: t.notOffered })) } : {}),
     };
