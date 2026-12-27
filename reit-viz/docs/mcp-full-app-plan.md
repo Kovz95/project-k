@@ -167,9 +167,14 @@ configuration the page's Screen takes, and how each signal is traded (side, targ
 entry in `EVALUATE` once its handler has moved to a module. Done: RSI Regime, Slow Stochastic, TVA, Oscillators,
 ROC, HARSI, Z-Score, Momentum, Combo, MA Cross, Dual MA (a trade backtest: its statistics and trades), MA Slope (an
 event study: the Deep Dive's panel for one configuration, each side's table and turns, and the conditioners) and the
-Fractal Trendline backtest (its one Run with the sweep off, which `research_optimize` already runs). Left: the
-scanner pages (Reversion Scanner, Levels, Fibonacci, Gap Analysis, Universal, Valuation Screener), whose Evaluate
-isn't a configuration's record on a name and needs a look first.
+Fractal Trendline backtest (its one Run with the sweep off, which `research_optimize` already runs), and Universal
+Hit-Rate (its Run's table of qualified setups, whole). Left, each its own shape:
+- Reversion Scanner: a name's Signal Analyzer (every bucket of each of the four readings, with what followed it);
+- Fibonacci: a name's ladder (each level's touches, bounces and holds);
+- Levels & Trendlines: a name's levels and lines with their scores;
+- Gap Analysis: the gap study itself (every gap and how often and how fast it filled, by size, by name, by what
+  came before), which is a page of its own beside the Open gaps screen;
+- Valuation Screener: the Attribution tab's "Study this setup" (an event study of a valuation state across names).
 
 **B4. Screen** (21 pages): which names meet one configuration now. The nightly adapters already run every page's
 screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's spec builder as a pure module
@@ -621,7 +626,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 173 covered, 20 partly, 34 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 174 covered, 20 partly, 33 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -896,7 +901,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ☐ B3 |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`gap-fill`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-| **Universal Hit-Rate** `/universal-screener` | Evaluate | ☐ B3 |
+| **Universal Hit-Rate** `/universal-screener` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`universal-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Live signal rank | ✅ `run_page`, `page_runs` |

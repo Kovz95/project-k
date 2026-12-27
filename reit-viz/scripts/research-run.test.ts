@@ -3946,7 +3946,7 @@ test("the MA Slope page's panel reads its pieces from the module the connector's
   assert.deepEqual(SLOPE_SIDES, ["up", "down", "curvUp", "curvDown"]);
   const e = EVALUATE.find((x) => x.key === "maslope")!;
   assert.deepEqual([e.kind, e.defaults.frequency, typeof e.study, e.trades, Object.keys(e.screenOnly ?? {})], ["research-ma-slope-evaluate", MSD.freq, "string", undefined, ["fresh_bars"]]);
-  assert.equal(EVALUATE.length, 12);
+  assert.equal(EVALUATE.findIndex((x) => x.key === "maslope"), 11);
   // The run is the deep dive on a grid of the one configuration, on the price.
   const sc = SCREENS.find((x) => x.key === "maslope")!;
   assert.deepEqual(e.settings({ frequency: "daily", period: "", side: "long", targetPct: 0, minHold: 0 }, sc.settings.parse({})),
@@ -4085,4 +4085,48 @@ test("research_evaluate, MA Slope: each side's table counted again from its turn
   // A name with too few bars is the loader's own reason or a configuration with no ranking, never a made-up table.
   const young = (await run("daily", { ma_type: "EMA", length: 10 }, ["NEW"])).row("NEW");
   assert.ok(young.none ? typeof young.why === "string" || young.why === undefined : young.insufficient === true, JSON.stringify(young).slice(0, 200));
+});
+
+test("research_evaluate, Universal Hit-Rate: the page's table whole, each setup with every horizon and its latest signals", async () => {
+  const names = ["AAA", "BBB", "T1", "T2", "SOLO"], list = names.map((t) => ({ ticker: t, name: t }));
+  const e = EVALUATE.find((x) => x.key === "universal")!, sc = SCREENS.find((x) => x.key === "universal")!;
+  assert.deepEqual([e.kind, sc.library!.kind, typeof e.table, e.trades, e.study, e.screenOnly, e.defaults.frequency], ["research-universal-sweep", "research-universal-sweep", "string", undefined, undefined, undefined, "daily"]);
+  assert.deepEqual(EVALUATE.map((x) => x.key).slice(11), ["maslope", "universal"]);
+  const run = async (frequency: string, settings: Record<string, unknown>, full: boolean) => {
+    const c: ScreenAsk = { frequency, period: "", firingFilter: "recent", firingBars: 0 };
+    const s = { ...sc.settings.parse(settings), workbook_names: names.filter((t) => t !== "T2") } as Record<string, any>;
+    const spec = JSON.parse(JSON.stringify({ ...sc.library!.spec(c, s, list), ...(full ? { full: true } : {}) }));
+    return await RESEARCH[sc.library!.kind](spec) as { rows: any[]; settings: UNI_PURE.SweepSettings };
+  };
+  const whole = await run("daily", {}, true), slim = await run("daily", {}, false);
+  // The same setups as the Screen's library, each with what the library drops.
+  const byKey = (rows: any[]) => [...rows].sort((x, y) => x.key.localeCompare(y.key));
+  assert.deepEqual(byKey(whole.rows).map((r) => r.key), byKey(slim.rows).map((r) => r.key));
+  assert.deepEqual(JSON.parse(JSON.stringify(byKey(whole.rows).map((r) => ({ ...r, allHorizons: [], recentSignalDates: [] })))), JSON.parse(JSON.stringify(byKey(slim.rows))));
+  assert.ok(whole.rows.length >= 30);
+  // Each name's rows are the page's own kernel's, whole.
+  for (const t of names) {
+    const bundle = await UNI_ENGINE.buildSingleBundle(t, Math.round(whole.settings.minYearsData * 252), []);
+    const own = bundle ? await UNI_ENGINE.evaluateBundle(bundle, whole.settings, async () => {}) : [];
+    const rest = (rows: any[]) => rows.filter((r) => r.family !== "valuation" && r.family !== "fundamental").sort((x, y) => x.key.localeCompare(y.key));
+    assert.deepEqual(JSON.parse(JSON.stringify(rest(whole.rows.filter((r) => r.subject === t)))), JSON.parse(JSON.stringify(rest(own))), `${t}: the sweep's rows, whole`);
+  }
+  let withDates = 0;
+  for (const r of whole.rows) {
+    // Every horizon of the bars, the one the setup qualified at among them with the row's own numbers.
+    assert.deepEqual(r.allHorizons.map((h: any) => h.horizon), HZ.map(([l]) => l), r.key);
+    const at = r.allHorizons.find((h: any) => h.horizon === r.horizon);
+    assert.deepEqual([at.hitRate, at.winRate, at.avgReturn, at.medianReturn, at.tStat], [r.hitRate, r.winRate, r.avgReturn, r.medianReturn, r.tStat], `${r.key}: its horizon's row`);
+    // A longer horizon has no more finished signals than a shorter one, and none has more than there were.
+    assert.ok(r.allHorizons.every((h: any, k: number) => h.count <= r.occurrences && (k === 0 || h.count <= r.allHorizons[k - 1].count)), `${r.key}: signals a horizon`);
+    // The latest counted signals: at most 20, each a bar of the name, oldest first. The last signal is the condition's
+    // newest firing, counted or inside another's cooldown, so it is never older than the newest counted one.
+    assert.ok(r.recentSignalDates.length === Math.min(20, r.occurrences) && r.recentSignalDates.every((d: string, k: number) => axis.includes(d) && (k === 0 || d > r.recentSignalDates[k - 1])), r.key);
+    if (r.recentSignalDates.length) { assert.ok(r.recentSignalDates.at(-1) <= r.lastSignalDate, `${r.key}: the newest counted is no newer than the last signal`); withDates++; }
+  }
+  assert.equal(withDates, whole.rows.length, "every setup carries its latest counted signals");
+  assert.ok(whole.rows.some((r) => r.recentSignalDates.at(-1) < r.lastSignalDate) && whole.rows.some((r) => r.recentSignalDates.at(-1) === r.lastSignalDate), "some last signals fell inside a cooldown, some were counted");
+  // Weekly bars: the weekly bars' own horizons.
+  const wk = await run("weekly", { families: ["technical"] }, true);
+  assert.ok(wk.rows.length >= 1 && wk.rows.every((r) => r.allHorizons.length === 6 && r.allHorizons.some((h: any) => h.horizon === r.horizon)));
 });
