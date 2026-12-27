@@ -84,3 +84,7 @@ export function tvaScreenSpec(a: {
     firingFilter: savedFiringFilter(a.firingFilter), firingBars: a.firingBars,
   };
 }
+
+// ── Evaluate: one configuration's record on one series ──
+/** What the Evaluate tab opens on beside the configuration. */
+export const TVA_EVAL_DEFAULTS = { side: "long" as "long" | "short", minHold: 0 };

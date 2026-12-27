@@ -106,10 +106,11 @@ import {
   type OptimizerOptions,
 } from "@/lib/slowStochSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { SLOW_STOCH_DEFAULTS, slowStochFreqKey, SLOW_STOCH_KIND_LABELS, SLOW_STOCH_SCREEN_DEFAULTS, slowStochScreenOf, slowStochScreenSpec } from "@/lib/slowStochDefaults";
+import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_EVAL_DEFAULTS, slowStochFreqKey, SLOW_STOCH_KIND_LABELS, SLOW_STOCH_SCREEN_DEFAULTS, slowStochScreenOf, slowStochScreenSpec } from "@/lib/slowStochDefaults";
 import { firingScreenSummary } from "@/lib/screenAlertDefaults";
 import { buildFiringInfo, firingMatches, type FiringInfo, type FiringFilter } from "@/lib/screenFiring";
 import { fetchTickerSeries, fetchPairSeries, fetchMetricSeries, loadSlowStochSeries, loadSlowStochHourly, slowStochFiring, slowStochRunMetric, type SeriesData } from "@/lib/slowStochEngine";
+import { slowStochEvaluateRun } from "@/lib/slowStochEvaluate";
 import { inputMetricOf, primeSignalMetric, metricHandoffSeries, closeOnlyBars } from "@/lib/signalSeries";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
@@ -265,7 +266,7 @@ export default function SlowStochOptimizer() {
   const [rankMinSignals, setRankMinSignals] = useRankMinSignals("slow-stoch-optimizer");
   const scoreWeights = useMemo(() => ({ ...(getScoreWeights as any)(rankBy), minSignals: rankMinSignals }), [rankBy, rankMinSignals]);
   const [activeTab, setActiveTab] = useState<"optimize" | "evaluate">("optimize");
-  const [evalSide, setEvalSide] = useState<"long" | "short">("long");
+  const [evalSide, setEvalSide] = useState<"long" | "short">(SLOW_STOCH_EVAL_DEFAULTS.side);
   const [evalResult, setEvalResult] = usePersistedState<any>("slowstoch:evalResult", null);
   // Plot-freshness guard: the plot-input key captured when the last Evaluate
   // STARTED (null after a persisted restore → Plot disabled until re-run).
@@ -648,72 +649,13 @@ export default function SlowStochOptimizer() {
     const evalToken = runTokenRef.current;
     setEvalPriceContext(null);
     try {
-      const globalDates = await getDates();
-      if (mode === "pair" && (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB)) { setEvaluating(false); return; }
-      const evalTickerStr = mode === "pair" ? "__PAIR__" : mode === "single" ? selectedTicker : mode === "basket" ? (basketTickers[0] ?? "") : filteredTickers[0]?.ticker ?? "";
-      if (!evalTickerStr && mode !== "basket") { setEvaluating(false); return; }
-
-      let series: SeriesData | null = null;
-      if (hourlyRun) {
-        const sym = mode === "basket" ? (basketMode === "combined" ? "" : basketTickers[0] ?? "") : mode === "pair" ? "" : evalTickerStr;
-        series = sym ? await loadSlowStochHourly(sym, dateRange, globalDates) : null;
-      } else if (runMetric) {
-        // Close-only stochastic on the metric, outcomes on price (series.priceCloses).
-        const sym = mode === "basket" ? basketTickers[0] : evalTickerStr;
-        series = sym ? await fetchMetricSeries(sym, runMetric, freqKey, globalDates, dateRange) : null;
-      } else if (mode === "pair") {
-        series = await fetchPairSeries(pairTickerA, pairTickerB, globalDates, dateRange);
-      } else if (mode === "basket") {
-        if (basketTickers.length === 0) { setEvaluating(false); return; }
-        if (basketMode === "combined") {
-          const bkt = buildBasketOhlc(basketTickers, baskets);
-          const ohlc = await getBasketOhlc(bkt, dateRange);
-          if (!ohlc || ohlc.closes.length < 252) { setEvaluating(false); return; }
-          const dmap = new Map<string, number>();
-          for (let i = 0; i < globalDates.length; i++) dmap.set(globalDates[i], i);
-          series = {
-            closes: ohlc.closes, highs: ohlc.highs, lows: ohlc.lows, volumes: ohlc.volumes,
-            priceDates: ohlc.priceDates,
-            globalIndices: ohlc.priceDates.map((d: string) => dmap.get(d) ?? -1),
-          };
-        } else {
-          series = await fetchTickerSeries(basketTickers[0], freqKey, globalDates, dateRange, priceVariantOf(inputSelection));
-        }
-      } else {
-        series = await fetchTickerSeries(evalTickerStr, freqKey, globalDates, dateRange, priceVariantOf(inputSelection));
-      }
-      if (!series) { setEvaluating(false); return; }
-      if (stochCloseOnly && !series.priceCloses) series = closeOnlyBars(series); // Stochastic (close-only) on price
-
-      const { closes, highs, lows, volumes, priceDates, globalIndices } = series;
-      const { slowK, slowD } = computeSlowStoch(closes, highs, lows, evalKLength, evalSmoothK, evalSmoothD);
-      const warmup = evalKLength + evalSmoothK + evalSmoothD + 20;
-      const direction = evalSide === "long" ? "buy" : "sell";
-      const signalIndices: number[] = [];
-      if (evalSignalKind === "kd_cross") {
-        const sigs = kdCrossSignals(slowK, slowD, warmup);
-        for (const s of sigs) if (s.direction === direction) signalIndices.push(s.index);
-      } else if (evalSignalKind === "k_threshold") {
-        const sigs = kThresholdSignals(slowK, evalOBThr, evalOSThr, warmup);
-        for (const s of sigs) if (s.direction === direction) signalIndices.push(s.index);
-      } else if (evalSignalKind === "kd_cross_in_zone") {
-        const sigs = kdCrossInZoneSignals(slowK, slowD, evalOBThr, evalOSThr, warmup);
-        for (const s of sigs) if (s.direction === direction) signalIndices.push(s.index);
-      }
-      signalIndices.sort((a, b) => a - b);
-      // Outcomes on PRICE: on a metric run the metric only decides when a signal fires.
-      const px = series.priceCloses;
-      const evalResult = evaluateSignals(px ?? closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, "3M",
-        freqKey === "weekly" || freqKey === "monthly" ? freqKey : hourlyRun ? "hourly" : null); // horizons stay calendar time on weekly / monthly / hourly bars
+      const out = await slowStochEvaluateRun({ mode, pairTickerA, pairTickerB, selectedTicker, filteredTickers, basketTickers, basketMode, baskets, inputSelection, dateRange, freqKey, hourlyRun, runMetric, stochCloseOnly,
+        evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold });
+      if (!out) return;
       if (evalToken !== runTokenRef.current) return; // Input Series switched: drop the stale result
-      setEvalResult(evalResult);
+      setEvalResult(out.result);
       setEvalRanKey(startKey);
-      setEvalPriceContext({
-        prices: px ?? closes, highs: px ?? highs, lows: px ?? lows, volumes, dates: priceDates, globalIndices, benchmarkPrices: null,
-        mode: mode === "pair" ? "pair" : "single",
-        pairLegA: mode === "pair" ? pairTickerA : undefined,
-        pairLegB: mode === "pair" ? pairTickerB : undefined,
-      });
+      setEvalPriceContext(out.priceContext);
     } finally { setEvaluating(false); }
   }, [inputSelection, mode, freqKey, hourlyRun, selectedTicker, pairTickerA, pairTickerB, filteredTickers, evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold, dateRange, basketTickers, basketMode, baskets, runMetric, stochCloseOnly]);
 

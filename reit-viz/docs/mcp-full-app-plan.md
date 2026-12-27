@@ -164,7 +164,9 @@ component (`buildBacktestResult`), so each moves first. For a condition the aler
 `condition_history` already answers this today; the plan is the page-only ones (HARSI, TVA, the combos).
 Under way (2026-12-27): `research_evaluate` (`server/mcp/researchEvaluate.ts`) takes a page, the names, the
 configuration the page's Screen takes, and how each signal is traded (side, target, wait). A page joins with one
-entry in `EVALUATE` once its handler has moved to a module. Done: RSI Regime.
+entry in `EVALUATE` once its handler has moved to a module. Done: RSI Regime, Slow Stochastic, TVA, Oscillators,
+ROC. Left: HARSI, Z-Score, Momentum, Combo and MA Cross (the same record), Dual MA (a trade backtest, so its answer
+has another shape), then MA Slope, the Fractal Trendline backtest and the scanner pages, whose Evaluate differs.
 
 **B4. Screen** (21 pages): which names meet one configuration now. The nightly adapters already run every page's
 screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's spec builder as a pure module
@@ -587,7 +589,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 159 covered, 20 partly, 48 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 163 covered, 20 partly, 44 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 177 covered, 0 partly, 34 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -806,11 +808,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`rsi-regime-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Oscillators** `/oscillators` | Optimize | ✅ `research_optimize` |
-|  | Evaluate | ☐ B3 |
+|  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`oscillators-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Slow Stochastic** `/slow-stoch-optimizer` | Optimize | ✅ `research_optimize` |
-|  | Evaluate | ☐ B3 |
+|  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **HARSI** `/harsi-optimizer` | Optimize | ✅ `research_optimize` |
@@ -820,11 +822,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | The pullback setup on a name or a pair | ✅ `harsi_setup` |
 | **TVA** `/tva-optimizer` | Optimize | ✅ `research_optimize` |
-|  | Evaluate | ☐ B3 |
+|  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **ROC** `/roc-optimizer` | Optimize | ✅ `research_optimize` |
-|  | Evaluate | ☐ B3 |
+|  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Reversion Scanner** `/scanner` | Evaluate | ☐ B3 |

@@ -9,6 +9,10 @@
 import { z } from "zod";
 import { MA_CROSS_PRESETS } from "@/lib/maCrossDefaults";
 import { RSI_EVAL_DEFAULTS, RSI_REGIME_DEFAULTS } from "@/lib/rsiRegimeDefaults";
+import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_EVAL_DEFAULTS, slowStochFreqKey } from "@/lib/slowStochDefaults";
+import { TVA_DEFAULTS, TVA_EVAL_DEFAULTS, tvaResample } from "@/lib/tvaDefaults";
+import { OSCILLATORS_DEFAULTS, OSC_EVAL_DEFAULTS, oscFreqKey } from "@/lib/oscillatorsDefaults";
+import { ROC_DEFAULTS, ROC_EVAL_DEFAULTS, rocTimeframe } from "@/lib/rocDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import { SCREENS, type ScreenPage } from "./researchScreen";
 
@@ -41,6 +45,8 @@ const screenOf = (key: string): ScreenPage => {
   return p;
 };
 
+const NOT_OFFERED = "pairs, a combined basket, a metric as the input series, the projected frequencies (W/D, M/D) and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those";
+
 export const EVALUATE: EvaluatePage[] = [
   {
     key: "rsi", kind: "research-rsi-evaluate",
@@ -48,14 +54,54 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: RSI_REGIME_DEFAULTS.frequency, datePreset: RSI_REGIME_DEFAULTS.datePreset, side: RSI_EVAL_DEFAULTS.side, targetPct: RSI_REGIME_DEFAULTS.targetReturn * 100, minHold: RSI_EVAL_DEFAULTS.minHold },
     // pages/RSIRegimeOptimizer.tsx handleEvaluate (lib/rsiRegimeEvaluate rsiEvaluateRun): the Evaluate tab's state.
     settings: (c, s) => ({ frequency: c.frequency, evalSignalMode: s.signal, evalRsiPeriod: s.rsi_period, evalOsLevel: s.oversold, evalObLevel: s.overbought, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
-    notOffered: "pairs, a combined basket, a metric as the input series, the projected frequencies (W/D, M/D) and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: NOT_OFFERED,
+  },
+  {
+    key: "slowstoch", kind: "research-slow-stoch-evaluate",
+    what: "Slow Stochastic's Evaluate: every time one signal of one configuration fired on a name on the side asked for (a buy for long, a sell for short), and what the price did after each.",
+    defaults: { frequency: SLOW_STOCH_DEFAULTS.frequency, datePreset: SLOW_STOCH_DEFAULTS.datePreset, side: SLOW_STOCH_EVAL_DEFAULTS.side, targetPct: SLOW_STOCH_DEFAULTS.targetReturn * 100, minHold: SLOW_STOCH_DEFAULTS.minHold },
+    // pages/SlowStochOptimizer.tsx handleEvaluate (lib/slowStochEvaluate slowStochEvaluateRun): the Evaluate tab's state.
+    settings: (c, s) => ({ freqKey: slowStochFreqKey(c.frequency), stochCloseOnly: s.close_only, evalSignalKind: s.signal, evalKLength: s.k_length, evalSmoothK: s.smooth_k, evalSmoothD: s.smooth_d,
+      evalOBThr: s.overbought, evalOSThr: s.oversold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+    notOffered: `hourly bars, ${NOT_OFFERED}`,
+  },
+  {
+    key: "tva", kind: "research-tva-evaluate",
+    what: "TVA's Evaluate: every time one signal of one Trend / Volume / Amplitude configuration fired on a name on the side asked for, and what the price did after each. Weekly and monthly signals are scored on the name's daily closes, as the page scores them.",
+    defaults: { frequency: TVA_DEFAULTS.frequency, datePreset: TVA_DEFAULTS.datePreset, side: TVA_EVAL_DEFAULTS.side, targetPct: TVA_DEFAULTS.targetReturn * 100, minHold: TVA_EVAL_DEFAULTS.minHold },
+    // pages/TVAOptimizer.tsx handleEvaluate (lib/tvaEvaluate tvaEvaluateRun): the Evaluate tab's state.
+    settings: (c, s) => ({ resampleMode: tvaResample(c.frequency), signalType: s.signal, length: s.length, smo: s.smoothing, mult: s.multiplier, threshold: s.threshold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+    notOffered: NOT_OFFERED,
+  },
+  {
+    key: "oscillators", kind: "research-oscillators-evaluate",
+    what: "Oscillators' Evaluate: every time one Stochastic or EWO configuration signalled on a name on the side asked for (a buy for long, a sell for short), and what the price did after each.",
+    defaults: { frequency: OSCILLATORS_DEFAULTS.frequency, datePreset: OSCILLATORS_DEFAULTS.datePreset, side: OSC_EVAL_DEFAULTS.side, targetPct: OSCILLATORS_DEFAULTS.targetReturn * 100, minHold: OSCILLATORS_DEFAULTS.minHold },
+    // pages/Oscillators.tsx runEvaluate (lib/oscillatorsEvaluate oscEvaluateRun): the Evaluate tab's state.
+    settings: (c, s) => ({ frequency: c.frequency, ht: oscFreqKey(c.frequency), closeOnlyRun: s.close_only, subMode: s.family, stochSignalMode: s.stoch_signals, stochK: s.k_period, stochSmoothK: s.smooth_k, stochSmoothD: s.smooth_d,
+      stochOS: s.oversold, stochOB: s.overbought, ewoFast: s.ewo_fast, ewoSlow: s.ewo_slow, ewoThreshPct: s.ewo_threshold_pct, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+    notOffered: `hourly bars, ${NOT_OFFERED}`,
+  },
+  {
+    key: "roc", kind: "research-roc-evaluate",
+    what: "ROC's Evaluate: every time one rate-of-change configuration signalled on a name on the side asked for (its bullish signals for long, its bearish ones for short), and what the price did after each.",
+    defaults: { frequency: ROC_DEFAULTS.frequency, datePreset: ROC_DEFAULTS.datePreset, side: ROC_EVAL_DEFAULTS.side, targetPct: ROC_DEFAULTS.targetReturn * 100, minHold: ROC_DEFAULTS.minHold },
+    // pages/ROCOptimizer.tsx runEvaluate (lib/rocEvaluate rocEvaluateRun): the Evaluate tab's state.
+    settings: (c, s) => ({ frequency: c.frequency, timeframeMode: rocTimeframe(c.frequency), signalType: s.signal, period: s.roc_period, slowPeriod: s.slow_period, threshold: s.threshold_pct / 100, slopeLookback: s.slope_lookback,
+      evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+    notOffered: `hourly bars, ${NOT_OFFERED}`,
   },
 ];
 export const EVALUATE_KEYS = EVALUATE.map((p) => p.key) as [string, ...string[]];
 
+/** The bars a page's Evaluate can be asked for: the page's own, of the three this tool reads. */
+const offeredOf = (p: EvaluatePage): readonly string[] => { const own: readonly string[] | undefined = screenOf(p.key).frequencies; return own ? FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES; };
+/** A page whose Screen already takes `min_hold_bars` has one wait for both (the page's one Min Hold). */
+const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (screenOf(p.key).settings as z.ZodObject<z.ZodRawShape>).shape;
+
 /** What a page's entry says of itself, for research_pages. */
 export const evaluateEveryRun = (p: EvaluatePage) => ({
-  frequency: p.defaults.frequency, frequencies: screenOf(p.key).frequencies ?? FREQUENCIES, period: p.defaults.datePreset, periods: PERIODS,
+  frequency: p.defaults.frequency, frequencies: offeredOf(p), period: p.defaults.datePreset, periods: PERIODS,
   side: p.defaults.side, target_return_pct: p.defaults.targetPct, min_hold_bars: p.defaults.minHold,
 });
 export const evaluateSettings = (p: EvaluatePage) => screenOf(p.key);
@@ -93,7 +139,10 @@ export function researchEvaluateTool(k: Kit): void {
     if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
     // The configuration is the page's Screen's: its settings, its refusals, its name.
     const sc = screenOf(p.key);
-    const parsed = sc.settings.safeParse(a.settings ?? {});
+    // The page's one Min Hold: where its Screen takes it as a setting, either word sets it.
+    const hold = ownHold(p);
+    if (hold && a.min_hold_bars != null && a.settings?.min_hold_bars != null && a.settings.min_hold_bars !== a.min_hold_bars) throw new Error(`${a.page} has one wait, and min_hold_bars was given twice with two values: give it once`);
+    const parsed = sc.settings.safeParse({ ...(a.settings ?? {}), ...(hold && a.min_hold_bars != null ? { min_hold_bars: a.min_hold_bars } : {}) });
     if (!parsed.success) {
       const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `no setting ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
       throw new Error(`${a.page}'s settings: ${why}. Its settings are ${Object.keys(sc.settings.shape).join(", ")} (research_pages page: "${a.page}")`);
@@ -101,10 +150,10 @@ export function researchEvaluateTool(k: Kit): void {
     const s = parsed.data as Row;
     const no = sc.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
-    const offered: readonly string[] = sc.frequencies ?? FREQUENCIES;
+    const offered = offeredOf(p);
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
     const D = p.defaults;
-    const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: a.min_hold_bars ?? D.minHold };
+    const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 20, ctx);
     const book = new Map((await k.workbook(k.api)).map((n) => [k.upper(n.ticker), n]));
     const metas = names.map((t) => ({ ticker: t, name: book.get(t)?.name ?? t }));
@@ -132,7 +181,9 @@ export function researchEvaluateTool(k: Kit): void {
           } : {}),
         };
       }),
-      ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
+      ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
+      // The page's own note where it wrote one in place of a record.
+      ...(rows.some((r) => r.why) ? { not_evaluated: rows.filter((r) => r.why).map((r) => ({ ticker: r.ticker, why: r.why })) } : {}),
       caution: "One configuration's past on each name: a handful of signals proves little, and a configuration picked for its record flatters itself.",
     };
   }));
