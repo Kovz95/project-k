@@ -22,7 +22,7 @@ import { normalizeBlob } from "@/lib/rankingsModel";
 import { normalizeRunsBlob } from "@/lib/vsModels";
 import { planeBacktest, PLANE_BT_Q, type PlaneBacktestData } from "@/lib/planeBacktest";
 import { appendLog, diffBook, normalizeLog, normalizeSnapshots, seedLog, sortSnapshots, type BookLogEntry, type HistBook, type HistPosition } from "@/lib/bookHistory";
-import { TAG_KEY_RE, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
+import { TAG_KEY_RE, isSystemTagColumn, tagKeyIndex, tagKeysBy } from "@/lib/tickerTagsCore";
 import { TREND_TEMPLATE_DEFAULTS, type TrendFrame, type TrendTemplateParams } from "@/lib/trendTemplate";
 import { getMaLines, MA_KEYS } from "@/lib/maLines";
 import { PRICE_METRIC } from "@/lib/chartViewLayout";
@@ -3356,6 +3356,44 @@ export function siteWriteTools(k: Kit): void {
       ...(value && clear.length ? { cleared_other_spellings: clear } : {}), ...(unchanged.length ? { unchanged } : {}), ...(refused.length ? { not_a_key_the_site_takes: refused } : {}),
       names_with_this_tag_now: Object.keys(held).length,
     };
+  }), true);
+
+  tool("set_tag_column", {
+    title: "Rename or delete a tag column",
+    description: "Rename one of your tag columns, or delete it with every name's value in it, as the column's own menu on the Universe page does (`column`: its name, from tags). A deleted column's values go on both Universe tabs, and a filter on it stops applying; the site keeps a copy of the file before it deletes. Only when the person asked for that column to go. The Book column is built from the Book and can't be renamed or deleted. set_tag puts values on names.",
+    inputSchema: {
+      column: z.string().min(1).max(40),
+      rename_to: z.string().min(1).max(40).optional(),
+      delete: z.boolean().default(false),
+    },
+    annotations: { ...DELETES, title: "Rename or delete a tag column" },
+  }, (async (a: { column: string; rename_to?: string; delete: boolean }) => {
+    // lib/tickerTags clean(), as set_tag reads it.
+    const clean = (v: string, max: number) => v.replace(/[\u0000-\u001f]/g, " ").replace(/\s+/g, " ").trim().slice(0, max);
+    if (a.delete && a.rename_to !== undefined) throw new Error("rename or delete, one of the two");
+    if (!a.delete && a.rename_to === undefined) throw new Error("give `rename_to`, or `delete: true`");
+    const store = need(await api.get("/api/ticker-labels"), "the tags") as { columns?: { id: string; name: string }[]; values?: Record<string, Record<string, string>> };
+    const cols = store.columns ?? [];
+    const col = cols.find((c) => same(c.name, a.column));
+    if (!col) {
+      if (same(a.column, "Book")) throw new Error("the Book column is built from the Book: it can't be renamed or deleted");
+      throw new Error(`no tag column "${a.column}" (there are: ${cols.map((c) => c.name).join(", ") || "none"})`);
+    }
+    // The page's own guard (lib/tickerTags renameTagColumn / deleteTagColumn): a built-in column is left alone.
+    if (isSystemTagColumn(col.id)) throw new Error(`"${col.name}" is built in: it can't be renamed or deleted`);
+    const names = Object.keys(store.values?.[col.id] ?? {}).length;
+    if (a.delete) {
+      need(await api.post(`/api/ticker-labels/columns/${encodeURIComponent(col.id)}/delete`, {}), "deleting the column");
+      return { deleted: true, column: col.name, names_that_lost_their_value: names };
+    }
+    const to = clean(a.rename_to!, 40);
+    if (!to) throw new Error("the new name is empty");
+    if (same(to, "Book")) throw new Error("Book is the built-in column's name");
+    if (to === col.name) return { changed: false, column: col.name };
+    const twin = cols.find((c) => c.id !== col.id && same(c.name, to));
+    if (twin) throw new Error(`another tag column is called "${twin.name}"`);
+    need(await api.post(`/api/ticker-labels/columns/${encodeURIComponent(col.id)}`, { name: to }), "renaming the column");
+    return { renamed: true, was: col.name, now: to, names };
   }), true);
 
   const CLASS_FIELDS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;

@@ -732,6 +732,19 @@ function mountSite(app: express.Express) {
   // Batch 5's writes, each kept as the route keeps it; what was posted goes to site.runs.
   const kept = (req: express.Request) => site.runs.push({ path: req.path, body: req.body });
   app.post("/api/ticker-labels/columns", (req, res) => { kept(req); site.tags.columns.push({ id: req.body.id, name: req.body.name, createdAt: 3 }); res.json(site.tags); });
+  app.post("/api/ticker-labels/columns/:id", (req, res) => {
+    kept(req);
+    const col = site.tags.columns.find((c) => c.id === req.params.id);
+    if (!col) return void res.status(404).json({ error: "No such tag column" });
+    col.name = req.body.name;
+    res.json(site.tags);
+  });
+  app.post("/api/ticker-labels/columns/:id/delete", (req, res) => {
+    kept(req);
+    site.tags.columns = site.tags.columns.filter((c) => c.id !== req.params.id);
+    delete site.tags.values[req.params.id];
+    res.json(site.tags);
+  });
   app.post("/api/ticker-labels/values/_bulk", (req, res) => {
     kept(req);
     const col = (site.tags.values[req.body.column] ??= {});
@@ -2777,10 +2790,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_nightly_scan", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name, a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book, a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2790,7 +2803,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "merge_lists"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "merge_lists", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3092,6 +3105,25 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([madeCol.name, themed], ["Sleeve", { column: "Sleeve", column_made: true, value: "ai", tagged: ["AAA"], names_with_this_tag_now: 1 }]);
   assert.match((await run("set_tag", { column: "Nope", value: "", tickers: ["AAA"], create_column: true })).error!, /nothing to clear/);
   assert.match((await run("set_tag", { column: "book", value: "long", tickers: ["AAA"], create_column: true })).error!, /the Book column is built from the Book itself/);
+
+  // set_tag_column: the column menu's Rename and Delete, each by the column's id.
+  fresh();
+  site.tags.columns.push({ id: "sys-built", name: "Built", createdAt: 9 });
+  assert.match((await run("set_tag_column", { column: "Theme" })).error!, /give `rename_to`, or `delete: true`/);
+  assert.match((await run("set_tag_column", { column: "Theme", rename_to: "x", delete: true })).error!, /one of the two/);
+  assert.match((await run("set_tag_column", { column: "Nope", delete: true })).error!, /no tag column "Nope" \(there are: Theme, Notes, Sleeve, Built\)/);
+  assert.match((await run("set_tag_column", { column: "book", delete: true })).error!, /the Book column is built from the Book/);
+  assert.match((await run("set_tag_column", { column: "Built", rename_to: "Mine" })).error!, /"Built" is built in/);
+  assert.match((await run("set_tag_column", { column: "Theme", rename_to: "notes" })).error!, /another tag column is called "Notes"/);
+  assert.match((await run("set_tag_column", { column: "Theme", rename_to: "  " })).error!, /the new name is empty/);
+  assert.deepEqual((await run("set_tag_column", { column: "theme", rename_to: "Theme" })).data, { changed: false, column: "Theme" });
+  assert.equal(site.runs.length, 0, "nothing refused or unchanged is sent");
+  assert.deepEqual((await run("set_tag_column", { column: "theme", rename_to: " Core   theme " })).data, { renamed: true, was: "Theme", now: "Core theme", names: 3 });
+  assert.deepEqual(site.runs, [{ path: "/api/ticker-labels/columns/c_theme", body: { name: "Core theme" } }], "the page's rename");
+  fresh();
+  assert.deepEqual((await run("set_tag_column", { column: "notes", delete: true })).data, { deleted: true, column: "Notes", names_that_lost_their_value: 1 });
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/ticker-labels/columns/c_gone/delete"], "the page's delete");
+  assert.deepEqual(site.tags.columns.map((c) => c.name), ["Core theme", "Sleeve", "Built"]);
   site.tags = tagsBefore;
   site.universeExtra = [];
 
