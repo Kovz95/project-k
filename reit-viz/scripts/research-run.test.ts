@@ -4647,3 +4647,207 @@ test("research_evaluate, the Attribution tab's study: every event found again fr
   assert.deepEqual([none.loaded, none.events, none.rows.map((r: any) => [r.ticker, r.none])], [0, 0, [["GONE", true], ["GONE2", true]]]);
   assert.equal(ATTR_ST.length, 6);
 });
+
+// ── MA Cross, widened (B5): the page's other five signals on Optimize ──
+import { MA_BEAR_CATEGORIES, MA_BULL_CATEGORIES, MA_CROSS_LIMITS, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_TYPES } from "@/lib/maCrossDefaults";
+import { CROSSOVER_DEFS, PRICE_CROSS_DEFS, COMBO_DEFS, TRIPLE_DEFS, TRIPLE_PERIODS, SLOPE_SIGNAL_META, FAMILY_SIGNALS, legLabel, type ComboLeg } from "@/lib/maSweep";
+import { OPTIMIZE as OPT, maLegOf, maLegText } from "../server/mcp/researchTools";
+
+test("MA Cross's signals, families, sides and limits are one module the page and the connector read", () => {
+  const page = fs.readFileSync("client/src/pages/MACrossoverOptimizer.tsx", "utf8");
+  for (const line of ["{MA_SIGNAL_TYPES.map((t) => (", "{MA_SIGNAL_FAMILIES.map((t) => (", "const BULL_CATEGORIES = MA_BULL_CATEGORIES;", "const BEAR_CATEGORIES = MA_BEAR_CATEGORIES;"]) assert.ok(page.includes(line), line);
+  assert.ok(!/\["crossover", "price_cross", "triple_price"|\["death_cross", "price_below"/.test(page), "the page keeps no second copy");
+  assert.deepEqual([[...MA_SIGNAL_TYPES], [...MA_SIGNAL_FAMILIES], [...MA_INDICATOR_SOURCES]],
+    [["crossover", "price_cross", "triple_price", "ma_stack", "combo", "slope_curvature", "indicator_cross"], ["price_cross", "slope", "curvature", "all"], ["roc", "rsi", "momentum", "price"]]);
+  // The families are the sweep's, and the Source menu's options the list's.
+  assert.deepEqual(Object.keys(FAMILY_SIGNALS), [...MA_SIGNAL_FAMILIES]);
+  for (const src of MA_INDICATOR_SOURCES) assert.ok(page.includes(`<option value="${src}">`), `the Source menu offers ${src}`);
+  // Every side the sweep makes is a long one or a short one, and a slope signal's own direction says the same.
+  const sides = [...Object.keys(CROSSOVER_DEFS), ...Object.keys(PRICE_CROSS_DEFS), ...Object.keys(COMBO_DEFS), ...Object.keys(TRIPLE_DEFS), ...Object.keys(SLOPE_SIGNAL_META)];
+  assert.deepEqual([...new Set(sides)].sort(), [...MA_BULL_CATEGORIES, ...MA_BEAR_CATEGORIES].sort());
+  for (const [k, v] of Object.entries(SLOPE_SIGNAL_META)) assert.equal(MA_BEAR_CATEGORIES.includes(k), v.direction === "sell", k);
+  // The limits are the page's inputs'.
+  const lim = (testid: string) => { const at = page.indexOf(`data-testid="${testid}"`), tag = page.slice(page.lastIndexOf("<input", at), page.indexOf("/>", at)); return [Number(/min=\{?"?([\d.]+)/.exec(tag)![1]), Number(/max=\{?"?([\d.]+)/.exec(tag)![1])]; };
+  assert.deepEqual([lim("slope-lookback"), lim("indicator-source-period"), lim("frama-fc"), lim("frama-sc"), lim("t3-vf"), lim("alma-offset"), lim("alma-sigma")],
+    [[...MA_CROSS_LIMITS.slopeLookback], [...MA_CROSS_LIMITS.indicatorPeriod], [...MA_CROSS_LIMITS.framaFC], [...MA_CROSS_LIMITS.framaSC], [...MA_CROSS_LIMITS.t3Vf], [...MA_CROSS_LIMITS.almaOffset], [...MA_CROSS_LIMITS.almaSigma]]);
+  assert.ok(page.includes('min="2" max="400" step="1" data-testid={tid("fast")}') && page.includes('min="2" max="400" step="1" data-testid={tid("slow")}'));
+  assert.deepEqual([...MA_CROSS_LIMITS.legPeriod], [2, 400]);
+  // A combo leg in the tool's words is the page's own label for it, both ways, for every type and both kinds.
+  let legs = 0;
+  for (const maType of MA_TYPES) for (const slow of MA_TYPES) for (const polarity of ["above", "below"] as const) for (const [fast, slowP] of [[2, 5], [50, 200], [400, 400], [35, 350]]) {
+    const ma: ComboLeg = { kind: "ma_cross", maType, ...(slow !== maType ? { slowMaType: slow } : {}), fastPeriod: fast, slowPeriod: slowP, polarity };
+    const px: ComboLeg = { kind: "price_cross", maType, fastPeriod: fast, slowPeriod: D.legA.slowPeriod, polarity };
+    for (const leg of [ma, px]) { assert.deepEqual(maLegOf(legLabel(leg)), leg, legLabel(leg)); assert.equal(maLegText(leg as never), legLabel(leg)); legs++; }
+  }
+  assert.ok(legs > 2000);
+  // (A leg's type is read by its name's start: no type's name starts another's.)
+  for (const t of MA_TYPES) for (const u of MA_TYPES) assert.ok(t === u || !u.startsWith(t), `${t} and ${u}`);
+  assert.deepEqual([maLegOf(legLabel(D.legA)), maLegOf(legLabel(D.legB)), maLegOf(" px<EMA20 "), maLegOf("T350 > SLSMA200")],
+    [D.legA, D.legB, { kind: "price_cross", maType: "EMA", fastPeriod: 20, slowPeriod: 200, polarity: "below" }, { kind: "ma_cross", maType: "T3", slowMaType: "SLSMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" }]);
+  for (const bad of ["SMA1 > SMA5", "SMA401 > SMA5", "SMA50 = SMA200", "ZMA50 > SMA200", "Px > Px", "SMA50 > Px", "SMA50", "Px > SMA", "Px > SMA5.5", ""]) assert.equal(maLegOf(bad), null, bad);
+  // The tool's entry: every signal, the settings each reads, the three-average sets counted in its words.
+  const p = OPT[0];
+  assert.deepEqual([p.key, Object.keys(p.settings.shape), (p.settings.shape.signal as any)._def.innerType.options, p.sweeps.includes(`${TRIPLE_PERIODS.length} sets of lengths`)],
+    ["macross", ["signal", "ma_types", "min_hold_bars", "basis", "peers_by", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma"], [...MA_SIGNAL_TYPES], true]);
+  const dflt = p.settings.parse({}) as Record<string, unknown>;
+  assert.deepEqual(dflt, { signal: "crossover", ma_types: "all", min_hold_bars: 0, basis: "absolute", peers_by: "subsector", family: "slope", slope_lookback: 5, indicator: "roc", indicator_period: 12,
+    leg_a: "Px > SMA50", leg_b: "SMA50 > SMA200", frama_fc: 1, frama_sc: 198, t3_vf: 0.7, alma_offset: 0.85, alma_sigma: 6 });
+  // Asked of nothing, the spec is the page's own state.
+  assert.deepEqual(p.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, dflt).settings, settingsFor({ scopeTypes: [...MA_TYPES] }));
+});
+
+test("research-ma-cross, the other signals: three averages, a stack and a two-leg combo, each signal counted again from the closes", async () => {
+  const eng = await import("@/lib/maCrossEngine"), ds = await import("@/lib/dataService");
+  const p = OPT[0];
+  const go = async (settings: Record<string, unknown>, ticker = "AAA", top = 50) => {
+    const s = p.settings.parse(settings) as Record<string, unknown>;
+    assert.equal(p.refuse?.(s as never), undefined, JSON.stringify(settings));
+    const spec = JSON.parse(JSON.stringify(p.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, s as never)));
+    return (await run({ ...spec, list: [{ ticker, name: ticker }], datePreset: "10y", top })).rows[0];
+  };
+  // The closes the run reads: the name's own, over the ten years.
+  const px = (await eng.fetchTickerPriceData("AAA", await ds.getDates(), createDateRangeFromPreset("10y")))!.closes, n = px.length;
+  const sma = (len: number) => px.map((_, i) => (i < len - 1 ? null : px.slice(i - len + 1, i + 1).reduce((a, b) => a + b, 0) / len));
+  const BURN = 126;
+  // Three averages: an entry is the bar the state turns bullish or bearish, from the longest average's length and 126 bars on.
+  const count3 = (trip: number[], state: (i: number, a: number, b: number, c: number) => number, minHold = 0) => {
+    const [A, B, C] = trip.map(sma);
+    let prev: number | null = null, bull = 0, bear = 0, holdUntil = -1;
+    for (let i = trip[2] + BURN; i < n; i++) {
+      if (A[i] == null || B[i] == null || C[i] == null) continue;
+      const st = state(i, A[i]!, B[i]!, C[i]!);
+      if (prev !== null && st !== prev && st !== 0 && i >= holdUntil) { if (st === 1) bull++; else bear++; if (minHold > 0) holdUntil = i + minHold; }
+      prev = st;
+    }
+    return [bull, bear];
+  };
+  const triple = await go({ signal: "triple_price", ma_types: "SMA" });
+  assert.deepEqual([triple.swept, triple.configs.length, triple.configs.map((c: any) => c.label).sort()], [TRIPLE_PERIODS.length, TRIPLE_PERIODS.length, TRIPLE_PERIODS.map((t) => `Px vs SMA ${t.join("/")}`).sort()]);
+  let counted = 0;
+  for (const trip of TRIPLE_PERIODS) {
+    const c = triple.configs.find((x: any) => x.label === `Px vs SMA ${trip.join("/")}`);
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.label, x.direction, x.signals]),
+      (([bull, bear]) => [["px3_bull", "Price > 3 MAs", "buy", bull], ["px3_bear", "Price < 3 MAs", "sell", bear]])(count3(trip, (i, a, b, c2) => (px[i] > Math.max(a, b, c2) ? 1 : px[i] < Math.min(a, b, c2) ? -1 : 0))), c.label);
+    counted += c.sides[0].signals + c.sides[1].signals;
+    assert.equal(typeof c.now, "string");
+  }
+  assert.ok(counted > 400, `${counted} entries counted again`);
+  // A stack: the three in order, and with the price beyond them too.
+  const stack = await go({ signal: "ma_stack", ma_types: "SMA" });
+  assert.equal(stack.swept, TRIPLE_PERIODS.length * 2);
+  for (const trip of TRIPLE_PERIODS) for (const withPrice of [false, true]) {
+    const c = stack.configs.find((x: any) => x.label === `SMA ${trip.join("/")} stack${withPrice ? " +Px" : ""}`);
+    const [bull, bear] = count3(trip, (i, a, b, c2) => (a > b && b > c2 ? (!withPrice || px[i] > Math.max(a, b, c2) ? 1 : 0) : a < b && b < c2 ? (!withPrice || px[i] < Math.min(a, b, c2) ? -1 : 0) : 0));
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.direction, x.signals]), [["stack_bull", "buy", bull], ["stack_bear", "sell", bear]], c.label);
+  }
+  // A wait after a signal thins them, by the same count.
+  const held = await go({ signal: "triple_price", ma_types: "SMA", min_hold_bars: 30 }), trip0 = TRIPLE_PERIODS[0];
+  const [hb, hs] = count3(trip0, (i, a, b, c2) => (px[i] > Math.max(a, b, c2) ? 1 : px[i] < Math.min(a, b, c2) ? -1 : 0), 30), [fb, fs2] = count3(trip0, (i, a, b, c2) => (px[i] > Math.max(a, b, c2) ? 1 : px[i] < Math.min(a, b, c2) ? -1 : 0));
+  assert.deepEqual(held.configs.find((x: any) => x.label === `Px vs SMA ${trip0.join("/")}`).sides.map((x: any) => x.signals), [hb, hs]);
+  assert.ok(hb + hs < fb + fs2, "fewer with a wait");
+  // Every type: a set of lengths for each.
+  assert.equal((await go({ signal: "triple_price" }, "AAA", 1)).swept, TRIPLE_PERIODS.length * MA_TYPES.length);
+
+  // A combo: on while both legs hold; its bull side is the bar it turns on, its bear side the bar it turns off.
+  const combo = async (legA: string, legB: string, on: (i: number) => boolean | null, start: number) => {
+    const r = await go({ signal: "combo", leg_a: legA, leg_b: legB });
+    let prev: boolean | null = null, bull = 0, bear = 0;
+    for (let i = start; i < n; i++) { const now = on(i); if (now === null) continue; if (prev !== null && now !== prev) { if (now) bull++; else bear++; } prev = now; }
+    assert.deepEqual([r.swept, r.configs.length, r.configs[0].label, r.configs[0].sides.map((x: any) => [x.side, x.label, x.direction, x.signals])],
+      [1, 1, `${legA} ∧ ${legB}`, [["combo_bull", "Combo Bull", "buy", bull], ["combo_bear", "Combo Bear", "sell", bear]]], `${legA} and ${legB}`);
+    return bull + bear;
+  };
+  // A leg's burn-in: its longest length × 1.25 and its square root, then the length's own 126 bars.
+  const burn = (len: number) => Math.ceil(len * 1.25) + Math.ceil(Math.sqrt(len)) + BURN;
+  const s20 = sma(20), s50 = sma(50), s100 = sma(100), s200 = sma(200);
+  const both = await combo("Px > SMA50", "SMA50 > SMA200", (i) => (s50[i] == null || s200[i] == null ? null : px[i] > s50[i]! && s50[i]! > s200[i]!), burn(200));
+  const other = await combo("Px < SMA20", "SMA50 < SMA100", (i) => (s20[i] == null || s50[i] == null || s100[i] == null ? null : !(px[i] > s20[i]!) && !(s50[i]! > s100[i]!)), burn(100));
+  assert.ok(both > 10 && other > 10 && both !== other, `${both} and ${other} turns counted again`);
+  // What a signal doesn't read is refused, not dropped; a leg the page couldn't write is refused with how to write one.
+  const no = (settings: Record<string, unknown>) => p.refuse?.(p.settings.parse(settings) as never);
+  assert.match(no({ signal: "crossover", family: "all" })!, /^family: not read by crossover \(family is slope_curvature and indicator_cross's\)/);
+  assert.match(no({ signal: "slope_curvature", indicator: "rsi", leg_a: "Px > EMA20" })!, /^indicator, leg_a: not read by slope_curvature/);
+  assert.match(no({ signal: "combo", ma_types: "EMA" })!, /ma_types isn't read by combo/);
+  assert.match(no({ signal: "combo", leg_b: "SMA50 over SMA200" })!, /^leg_b: write a leg as the page does, "Px > SMA50" or "SMA50 > SMA200"/);
+  assert.match(no({ peers_by: "sector" })!, /peers_by is read on the relative basis/);
+  assert.deepEqual([no({ signal: "indicator_cross", indicator: "rsi", family: "all", slope_lookback: 9 }), no({ basis: "relative", peers_by: "sector" }), no({ signal: "combo" }), no({ frama_fc: 4, alma_sigma: 3 })], [undefined, undefined, undefined, undefined]);
+});
+
+test("research-ma-cross, an average's own turns and an indicator against its average: each turn counted again, and what was asked reaching the sweep", async () => {
+  const eng = await import("@/lib/maCrossEngine"), ds = await import("@/lib/dataService");
+  const p = OPT[0];
+  const go = async (settings: Record<string, unknown>, top = 50) => {
+    const s = p.settings.parse(settings) as Record<string, unknown>;
+    assert.equal(p.refuse?.(s as never), undefined, JSON.stringify(settings));
+    const spec = JSON.parse(JSON.stringify(p.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, s as never)));
+    return (await run({ ...spec, list: [{ ticker: "AAA", name: "AAA" }], datePreset: "10y", top })).rows[0];
+  };
+  const px = (await eng.fetchTickerPriceData("AAA", await ds.getDates(), createDateRangeFromPreset("10y")))!.closes, n = px.length;
+  const sma = (len: number) => px.map((_, i) => (i < len - 1 ? null : px.slice(i - len + 1, i + 1).reduce((a, b) => a + b, 0) / len));
+  // A turn: the reading goes from at or under nought to over it (up), or from at or over it to under (down).
+  const turns = (xs: number[], from: number) => {
+    let prev = NaN, up = 0, down = 0;
+    for (let i = 0; i < xs.length; i++) { const v = xs[i]; if (!Number.isFinite(v)) continue; if (Number.isFinite(prev) && i >= from) { if (prev <= 0 && v > 0) up++; if (prev >= 0 && v < 0) down++; } prev = v; }
+    return [up, down];
+  };
+  const slopeOf = (ma: (number | null)[], look: number) => ma.map((v, i) => (i < look || v == null || ma[i - look] == null ? NaN : v / ma[i - look]! - 1));
+  const curveOf = (slope: number[]) => slope.map((v, i) => (i < 1 || !Number.isFinite(v) || !Number.isFinite(slope[i - 1]) ? NaN : v - slope[i - 1]));
+  const crosses = (ma: (number | null)[], from: number) => {
+    let prev: boolean | null = null, up = 0, down = 0;
+    for (let i = from; i < n; i++) { if (ma[i] == null) continue; const above: boolean = px[i] > ma[i]! ? true : px[i] < ma[i]! ? false : prev ?? true; if (prev !== null && above !== prev) { if (above) up++; else down++; } prev = above; }
+    return [up, down];
+  };
+  const lenOf = (label: string) => Number(/\((\d+)\)/.exec(label)![1]);
+  // The slope's turns, over the page's five bars and over twelve.
+  for (const look of [5, 12]) {
+    const r = await go({ signal: "slope_curvature", ma_types: "SMA", slope_lookback: look });
+    assert.deepEqual([r.swept, r.configs.length], [100, 50]);
+    for (const c of r.configs) {
+      assert.match(c.label, /^SMA\(\d+\) Slope$/);
+      const len = lenOf(c.label), [up, down] = turns(slopeOf(sma(len), look), len + 126);
+      assert.deepEqual(c.sides.map((x: any) => [x.side, x.label, x.direction, x.signals]), [["slope_up", "MA Slope Turn Up", "buy", up], ["slope_down", "MA Slope Turn Down", "sell", down]], `${c.label}, over ${look} bars`);
+    }
+  }
+  // Its curvature's turns, and the price crossing it.
+  const curv = await go({ signal: "slope_curvature", ma_types: "SMA", family: "curvature" });
+  for (const c of curv.configs.slice(0, 15)) {
+    const len = lenOf(c.label), [up, down] = turns(curveOf(slopeOf(sma(len), 5)), len + 126);
+    assert.deepEqual([/ Curvature$/.test(c.label), c.sides.map((x: any) => [x.side, x.direction, x.signals])], [true, [["accel_up", "buy", up], ["accel_down", "sell", down]]], c.label);
+  }
+  const cross = await go({ signal: "slope_curvature", ma_types: "SMA", family: "price_cross" });
+  for (const c of cross.configs.slice(0, 15)) {
+    const len = lenOf(c.label), [up, down] = crosses(sma(len), len + 126);
+    assert.deepEqual([/ Price Cross$/.test(c.label), c.sides.map((x: any) => [x.side, x.direction, x.signals])], [true, [["price_above", "buy", up], ["price_below", "sell", down]]], c.label);
+  }
+  // All: the three families' six sides on one average, each the count its own family gave.
+  const all = await go({ signal: "slope_curvature", ma_types: "SMA", family: "all" });
+  for (const c of all.configs.slice(0, 10)) {
+    const len = lenOf(c.label), ma = sma(len), sl = slopeOf(ma, 5);
+    assert.deepEqual(c.sides.map((x: any) => [x.side, x.signals]), ((a, b, d) => [["price_above", a[0]], ["price_below", a[1]], ["slope_up", b[0]], ["slope_down", b[1]], ["accel_up", d[0]], ["accel_down", d[1]]])(crosses(ma, len + 126), turns(sl, len + 126), turns(curveOf(sl), len + 126)), c.label);
+  }
+  // An indicator against its own average. On the price itself it is the average's own signals again.
+  const onPrice = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "price", family: "price_cross" });
+  const byLen = new Map(cross.configs.map((c: any) => [lenOf(c.label), c.sides.map((x: any) => x.signals)]));
+  let same = 0;
+  for (const c of onPrice.configs) { const m = /^Price × SMA(\d+) Price Cross$/.exec(c.label); assert.ok(m, c.label); if (byLen.has(Number(m![1]))) { assert.deepEqual(c.sides.map((x: any) => x.signals), byLen.get(Number(m![1])), c.label); same++; } }
+  assert.ok(same > 20, `${same} averages read both ways`);
+  // On a rate of change, counted again: the indicator, its average over the bars it has, and the crossings.
+  const roc = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "roc", indicator_period: 12, family: "price_cross" });
+  const ind = px.map((v, i) => (i < 12 ? NaN : v / px[i - 12] - 1));
+  for (const c of roc.configs.slice(0, 10)) {
+    const m = /^ROC\(12\) × SMA(\d+) Price Cross$/.exec(c.label)!, len = Number(m[1]);
+    // The average starts at the indicator's first value.
+    const ma = ind.map((_, i) => (i < 12 + len - 1 ? null : ind.slice(i - len + 1, i + 1).reduce((a, b) => a + b, 0) / len));
+    let prev: boolean | null = null, up = 0, down = 0;
+    for (let i = len + 126 + 12; i < n; i++) { if (ma[i] == null) continue; const above: boolean = ind[i] > ma[i]! ? true : ind[i] < ma[i]! ? false : prev ?? true; if (prev !== null && above !== prev) { if (above) up++; else down++; } prev = above; }
+    assert.deepEqual(c.sides.map((x: any) => x.signals), [up, down], c.label);
+  }
+  // Another indicator, another period and another family are other runs.
+  const rsi = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "rsi", indicator_period: 14, family: "slope" }), mom = await go({ signal: "indicator_cross", ma_types: "SMA", indicator: "momentum", indicator_period: 20, family: "all" });
+  assert.ok(rsi.configs.every((c: any) => /^RSI\(14\) × SMA\d+ Slope$/.test(c.label) && c.sides.length === 2) && mom.configs.every((c: any) => /^Momentum\(20\) × SMA\d+ All$/.test(c.label) && c.sides.length === 6));
+  // An average's own parameters reach it: a FRAMA with other constants and an ALMA with another offset turn elsewhere.
+  const turnsOf = (r: any) => JSON.stringify(r.configs.map((c: any) => [c.label, c.sides.map((x: any) => x.signals)]).sort());
+  assert.notEqual(turnsOf(await go({ signal: "slope_curvature", ma_types: "FRAMA" })), turnsOf(await go({ signal: "slope_curvature", ma_types: "FRAMA", frama_fc: 4, frama_sc: 60 })));
+  assert.notEqual(turnsOf(await go({ signal: "slope_curvature", ma_types: "ALMA" })), turnsOf(await go({ signal: "slope_curvature", ma_types: "ALMA", alma_offset: 0.5, alma_sigma: 3 })));
+  assert.notEqual(turnsOf(await go({ signal: "slope_curvature", ma_types: "T3" })), turnsOf(await go({ signal: "slope_curvature", ma_types: "T3", t3_vf: 0.3 })));
+});

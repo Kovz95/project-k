@@ -93,7 +93,7 @@ import {
 } from "@/lib/forwardReturns";
 import { weeklyDownsample, mapWeeklyIndexToDaily } from "@/lib/weeklyDownsample";
 import { sliceDateRange } from "@/lib/datePresets";
-import { MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossScreenSummary, maCrossTimeframe, maSignalDetailText, type MaFiringFilter } from "@/lib/maCrossDefaults";
+import { MA_BEAR_CATEGORIES, MA_BULL_CATEGORIES, MA_SIGNAL_FAMILIES, MA_SIGNAL_TYPES, MA_CROSS_DEFAULTS, MA_CROSS_EVAL_DEFAULTS, MA_CROSS_SCREEN_DEFAULTS, maCrossScreenName, maCrossScreenSpec, maCrossScreenSummary, maCrossTimeframe, maSignalDetailText, type MaFiringFilter } from "@/lib/maCrossDefaults";
 import { benchmarkOnBars } from "@/lib/peerBenchmark";
 
 import { useUniverse } from "@/lib/universeContext";
@@ -157,8 +157,9 @@ import { createSweepPool } from "@/lib/sweepPool";
 import { runMaCrossItem, maSignalDirection, isFreshSignal, hasFreshInfo, dateRangeBounds, isoWeekKey, weeklyHighLow, weeklyClose, fetchTickerPriceData } from "@/lib/maCrossEngine";
 
 
-const BULL_CATEGORIES = ["golden_cross", "price_above", "combo_bull", "slope_up", "accel_up", "px3_bull", "stack_bull"];
-const BEAR_CATEGORIES = ["death_cross", "price_below", "combo_bear", "slope_down", "accel_down", "px3_bear", "stack_bear"];
+// The sides, the signals and the families are lib/maCrossDefaults', which a run off the page reads too.
+const BULL_CATEGORIES = MA_BULL_CATEGORIES;
+const BEAR_CATEGORIES = MA_BEAR_CATEGORIES;
 
 // ── Research → Charts / Screen (docs §8.2/§8.3, Phase 2b) ──
 
@@ -1820,7 +1821,7 @@ export default function MACrossoverOptimizer() {
               <div className="flex flex-col gap-0.5">
                 <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Signal</label>
                 <div className="flex gap-px">
-                  {["crossover", "price_cross", "triple_price", "ma_stack", "combo", "slope_curvature", "indicator_cross"].map((t) => (
+                  {MA_SIGNAL_TYPES.map((t) => (
                     <Hinted key={t} id={`signal-type-${t}`}><button
                      
                       data-testid={`signal-type-${t}`}
@@ -1887,7 +1888,7 @@ export default function MACrossoverOptimizer() {
                   <div className="flex flex-col gap-0.5">
                     <label className="text-[9px] font-mono text-muted-foreground uppercase tracking-wider">Family</label>
                     <div className="flex gap-px">
-                      {["price_cross", "slope", "curvature", "all"].map((t) => (
+                      {MA_SIGNAL_FAMILIES.map((t) => (
                         <Hinted key={t} id={`signal-family-${t}`}><button
                          
                           data-testid={`signal-family-${t}`}

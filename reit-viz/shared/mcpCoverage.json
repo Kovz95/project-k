@@ -223,7 +223,7 @@
   { "group": "Research", "page": "MA Cross", "at": ["/ma-crossover"], "does": [
     {"research": "macross"},
     {"nightly": "ma-cross-signal"},
-    {"what": "Its other signals (slope, combo, triple, indicator), pairs, a metric as input", "is": "todo", "step": "B5"}
+    {"what": "Optimize on its other signals: three averages, a stack, a two-leg combo, an average's slope and curvature, an indicator against its average", "is": "tool", "tools": ["research_optimize"]}, {"what": "Those signals screened and evaluated; pairs, the names as one basket, a metric as input, W/D and M/D bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Dual MA", "at": ["/dual-ma-optimizer"], "does": [
     {"research": "dualma"},

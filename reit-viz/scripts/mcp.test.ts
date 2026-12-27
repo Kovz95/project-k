@@ -5224,6 +5224,89 @@ test("research_optimize, MA Cross: the MA Crossover optimizer run on names, the 
   await c.close();
 });
 
+test("research_optimize, MA Cross's other signals: three averages, a stack, a combo, an average's turns and an indicator, each with the settings it reads", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("macross", { tickers: ["AAA"], ...args }) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const D = MA_CROSS_DEFAULTS;
+  type Post = { spec: { settings: Record<string, any> } };
+  const sent = () => (site.tryPosts.at(-1) as Post).spec.settings;
+  const H = FORWARD_HORIZONS.map((h) => h.label), each = (v: number) => Object.fromEntries(H.map((h) => [h, v]));
+  const side = (cat: string, label: string, direction: string, signals: number) => ({ side: cat, label, direction, signals, score: 61.234, bestHorizon: "1M",
+    summary: { count: signals, hitRate: each(0.5), avgReturn: each(direction === "sell" ? -0.0234567 : 0.0234567), medianReturn: each(0.01), winRate: each(0.6), avgPeak: each(0.05), avgTrough: each(-0.04) } });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 1, rows: [{ ticker: "AAA", swept: 8, bestCategory: "Price > 3 MAs", bestScore: 61.234, bars: 2609, from: "2016-12-27", to: "2026-12-24", configs: [
+    { label: "Px vs SMA 5/20/50", config: {}, best: "px3_bull", score: 61.234, now: "Above 3 MAs", nowDetail: null, sides: [side("px3_bull", "Price > 3 MAs", "buy", 31), side("px3_bear", "Price < 3 MAs", "sell", 28)] }] }] } };
+  try {
+    // Three averages: the signal and the type reach the run, the rest stays the page's; a side says which way it reads.
+    const triple = (await call({ signal: "triple_price", ma_types: "SMA" })).data;
+    assert.deepEqual([sent().signalType, sent().scopeTypes, sent().signalFamily, sent().slopeLookback, sent().indicatorSource, sent().indicatorSourcePeriod, sent().legA, sent().legB, sent().peerLevel],
+      ["triple_price", ["SMA"], D.signalFamily, D.slopeLookback, D.indicatorSource, D.indicatorSourcePeriod, D.legA, D.legB, D.peerLevel]);
+    assert.deepEqual(triple.asked, { page: "macross", names: 1, frequency: "daily", period: "10y", target_return_pct: 5, signal: "triple_price", ma_types: "SMA", min_hold_bars: 0, basis: "absolute" });
+    assert.deepEqual(triple.rows[0].best[0], { configuration: "Px vs SMA 5/20/50", score: 61.2, now: "Above 3 MAs", sides: [
+      { side: "Price > 3 MAs", reads: "buy", signals: 31, score: 61.2, best_horizon: "1M", reached_target_pct: 50, average_return_pct: 2.346, median_return_pct: 1, went_its_way_pct: 60 },
+      { side: "Price < 3 MAs", reads: "sell", signals: 28, score: 61.2, best_horizon: "1M", reached_target_pct: 50, average_return_pct: -2.346, median_return_pct: 1, went_its_way_pct: 60 }] });
+    assert.equal((await call({ signal: "ma_stack" })).data.asked.signal, "ma_stack");
+    assert.deepEqual([sent().signalType, sent().scopeTypes], ["ma_stack", [...MA_TYPES]]);
+    // A combo: two legs in the page's words, each the page's own leg object; no type to sweep.
+    const combo = (await call({ signal: "combo", leg_a: " px<EMA20 ", leg_b: "T350 > SLSMA200", min_hold_bars: 5 })).data;
+    assert.deepEqual([sent().signalType, sent().legA, sent().legB, sent().minHold, sent().maType],
+      ["combo", { kind: "price_cross", maType: "EMA", fastPeriod: 20, slowPeriod: 200, polarity: "below" }, { kind: "ma_cross", maType: "T3", slowMaType: "SLSMA", fastPeriod: 50, slowPeriod: 200, polarity: "above" }, 5, D.maType]);
+    assert.deepEqual(combo.asked, { page: "macross", names: 1, frequency: "daily", period: "10y", target_return_pct: 5, signal: "combo", leg_a: "Px < EMA20", leg_b: "T350 > SLSMA200", min_hold_bars: 5, basis: "absolute" });
+    const comboOwn = (await call({ signal: "combo" })).data;
+    assert.deepEqual([sent().legA, sent().legB, comboOwn.asked.leg_a, comboOwn.asked.leg_b], [D.legA, D.legB, "Px > SMA50", "SMA50 > SMA200"]);
+    // An average's own turns: the family and the bars its slope is measured over.
+    const slope = (await call({ signal: "slope_curvature", ma_types: "HMA", family: "all", slope_lookback: 12 })).data;
+    assert.deepEqual([sent().signalType, sent().scopeTypes, sent().signalFamily, sent().slopeLookback], ["slope_curvature", ["HMA"], "all", 12]);
+    assert.deepEqual(slope.asked, { page: "macross", names: 1, frequency: "daily", period: "10y", target_return_pct: 5, signal: "slope_curvature", ma_types: "HMA", family: "all", slope_lookback: 12, min_hold_bars: 0, basis: "absolute" });
+    // An indicator against its average: its source and period too; the price has no period to say.
+    const ind = (await call({ signal: "indicator_cross", indicator: "rsi", indicator_period: 14, family: "price_cross" })).data;
+    assert.deepEqual([sent().signalType, sent().indicatorSource, sent().indicatorSourcePeriod, sent().signalFamily, sent().slopeLookback], ["indicator_cross", "rsi", 14, "price_cross", D.slopeLookback]);
+    assert.deepEqual([ind.asked.indicator, ind.asked.indicator_period, ind.asked.family, ind.asked.slope_lookback], ["rsi", 14, "price_cross", 5]);
+    const onPrice = (await call({ signal: "indicator_cross", indicator: "price" })).data;
+    assert.deepEqual([sent().indicatorSource, onPrice.asked.indicator, "indicator_period" in onPrice.asked], ["price", "price", false]);
+    // The peers' level on the relative basis, and an average's own parameters, said only where they were moved.
+    const rel = (await call({ basis: "relative", peers_by: "sector", frama_fc: 4, frama_sc: 60, t3_vf: 0.3, alma_offset: 0.5, alma_sigma: 3 })).data;
+    assert.deepEqual([sent().returnBasis, sent().peerLevel, sent().framaFC, sent().framaSC, sent().t3Vf, sent().almaOffset, sent().almaSigma], ["relative", "sector", 4, 60, 0.3, 0.5, 3]);
+    assert.deepEqual(rel.asked, { page: "macross", names: 1, frequency: "daily", period: "10y", target_return_pct: 5, signal: "crossover", ma_types: "all", min_hold_bars: 0, basis: "relative", peers_by: "sector", frama_fc: 4, frama_sc: 60, t3_vf: 0.3, alma_offset: 0.5, alma_sigma: 3 });
+    const one = (await call({ t3_vf: 0.5 })).data;
+    assert.deepEqual([one.asked.t3_vf, "frama_fc" in one.asked, "peers_by" in one.asked, sent().framaFC, sent().almaSigma], [0.5, false, false, D.framaFC, D.almaSigma]);
+    // What a signal doesn't read, a leg the page couldn't write and a number outside the page's inputs are refused before anything runs.
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ family: "all" }, /macross's settings: family: not read by crossover \(family is slope_curvature and indicator_cross's\)/],
+      [{ signal: "price_cross", slope_lookback: 9, indicator: "rsi" }, /slope_lookback, indicator: not read by price_cross/],
+      [{ signal: "slope_curvature", indicator_period: 20 }, /indicator_period: not read by slope_curvature \(indicator_period is indicator_cross's\)/],
+      [{ signal: "triple_price", leg_a: "Px > EMA20" }, /leg_a: not read by triple_price \(leg_a is combo's\)/],
+      [{ signal: "combo", ma_types: "EMA" }, /ma_types isn't read by combo: each leg names its own average/],
+      [{ signal: "combo", leg_b: "SMA50 over SMA200" }, /leg_b: write a leg as the page does, "Px > SMA50" or "SMA50 > SMA200"/],
+      [{ signal: "combo", leg_a: "Px > SMA1" }, /leg_a: write a leg as the page does/], [{ signal: "combo", leg_a: "Px > ZMA50" }, /leg_a: write a leg as the page does/],
+      [{ peers_by: "sector" }, /peers_by is read on the relative basis: give basis relative with it/],
+      [{ signal: "slope_curvature", slope_lookback: 0 }, /slope_lookback/], [{ signal: "slope_curvature", slope_lookback: 101 }, /slope_lookback/], [{ signal: "indicator_cross", indicator_period: 201 }, /indicator_period/],
+      [{ signal: "indicator_cross", indicator: "macd" }, /indicator/], [{ signal: "slope_curvature", family: "trend" }, /family/], [{ signal: "ribbon" }, /signal/],
+      [{ frama_fc: 0 }, /frama_fc/], [{ frama_sc: 501 }, /frama_sc/], [{ t3_vf: 1.5 }, /t3_vf/], [{ alma_offset: -0.1 }, /alma_offset/], [{ alma_sigma: 0.2 }, /alma_sigma/], [{ basis: "relative", peers_by: "country" }, /peers_by/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, before, "refused before anything runs");
+  } finally { site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
+  // research_pages: every signal, each setting with the page's default and what reads it, and what stays the page's.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "macross" } })) as { content: { text: string }[] }).content[0].text).optimize;
+  assert.deepEqual([Object.keys(pg.settings), pg.settings.signal.choices, pg.settings.signal.default, pg.settings.family.choices, pg.settings.family.default, pg.settings.indicator.choices, pg.settings.leg_a.default, pg.settings.leg_b.default,
+    pg.settings.slope_lookback.default, pg.settings.indicator_period.default, pg.settings.peers_by.default, pg.settings.frama_sc.default, pg.settings.t3_vf.default],
+    [["signal", "ma_types", "min_hold_bars", "basis", "peers_by", "family", "slope_lookback", "indicator", "indicator_period", "leg_a", "leg_b", "frama_fc", "frama_sc", "t3_vf", "alma_offset", "alma_sigma"],
+      ["crossover", "price_cross", "triple_price", "ma_stack", "combo", "slope_curvature", "indicator_cross"], "crossover", ["price_cross", "slope", "curvature", "all"], "slope", ["roc", "rsi", "momentum", "price"], "Px > SMA50", "SMA50 > SMA200",
+      5, 12, "subsector", 198, 0.7]);
+  assert.match(pg.sweeps, /triple_price: the price moving above or below three averages at once \(8 sets of lengths/);
+  assert.match(pg.sweeps, /combo: no sweep, one configuration of two conditions/);
+  assert.match(pg.settings.leg_a.what, /\("Px > SMA50", "Px < EMA20"\).*\("SMA50 > SMA200", "EMA20 < SMA100"\); lengths 2 to 400/);
+  assert.match(pg.not_offered, /^pairs and ratios, the names as one basket, a metric or another price series as the input, the bars projected onto daily ones \(W\/D, M\/D\)/);
+  await c.close();
+});
+
 test("research_optimize, RSI Regime: the RSI Regime optimizer run on names, the page's own settings, its zones in percent", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
