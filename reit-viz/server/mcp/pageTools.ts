@@ -41,6 +41,7 @@ import { CHART_SIMILAR_DEFAULTS, SIGNAL_KEYS as SIMILAR_SIGNAL_KEYS, SIMILAR_EXC
 import { DRIVER_COLUMNS } from "@/lib/driversRun";
 import { DEFAULT_RATINGS_BT as RATINGS_DAILY, MONTHLY_RATINGS_BT as RATINGS_MONTHLY } from "@/lib/ratingsBacktest";
 import { DEFAULT_REGRESSION as REG, REG_LAGS, REG_SIDES, REG_TRIMS, REG_WINDOWS, REG_YEARS } from "@/lib/regressionDefaults";
+import { SPREADS, SPREAD_MAS, SPREAD_TA_DEFAULTS } from "@/lib/spreadTaChoices";
 import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
@@ -1317,6 +1318,27 @@ export const PAGE_TOOLS: PageTool[] = [
       const t = await tryRun("research-ratings-verdict", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "spread_technicals", page: "Yield Correlation › Spread TA", at: "/yield-correlation",
+    does: "the Treasury curve spread's moving averages, Bollinger Bands, MACD and RSI",
+    about: [
+      "The Yield Correlation page's Spread TA tab by its own code: the 10y-2y (or 5y-2y, 10y-5y) spread on each day both",
+      "yields have, with the tab's indicators on it (RSI(14), MACD(12, 26, 9), Bollinger(20, 2) and every moving average it",
+      "offers), each computed by the alert engine as the tab draws it. The newest reading of each, and with `bars` the last",
+      "points with the lines, in basis points as the tab shows them.",
+    ].join(" "),
+    settings: {
+      spread: z.enum(SPREADS.map((x) => x.value) as [string, ...string[]]).default(SPREAD_TA_DEFAULTS.spread).describe(`the spread: ${SPREADS.map((x) => `${x.value} (${x.label})`).join(", ")}`),
+      mas: z.array(z.enum(SPREAD_MAS.map((d) => d.key) as [string, ...string[]])).max(SPREAD_MAS.length).optional()
+        .describe(`the averages \`bars\`' rows carry; left out, the tab's (${SPREAD_TA_DEFAULTS.mas.join(", ")}). The newest reading has every one`),
+      bars: z.number().int().min(0).max(5000).default(0).describe("the newest this many daily points, each with the spread, RSI, MACD, Bollinger and the `mas`"),
+    },
+    async go(a, { tryRun, ctx, fresh }) {
+      const t = await tryRun("research-spread-technicals", Object.fromEntries(Object.entries(a).filter(([, v]) => v !== undefined)), fresh, ctx);
+      if (t.status === "running") return running(t);
+      return t.data as Row;
     },
   }),
 ];

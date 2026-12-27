@@ -195,7 +195,7 @@
   { "group": "Macro", "page": "Yield Correlation", "at": ["/yield-correlation"], "does": [
     {"what": "Sensitivity to rates and the curve, by name and sector", "is": "tool", "tools": ["yield_sensitivity"]},
     {"what": "One name's dashboard: the correlations, their significance, the rolling lines, the regimes", "is": "tool", "tools": ["yield_sensitivity"]},
-    {"what": "The spread's technicals (its moving averages, Bollinger, MACD, RSI)", "is": "part", "tools": ["api_get"], "step": "C"},
+    {"what": "The spread's technicals (its moving averages, Bollinger, MACD, RSI)", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Refresh the rates data now", "is": "todo", "step": "A4"}
   ] },
   { "group": "Macro", "page": "Macro Sensitivity", "at": ["/macro-sensitivity"], "does": [
@@ -786,7 +786,7 @@
   "GET /api/yc/health": {"is": "tool", "tools": ["yield_sensitivity"]},
   "POST /api/yc/refresh": {"is": "todo", "step": "A4"},
   "GET /api/yc/sector-heatmap": {"is": "tool", "tools": ["yield_sensitivity"]},
-  "GET /api/yc/spread-ta": {"is": "raw", "step": "C"},
+  "GET /api/yc/spread-ta": {"is": "same", "tools": ["run_page"]},
   "GET /app": {"is": "none", "why": "opens the phone app"},
   "GET /data/macro/:file": {"is": "none", "why": "a static file"},
   "GET /healthz": {"is": "none", "why": "the health check"},

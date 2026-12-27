@@ -2884,6 +2884,55 @@ const ratingsVerdict: ResearchRun = async (spec) => {
   };
 };
 
+// ── Yield Correlation › Spread TA: the tab's own indicators (lib/spreadTechnicals) on the route's spread ──
+
+const spreadTechnicals: ResearchRun = async (spec) => {
+  const [SC, ST] = await Promise.all([import("@/lib/spreadTaChoices"), import("@/lib/spreadTechnicals")]);
+  const spread = String(spec.spread ?? SC.SPREAD_TA_DEFAULTS.spread);
+  const which = SC.SPREADS.find((x) => x.value === spread);
+  if (!which) throw new Error(`spread is one of ${SC.SPREADS.map((x) => x.value).join(", ")}`);
+  const keys = SC.SPREAD_MAS.map((d) => d.key);
+  if (spec.mas != null && !Array.isArray(spec.mas)) throw new Error(`mas is a list of the tab's averages: ${keys.join(", ")}`);
+  const mas: string[] = spec.mas == null ? [...SC.SPREAD_TA_DEFAULTS.mas] : [...new Set((spec.mas as unknown[]).map(String))];
+  const unknown = mas.filter((k) => !keys.includes(k));
+  if (unknown.length) throw new Error(`mas are the tab's averages (${keys.join(", ")}), not ${unknown.join(", ")}`);
+  const bars = spec.bars == null ? 0 : Number(spec.bars);
+  if (!Number.isInteger(bars) || bars < 0) throw new Error("bars is a whole number of the newest points, 0 or more");
+  const r = await fetch(`/api/yc/spread-ta?spread=${spread}`);
+  const body = (await r.json().catch(() => ({}))) as { data?: { time: string; value: number }[]; error?: string };
+  if (!r.ok) throw new Error(`the spread: ${body.error ?? `HTTP ${r.status}`}`);
+  const pts = body.data ?? [];
+  const settings = { spread, label: which.label, mas, bars };
+  if (!pts.length) return { settings, points: 0, note: "No spread yet: the yield dataset has no day with both yields." };
+  const ind = ST.spreadIndicators(pts);
+  // Each line by its date (a line starts after its warm-up), in bps as the tab shows them; RSI as it is.
+  const by = (line: { time: string; value: number }[]) => new Map(line.map((x) => [x.time, x.value]));
+  const bp = (v: number | undefined) => (v == null ? null : six(v * 100));
+  const lines = {
+    rsi: by(ind.rsi), macd: by(ind.macd.macdLine), signal: by(ind.macd.signalLine), histogram: by(ind.macd.histogram),
+    bb_upper: by(ind.bb.upper), bb_mid: by(ind.bb.basis), bb_lower: by(ind.bb.lower),
+  };
+  const ma = Object.fromEntries(keys.map((k) => [k, by(ind.ma[k])]));
+  const last = pts[pts.length - 1], prev = pts[pts.length - 2], t = last.time;
+  const rowOf = (x: { time: string; value: number }) => ({
+    date: x.time, spread_bps: bp(x.value), rsi: six(lines.rsi.get(x.time)),
+    macd_bps: bp(lines.macd.get(x.time)), signal_bps: bp(lines.signal.get(x.time)), histogram_bps: bp(lines.histogram.get(x.time)),
+    bb_upper_bps: bp(lines.bb_upper.get(x.time)), bb_mid_bps: bp(lines.bb_mid.get(x.time)), bb_lower_bps: bp(lines.bb_lower.get(x.time)),
+    ...Object.fromEntries(mas.map((k) => [`${k}_bps`, bp(ma[k].get(x.time))])),
+  });
+  return {
+    settings, points: pts.length, from: pts[0].time, to: t,
+    newest: {
+      date: t, spread_bps: bp(last.value), change_bps: prev ? six((last.value - prev.value) * 100) : null, rsi: six(lines.rsi.get(t)),
+      macd_bps: { line: bp(lines.macd.get(t)), signal: bp(lines.signal.get(t)), histogram: bp(lines.histogram.get(t)) },
+      bollinger_bps: { upper: bp(lines.bb_upper.get(t)), mid: bp(lines.bb_mid.get(t)), lower: bp(lines.bb_lower.get(t)) },
+      mas_bps: Object.fromEntries(keys.map((k) => [k, bp(ma[k].get(t))])),
+    },
+    ...(bars ? { rows: pts.slice(-bars).map(rowOf), ...(pts.length > bars ? { earlier_points: pts.length - bars } : {}) } : {}),
+    note: "The tab's indicators on the spread's daily points (each day both yields have): RSI(14), MACD(12, 26, 9), Bollinger(20, 2) and the moving averages, by the engine. Spread lines in basis points; RSI on its 0-100 scale.",
+  };
+};
+
 export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-pair-rank": pairRank,
   "research-pair-rank-validate": pairRankValidate,
@@ -2917,4 +2966,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-chart-similar-setups": chartSimilarSetups,
   "research-chart-patterns": chartPatterns,
   "research-ratings-verdict": ratingsVerdict,
+  "research-spread-technicals": spreadTechnicals,
 };

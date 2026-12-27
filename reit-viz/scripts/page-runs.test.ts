@@ -269,6 +269,12 @@ g.fetch = async (u: any, init?: RequestInit) => {
   const eh = /^\/api\/earnings-history\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (eh) return json({ rows: (series[eh] ? axis.filter((_, i) => i % 63 === 30) : []).map((date) => ({ date, time: "bmo", epsActual: 1, epsEstimated: 1, revenueActual: null, revenueEstimated: null })) });
   if (p === "/api/events") return json({ __macro__: { CPI: axis.filter((_, i) => i % 21 === 9) } });
+  // Yield Correlation's spread: 600 days of 10y-2y (a slow wave and a drift), 5y-2y empty (no dataset yet).
+  if (p === "/api/yc/spread-ta") {
+    const which = url.searchParams.get("spread");
+    if (which === "5y2y") return json({ data: [] });
+    return json({ data: axis.slice(-600).map((time, i) => ({ time, value: +(0.5 + 0.4 * Math.sin(i / 23) + i / 2000 + (which === "10y5y" ? -0.3 : 0)).toFixed(4) })) });
+  }
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (t && series[t]) {
     const c = series[t];
@@ -2633,4 +2639,71 @@ test("research-ratings-verdict: one name's Buy% states and what followed each, b
   assert.match(modal, /loadRatingsBacktestData\(ticker\)/);
   assert.match(modal, /return ratingsBacktest\(data, params, barMode\);/);
   assert.doesNotMatch(modal, /const RATINGS_STATE_LABELS|const DEFAULT_RATINGS_BT|const MONTHLY_RATINGS_BT|runSIVerdictBacktest|getMetricSeries/);
+});
+
+// ── Yield Correlation › Spread TA: the tab's own indicators (lib/spreadTechnicals) ──
+
+test("research-spread-technicals: the curve spread's averages, Bollinger, MACD and RSI, by the tab's own code", async () => {
+  const [SC, ST, { PAGE_RUNS }] = await Promise.all([import("@/lib/spreadTaChoices"), import("@/lib/spreadTechnicals"), import("../server/alerts/pageRuns")]);
+  const run = PAGE_RUNS["research-spread-technicals"] as (s: any) => Promise<any>;
+  const bp = (v: number | undefined) => (v == null ? null : +(v * 100).toPrecision(6));
+  const pts = ((await (await fetch("/api/yc/spread-ta?spread=10y2y")).json()) as { data: { time: string; value: number }[] }).data;
+  const own = ST.spreadIndicators(pts);
+  const at = (line: { time: string; value: number }[], t: string) => line.find((x) => x.time === t)?.value;
+  const t = pts.at(-1)!.time;
+
+  // As the tab opens: 10y-2y, the newest reading of every line, no rows.
+  const open = await run({});
+  assert.deepEqual(open.settings, { spread: "10y2y", label: "10Y – 2Y (2s10s)", mas: ["sma_50"], bars: 0 });
+  assert.deepEqual([open.points, open.from, open.to], [600, pts[0].time, t]);
+  assert.deepEqual(open.newest, {
+    date: t, spread_bps: bp(pts.at(-1)!.value), change_bps: +((pts.at(-1)!.value - pts.at(-2)!.value) * 100).toPrecision(6), rsi: +at(own.rsi, t)!.toPrecision(6),
+    macd_bps: { line: bp(at(own.macd.macdLine, t)), signal: bp(at(own.macd.signalLine, t)), histogram: bp(at(own.macd.histogram, t)) },
+    bollinger_bps: { upper: bp(at(own.bb.upper, t)), mid: bp(at(own.bb.basis, t)), lower: bp(at(own.bb.lower, t)) },
+    mas_bps: Object.fromEntries(SC.SPREAD_MAS.map((d) => [d.key, bp(at(own.ma[d.key], t))])),
+  });
+  assert.equal(Object.keys(open.newest.mas_bps).length, 19, "every average the tab offers");
+  assert.equal(open.rows, undefined);
+  // The engine's numbers, not made up: a 10-day simple average is the mean of the last ten, and RSI is on 0-100.
+  const sma10 = pts.slice(-10).reduce((x, p) => x + p.value, 0) / 10;
+  assert.ok(Math.abs(open.newest.mas_bps.sma_10 - sma10 * 100) < 1e-6, `sma_10 ${open.newest.mas_bps.sma_10} vs ${sma10 * 100}`);
+  assert.ok(open.newest.rsi > 0 && open.newest.rsi < 100);
+  assert.ok(open.newest.bollinger_bps.upper > open.newest.bollinger_bps.mid && open.newest.bollinger_bps.mid > open.newest.bollinger_bps.lower);
+
+  // Rows: the newest points, each with every pane's line and the averages asked; a line's warm-up is null.
+  const r = await run({ spread: "10y5y", mas: ["ema_200", "tema_20", "ema_200"], bars: 650 });
+  const p2 = ((await (await fetch("/api/yc/spread-ta?spread=10y5y")).json()) as { data: { time: string; value: number }[] }).data;
+  const own2 = ST.spreadIndicators(p2);
+  assert.deepEqual(r.settings, { spread: "10y5y", label: "10Y – 5Y (5s10s)", mas: ["ema_200", "tema_20"], bars: 650 });
+  assert.equal(r.rows.length, 600, "no more than the spread has");
+  assert.equal(r.earlier_points, undefined);
+  const row = (i: number) => {
+    const x = p2[i];
+    return {
+      date: x.time, spread_bps: bp(x.value), rsi: at(own2.rsi, x.time) == null ? null : +at(own2.rsi, x.time)!.toPrecision(6),
+      macd_bps: bp(at(own2.macd.macdLine, x.time)), signal_bps: bp(at(own2.macd.signalLine, x.time)), histogram_bps: bp(at(own2.macd.histogram, x.time)),
+      bb_upper_bps: bp(at(own2.bb.upper, x.time)), bb_mid_bps: bp(at(own2.bb.basis, x.time)), bb_lower_bps: bp(at(own2.bb.lower, x.time)),
+      ema_200_bps: bp(at(own2.ma.ema_200, x.time)), tema_20_bps: bp(at(own2.ma.tema_20, x.time)),
+    };
+  };
+  for (const i of [0, 13, 14, 33, 198, 199, 250, 599]) assert.deepEqual(r.rows[i], row(i), `row ${i}`);
+  assert.deepEqual([r.rows[0].rsi, r.rows[0].ema_200_bps, r.rows[0].bb_mid_bps], [null, null, null], "the first point is every line's warm-up");
+  assert.notEqual(r.rows[599].ema_200_bps, null);
+  const few = await run({ bars: 5 });
+  assert.deepEqual([few.rows.length, few.earlier_points, few.rows.at(-1).date, Object.keys(few.rows[0]).at(-1)], [5, 595, t, "sma_50_bps"]);
+
+  // No spread yet, and the refusals.
+  const none = await run({ spread: "5y2y" });
+  assert.deepEqual([none.points, none.newest, /No spread yet/.test(none.note)], [0, undefined, true]);
+  await assert.rejects(run({ spread: "30y10y" }), /spread is one of 10y2y, 5y2y, 10y5y/);
+  await assert.rejects(run({ mas: ["sma_30"] }), /not sma_30/);
+  await assert.rejects(run({ mas: "sma_50" }), /mas is a list/);
+  await assert.rejects(run({ bars: 2.5 }), /bars is a whole number/);
+
+  // The tab reads the same modules.
+  const tab = fs.readFileSync("client/src/pages/yieldcorr/SpreadTA.tsx", "utf8");
+  assert.match(tab, /from "@\/lib\/spreadTaChoices"/);
+  assert.match(tab, /const ind = useMemo\(\(\) => spreadIndicators\(pts\), \[pts\]\);/);
+  assert.match(tab, /useState\(SPREAD_TA_DEFAULTS\.spread\)/);
+  assert.doesNotMatch(tab, /const SPREADS = |const LONG_PERIODS|const MA_FN|computeBollingerBands|@\/lib\/engine\/charts/);
 });

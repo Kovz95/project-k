@@ -584,7 +584,11 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     autocorrelation-adjusted significance, the newest rolling correlation, beta, curve, spread and real-rate readings
     with where each stands in its own history, the excess return, the yields, the regime table and the regime now; with
     `every`, the rolling 10-year lines a value a period. The page's windows, frequencies and opening choice moved as
-    they stood into `lib/ycChoices.ts`. The spread's technicals stay to do: the page computes them in the browser.
+    they stood into `lib/ycChoices.ts`.
+19. **The yield-curve spread's technicals** (2026-12-26): the page's Spread TA tab computes them in the browser, so they
+    are one more run on `run_page`, `spread_technicals`: the spread with its RSI, MACD, Bollinger Bands and moving
+    averages, the newest reading of each and with `bars` the newest points. The tab's choices moved as they stood into
+    `lib/spreadTaChoices.ts`, its indicators into `lib/spreadTechnicals.ts`.
 
 ## 5. Rules that stay
 
@@ -637,7 +641,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 242: 176 covered, 20 partly, 32 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 242: 177 covered, 19 partly, 32 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 178 covered, 0 partly, 33 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -814,7 +818,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Rates Forward** `/rates-forward` | The forward path, term premium and convexity score | ✅ `run_page`, `page_runs`, `macro_series` |
 | **Yield Correlation** `/yield-correlation` | Sensitivity to rates and the curve, by name and sector | ✅ `yield_sensitivity` |
 |  | One name's dashboard: the correlations, their significance, the rolling lines, the regimes | ✅ `yield_sensitivity` |
-|  | The spread's technicals (its moving averages, Bollinger, MACD, RSI) | ◐ `api_get`; the rest: C |
+|  | The spread's technicals (its moving averages, Bollinger, MACD, RSI) | ✅ `run_page`, `page_runs` |
 |  | Refresh the rates data now | ☐ A4 |
 | **Macro Sensitivity** `/macro-sensitivity` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`macro-sensitivity`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
@@ -1029,7 +1033,6 @@ Routes:
   `POST /api/macro/refresh`, `DELETE /api/ranking-templates/:id`, `POST /api/ranking-templates/:id/delete`, `POST
   /api/rs-ratings/run`, `POST /api/setups-log/:id/delete`, `POST /api/setups-log/:id/update`, `POST
   /api/ticker-labels/columns/:id`, `POST /api/ticker-labels/columns/:id/delete`, `POST /api/yc/refresh`
-- **C** (1): `GET /api/yc/spread-ta`
 
 Actions:
 

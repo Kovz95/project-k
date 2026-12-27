@@ -12,23 +12,14 @@ import { currentTheme, useResolvedTheme, type ResolvedTheme } from "@/lib/theme"
 import { chartTheme } from "@/lib/chartTheme";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { computeBollingerBands, computeMACD, computeRSI, demaSeries, emaSeries, smaSeries, temaSeries, wmaSeries } from "@/lib/engine/charts";
+import { LONG_PERIODS, SHORT_PERIODS, SPREADS, SPREAD_MAS, SPREAD_TA_DEFAULTS } from "@/lib/spreadTaChoices";
+import { spreadIndicators, type Pt } from "@/lib/spreadTechnicals";
 import { ViewCard } from "./shared";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
 
-const SPREADS = [
-  { value: "10y2y", label: "10Y – 2Y (2s10s)" },
-  { value: "5y2y", label: "5Y – 2Y (2s5s)" },
-  { value: "10y5y", label: "10Y – 5Y (5s10s)" },
-];
 const MA_COLOR: Record<string, string> = { sma: "#22d3ee", ema: "#f59e0b", wma: "#a78bfa", dema: "#34d399", tema: "#f472b6" };
-const MA_FN: Record<string, (v: number[], p: number) => (number | null)[]> = { sma: smaSeries, ema: emaSeries, wma: wmaSeries, dema: demaSeries, tema: temaSeries };
-const LONG_PERIODS = [10, 20, 50, 100, 200];
-const SHORT_PERIODS = [20, 50];
-const MA_DEFS = [
-  ...["sma", "ema", "wma"].flatMap((t) => LONG_PERIODS.map((p) => ({ key: `${t}_${p}`, type: t, period: p, width: p <= 50 ? 1 : 2, style: t === "wma" ? LineStyle.Dashed : LineStyle.Solid }))),
-  ...["dema", "tema"].flatMap((t) => SHORT_PERIODS.map((p) => ({ key: `${t}_${p}`, type: t, period: p, width: 1, style: t === "tema" ? LineStyle.Dotted : LineStyle.Solid }))),
-];
+// The averages (lib/spreadTechnicals) with how each is drawn.
+const MA_DEFS = SPREAD_MAS.map((d) => ({ ...d, width: d.period <= 50 ? 1 : 2, style: d.type === "wma" ? LineStyle.Dashed : d.type === "tema" ? LineStyle.Dotted : LineStyle.Solid }));
 
 // Chrome colours per theme. The dark values are hsl() strings, which
 // createThemedChart can't map by role (it only parses hex/rgb), so the light
@@ -61,14 +52,12 @@ const chartOptions = (fontSize: number, margins: number, hideTime = false) => {
 };
 const bps = (d = 0) => ({ type: "custom" as const, formatter: (v: number) => (v * 100).toFixed(d) });
 
-type Pt = { time: string; value: number };
-
 export default function SpreadTA() {
-  const [spread, setSpread] = useState("10y2y");
-  const [mas, setMas] = useState<Set<string>>(() => new Set(["sma_50"]));
-  const [showMacd, setShowMacd] = useState(true);
-  const [showRsi, setShowRsi] = useState(true);
-  const [showBb, setShowBb] = useState(false);
+  const [spread, setSpread] = useState(SPREAD_TA_DEFAULTS.spread);
+  const [mas, setMas] = useState<Set<string>>(() => new Set(SPREAD_TA_DEFAULTS.mas));
+  const [showMacd, setShowMacd] = useState(SPREAD_TA_DEFAULTS.showMacd);
+  const [showRsi, setShowRsi] = useState(SPREAD_TA_DEFAULTS.showRsi);
+  const [showBb, setShowBb] = useState(SPREAD_TA_DEFAULTS.showBb);
   // Workspace save/restore (sub-key of the Yield Correlation page; this tab
   // owns its own settings).
   const serializeSpreadTA = useCallback(() => ({ spread, mas: [...mas], showMacd, showRsi, showBb }), [spread, mas, showMacd, showRsi, showBb]);
@@ -89,18 +78,7 @@ export default function SpreadTA() {
   const pts = data?.data ?? [];
 
   // Indicators, all in spread units (% points); displayed ×100 as bps.
-  const ind = useMemo(() => {
-    const values = pts.map((p) => p.value);
-    const ma: Record<string, Pt[]> = {};
-    for (const d of MA_DEFS) {
-      const s = MA_FN[d.type](values, d.period);
-      ma[d.key] = pts.flatMap((p, i) => (s[i] != null && Number.isFinite(s[i]!) ? [{ time: p.time, value: s[i]! }] : []));
-    }
-    const bb = computeBollingerBands(pts, 20, 2);
-    const macd = computeMACD(pts, 12, 26, 9);
-    const rsi = computeRSI(pts, 14);
-    return { ma, bb, macd, rsi };
-  }, [pts]);
+  const ind = useMemo(() => spreadIndicators(pts), [pts]);
 
   const mainEl = useRef<HTMLDivElement>(null), macdEl = useRef<HTMLDivElement>(null), rsiEl = useRef<HTMLDivElement>(null);
   const main = useRef<IChartApi | null>(null);
