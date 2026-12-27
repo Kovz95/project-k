@@ -86,3 +86,7 @@ export function rocScreenSpec(a: {
     ...(a.metric ? { metric: a.metric } : {}),
   };
 }
+
+// ── Evaluate: one configuration's record on one series ──
+/** What the Evaluate tab opens on beside the configuration (the wait is the page's one Min Hold, ROC_DEFAULTS.minHold). */
+export const ROC_EVAL_DEFAULTS = { side: "long" as "long" | "short" };

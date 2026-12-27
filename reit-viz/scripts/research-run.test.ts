@@ -3363,3 +3363,198 @@ test("research_evaluate, RSI Regime: each name's record counted again from its c
   assert.deepEqual([easy.signals, easy.horizons.map((h: any) => h.avgReturn)], [base.signals, base.horizons.map((h: any) => h.avgReturn)]);
   assert.ok(easy.horizons.every((h: any, i: number) => h.hitRate >= base.horizons[i].hitRate) && easy.horizons.some((h: any, i: number) => h.hitRate > base.horizons[i].hitRate), "an easier target is hit at least as often");
 });
+
+// ── research_evaluate, the next four pages: Slow Stochastic, TVA, Oscillators and ROC ──
+import { SLOW_STOCH_EVAL_DEFAULTS as SS_EVAL_D } from "@/lib/slowStochDefaults";
+import { TVA_EVAL_DEFAULTS as TVA_EVAL_D } from "@/lib/tvaDefaults";
+import { OSC_EVAL_DEFAULTS as OSC_EVAL_D, oscFreqKey } from "@/lib/oscillatorsDefaults";
+import { ROC_EVAL_DEFAULTS as ROC_EVAL_D } from "@/lib/rocDefaults";
+
+test("the Slow Stochastic, TVA, Oscillators and ROC pages evaluate through the modules the connector's runs call", () => {
+  const read = (p: string) => fs.readFileSync(p, "utf8");
+  const pages = {
+    slowstoch: { page: read("client/src/pages/SlowStochOptimizer.tsx"), mod: read("client/src/lib/slowStochEvaluate.ts"), handler: "const handleEvaluate = useCallback", after: "const inputSeriesControls",
+      call: /const out = await slowStochEvaluateRun\(\{ mode, pairTickerA, pairTickerB, selectedTicker, filteredTickers, basketTickers, basketMode, baskets, inputSelection, dateRange, freqKey, hourlyRun, runMetric, stochCloseOnly,\s+evalSignalKind, evalKLength, evalSmoothK, evalSmoothD, evalOBThr, evalOSThr, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \(evalToken !== runTokenRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/,
+      own: /computeSlowStoch|kdCrossSignals|evaluateSignals|fetchTickerSeries/, kept: ["const { slowK, slowD } = computeSlowStoch(closes, highs, lows, evalKLength, evalSmoothK, evalSmoothD);", "const evalResult = evaluateSignals(px ?? closes, priceDates, signalIndices, evalSide, targetReturn, minHold, undefined, \"3M\","],
+      state: ['useState<"long" | "short">(SLOW_STOCH_EVAL_DEFAULTS.side)', "useState(SLOW_STOCH_DEFAULTS.minHold)", "useState(SLOW_STOCH_DEFAULTS.targetReturn)", "useState(SLOW_STOCH_SCREEN_DEFAULTS.kLength)"] },
+    tva: { page: read("client/src/pages/TVAOptimizer.tsx"), mod: read("client/src/lib/tvaEvaluate.ts"), handler: "const handleEvaluate = useCallback", after: "}, [inputSelection, evaluating, runMode",
+      call: /const out = await tvaEvaluateRun\(\{ runMode, pairTickerA, pairTickerB, selectedTicker, filteredAllTickers, basketTickers, basketMode, baskets, inputSelection, dateRange, resampleMode,\s+length, smo, mult, threshold, signalType, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \("note" in out\) \{ setEvalNote\(out\.note\); return; \}\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceCtx\(out\.priceContext\);/,
+      own: /detectTvaSignals|buildEvalResult|fetchTickerOHLCV|fetchYahooVolumesByDate/, kept: ["const signals = detectTvaSignals(sigPrices, sigVolumes, { length, smo, mult, threshold, signalType });", "const evalRes = (buildEvalResult as any)(prices, dates, signalIdx, side, targetReturn, minHold, null, \"3M\");"],
+      state: ['useState<"long" | "short">(TVA_EVAL_DEFAULTS.side)', "useState(TVA_EVAL_DEFAULTS.minHold)", "useState(TVA_DEFAULTS.targetReturn)", "useState(TVA_SCREEN_DEFAULTS.length)"] },
+    oscillators: { page: read("client/src/pages/Oscillators.tsx"), mod: read("client/src/lib/oscillatorsEvaluate.ts"), handler: "const runEvaluate = useCallback", after: "const evalLabel = useMemo",
+      call: /const out = await oscEvaluateRun\(\{ mode, pairTickerA, pairTickerB, selectedTicker, filteredAllTickers, dateRange, frequency, ht, hourlyRun, runMetric, closeOnlyRun,\s+subMode, stochSignalMode, stochK, stochSmoothK, stochSmoothD, stochOS, stochOB, ewoFast, ewoSlow, ewoThreshPct, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \("note" in out\) \{ setEvalNote\(out\.note\); return; \}\s+if \(evalToken !== runTokenRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/,
+      own: /\bKt\(|\bwo\(|\bFt\(|\bhr\(|fetchTickerData\(/, kept: ["const signals = wo(kArr, dArr, stochOS, stochOB, stochSignalMode, warmup);", "const signals = Ft(ewoVals, thrAbs, warmup);", "const result = hr(outPrices, datesArr, signalIndices, evalSide, targetReturn, minHold, null, \"3M\","],
+      state: ["useState<string>(OSC_EVAL_DEFAULTS.side)", "useState(OSCILLATORS_DEFAULTS.minHold)", "useState(OSCILLATORS_DEFAULTS.targetReturn)", "useState(OSC_SCREEN_DEFAULTS.stochK)", "const ht = oscFreqKey(frequency as string);",
+        "return oscFetchTickerData(ticker, allDates, { hourlyRun, pairTickerA, pairTickerB, dateRange, runMetric });"] },
+    roc: { page: read("client/src/pages/ROCOptimizer.tsx"), mod: read("client/src/lib/rocEvaluate.ts"), handler: "const runEvaluate = useCallback", after: "}, [\n    mode,\n    pairTickerA,",
+      call: /const out = await rocEvaluateRun\(\{ mode, pairTickerA, pairTickerB, selectedTicker, filteredByUniverse, basketTickers, basketMode, userBaskets, inputSelection, dateRange, frequency, timeframeMode, hourlyRun,\s+signalType, period, slowPeriod, threshold, slopeLookback, evalSide, targetReturn, minHold \}\);\s+if \(!out\) return;\s+if \(runToken !== inputRunRef\.current\) return;[^\n]*\s+setEvalResult\(out\.result\);\s+setEvalRanKey\(startKey\);\s+setEvalPriceContext\(out\.priceContext\);/,
+      own: /detectSignals\(|buildBacktestResult\(|fetchTickerPriceData\(|rocWarmup\(/, kept: ["const detected = detectSignals(workingCloses, handler, opts, startIdx);", "const evalResultData = buildBacktestResult(workPx ?? workingCloses, workingDates, signalIndices, evalSide, targetReturn, minHold, undefined, \"3M\","],
+      state: ['useState<"long" | "short">(ROC_EVAL_DEFAULTS.side)', "useState(ROC_DEFAULTS.minHold)", "useState(ROC_DEFAULTS.targetReturn)", "useState(ROC_DEFAULTS.period)"] },
+  };
+  for (const [key, p] of Object.entries(pages)) {
+    assert.match(p.page, p.call, `${key}: the page calls the module with its own state`);
+    for (const line of p.state) assert.ok(p.page.includes(line), `${key}: ${line}`);
+    // The page keeps no second copy of the handler's work: the signals and the record are computed in the module alone.
+    const from = p.page.indexOf(p.handler), to = p.page.indexOf(p.after, from);
+    assert.ok(from > 0 && to > from, `${key}: the handler is where it was`);
+    assert.ok(!p.own.test(p.page.slice(from, to)), `${key}: the handler computes nothing itself`);
+    for (const line of p.kept) assert.ok(p.mod.includes(line), `${key}: ${line}`);
+  }
+  assert.deepEqual([SS_EVAL_D, TVA_EVAL_D, OSC_EVAL_D, ROC_EVAL_D], [{ side: "long" }, { side: "long", minHold: 0 }, { side: "long" }, { side: "long" }]);
+  assert.deepEqual(["daily", "weekly", "monthly", "weekly_on_daily", "60m"].map(oscFreqKey), ["daily", "weekly", "monthly", "daily", "daily"]);
+  assert.deepEqual(EVALUATE.map((e) => [e.key, e.kind, e.defaults]), [
+    ["rsi", "research-rsi-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
+    ["slowstoch", "research-slow-stoch-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 1 }],
+    ["tva", "research-tva-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
+    ["oscillators", "research-oscillators-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 0 }],
+    ["roc", "research-roc-evaluate", { frequency: "daily", datePreset: "10y", side: "long", targetPct: 5, minHold: 1 }],
+  ]);
+});
+
+test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each name's record counted again from its bars, signal by signal", async () => {
+  type Ask = Partial<{ frequency: string; period: string; side: "long" | "short"; targetPct: number; minHold: number }>;
+  const evalRun = async (key: string, ask: Ask, settings: Record<string, unknown>, names: string[]) => {
+    const e = EVALUATE.find((x) => x.key === key)!, sc = SCREENS.find((x) => x.key === key)!;
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const data = await RESEARCH[e.kind]({ list: names.map((ticker) => ({ ticker, name: ticker })), datePreset: c.period, settings: e.settings(c, s) }) as { rows: any[]; asked: number };
+    return { c, s, data, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const inRange = (t: string, preset: string) => {
+    const start = createDateRangeFromPreset(preset).start, from = start ? axis.findIndex((d) => d >= start) : 0;
+    return { closes: series[t].slice(from), dates: axis.slice(from), from };
+  };
+  const names = ["AAA", "BBB", "T1", "NEW"], full = ["AAA", "BBB", "T1"];
+  const heldTo = (r: Awaited<ReturnType<typeof evalRun>>, t: string, fired: number[], what: string) => {
+    const { closes, dates } = inRange(t, r.c.period), row = r.row(t);
+    assert.deepEqual([row.bars, row.from, row.to], [closes.length, dates[0], dates.at(-1)], `${what} ${t}: the bars read`);
+    holdRecord(row, recountRecord(closes, dates, fired, r.c.side, r.c.targetPct, r.c.minHold), `${what} ${t}`);
+    return row.signals as number;
+  };
+  const tally: Record<string, number> = {};
+
+  // ── Slow Stochastic: %K and %D from the engine on the bars in the range (highs and lows as the test site gives
+  // them, or the closes alone), the crossings counted here. A signal needs the three lengths and 20 bars before it.
+  const stochOn = (t: string, preset: string, k: number, sk: number, sd: number, closeOnly: boolean) => {
+    const { closes: c } = inRange(t, preset), h = closeOnly ? c : c.map((v) => v * 1.01), l = closeOnly ? c : c.map((v) => v * 0.99);
+    return stochSeries(h, l, c, k, sd, sk);
+  };
+  const stochFired = (line: { k: (number | null)[]; d: (number | null)[] }, kind: string, os: number, ob: number, side: "long" | "short", start: number) => {
+    const out: number[] = [];
+    for (let i = Math.max(1, start); i < line.k.length; i++) {
+      const [k, kp, d, dp] = [line.k[i], line.k[i - 1], line.d[i], line.d[i - 1]];
+      if (k == null || kp == null) continue;
+      let dir = 0;
+      if (kind === "k_threshold" || kind === "cross_out_of_band") dir = kp <= os && k > os ? 1 : kp >= ob && k < ob ? -1 : 0;
+      else if (d == null || dp == null) continue;
+      else if (kind === "kd_cross") dir = kp <= dp && k > d ? 1 : kp >= dp && k < d ? -1 : 0;
+      else dir = kp <= dp && k > d && k < os && d < os ? 1 : kp >= dp && k < d && k > ob && d > ob ? -1 : 0;
+      if (dir === (side === "long" ? 1 : -1)) out.push(i);
+    }
+    return out;
+  };
+  for (const [ask, settings] of [
+    [{}, { signal: "k_threshold" }], [{ side: "short" as const, targetPct: 3 }, { signal: "kd_cross", k_length: 5, smooth_k: 1, smooth_d: 3 }], [{ minHold: 12, period: "5y" }, { signal: "kd_cross", k_length: 21, smooth_k: 5 }],
+    [{ period: "all", targetPct: 8 }, { signal: "kd_cross_in_zone", close_only: true, overbought: 75, oversold: 25 }], [{ side: "short" as const }, { signal: "k_threshold", overbought: 90, oversold: 10 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("slowstoch", ask, settings, names);
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of full) {
+      const line = stochOn(t, r.c.period, r.s.k_length, r.s.smooth_k, r.s.smooth_d, r.s.close_only);
+      tally.slowstoch = (tally.slowstoch ?? 0) + heldTo(r, t, stochFired(line, r.s.signal, r.s.oversold, r.s.overbought, r.c.side, r.s.k_length + r.s.smooth_k + r.s.smooth_d + 20), `slowstoch ${JSON.stringify([ask, settings])}`);
+    }
+  }
+  // Weekly bars: fewer bars and fewer crossings, horizons in weeks.
+  const ssWk = (await evalRun("slowstoch", { frequency: "weekly" }, { signal: "kd_cross" }, ["AAA"])).row("AAA"), ssDay = (await evalRun("slowstoch", {}, { signal: "kd_cross" }, ["AAA"])).row("AAA");
+  assert.ok(ssWk.bars < ssDay.bars / 4 && ssWk.signals >= 5 && ssWk.signals < ssDay.signals && ssWk.horizons.length === 6, `${ssWk.signals} weekly crossings on ${ssWk.bars} bars`);
+
+  // ── Oscillators, the Stochastic: the same line and crossings, a signal after the three lengths and 5 bars.
+  for (const [ask, settings] of [
+    [{}, {}], [{ side: "short" as const, minHold: 10 }, { k_period: 5, smooth_k: 1, smooth_d: 3, oversold: 25, overbought: 75 }], [{ period: "5y", targetPct: 3 }, { stoch_signals: "k_crosses_d_in_zone", k_period: 21 }],
+    [{ side: "short" as const, period: "all" }, { close_only: true, k_period: 9 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("oscillators", ask, settings, names);
+    for (const t of full) {
+      const line = stochOn(t, r.c.period, r.s.k_period, r.s.smooth_k, r.s.smooth_d, r.s.close_only);
+      tally.stoch = (tally.stoch ?? 0) + heldTo(r, t, stochFired(line, r.s.stoch_signals, r.s.oversold, r.s.overbought, r.c.side, r.s.k_period + r.s.smooth_k + r.s.smooth_d + 5), `oscillators ${JSON.stringify([ask, settings])}`);
+    }
+    // Under a year of bars: the page says so in a note, which the run keeps.
+    assert.match(r.row("NEW").why, /No usable price data for NEW \(need ≥252 daily bars in the selected range\)/);
+    assert.equal(r.row("NEW").none, true);
+  }
+  // The EWO by its definition: the fast average of the bar's midpoint less the slow one (the midpoint of the test
+  // site's high and low is the close), crossing the threshold, a share of the last price, either way.
+  const sma = (xs: number[], n: number) => xs.map((_, i) => (i >= n - 1 ? xs.slice(i - n + 1, i + 1).reduce((p, q) => p + q, 0) / n : null));
+  for (const [ask, settings] of [
+    [{}, { family: "ewo" }], [{ side: "short" as const, targetPct: 8 }, { family: "ewo", ewo_fast: 10, ewo_slow: 50 }], [{ period: "5y", minHold: 20 }, { family: "ewo", ewo_fast: 8, ewo_slow: 21, ewo_threshold_pct: 1 }],
+    [{ side: "short" as const }, { family: "ewo", ewo_threshold_pct: 0.5 }],
+  ] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("oscillators", ask, settings, full);
+    for (const t of full) {
+      const { closes: c } = inRange(t, r.c.period), fast = sma(c, r.s.ewo_fast), slow = sma(c, r.s.ewo_slow), thr = (r.s.ewo_threshold_pct / 100) * Math.abs(c.at(-1)!), fired: number[] = [];
+      for (let i = Math.max(r.s.ewo_fast, r.s.ewo_slow) + 5; i < c.length; i++) {
+        if (fast[i] == null || slow[i] == null || fast[i - 1] == null || slow[i - 1] == null) continue;
+        const cur = fast[i]! - slow[i]!, prev = fast[i - 1]! - slow[i - 1]!;
+        if (r.c.side === "long" ? prev <= thr && cur > thr : !(prev <= thr && cur > thr) && prev >= -thr && cur < -thr) fired.push(i);
+      }
+      tally.ewo = (tally.ewo ?? 0) + heldTo(r, t, fired, `ewo ${JSON.stringify([ask, settings])}`);
+    }
+  }
+  const oscWk = (await evalRun("oscillators", { frequency: "weekly" }, {}, ["AAA"])).row("AAA"), oscDay = (await evalRun("oscillators", {}, {}, ["AAA"])).row("AAA");
+  assert.ok(oscWk.bars < oscDay.bars / 4 && oscWk.signals >= 3 && oscWk.signals < oscDay.signals, `${oscWk.signals} weekly signals on ${oscWk.bars} bars`);
+
+  // ── ROC, from the closes: the rate of change over n bars in percent, its crossings counted here. A signal needs
+  // the period and 126 bars before it.
+  const rocFired = (t: string, preset: string, n: number, hit: (prev: number, cur: number) => boolean) => {
+    const { closes: c } = inRange(t, preset), roc = c.map((v, i) => (i >= n ? ((v - c[i - n]) / c[i - n]) * 100 : null)), out: number[] = [];
+    for (let i = Math.max(1, n + 126); i < c.length; i++) if (roc[i] != null && roc[i - 1] != null && hit(roc[i - 1]!, roc[i]!)) out.push(i);
+    return out;
+  };
+  for (const [ask, settings, hit] of [
+    [{}, {}, (p: number, c: number) => p <= 0 && c > 0], [{ side: "short" as const, targetPct: 3 }, { roc_period: 50 }, (p: number, c: number) => p >= 0 && c < 0],
+    [{ period: "5y", minHold: 15 }, { signal: "threshold_cross", roc_period: 10, threshold_pct: 2 }, (p: number, c: number) => p <= 2 && c > 2],
+    [{ side: "short" as const, period: "all" }, { signal: "threshold_cross", roc_period: 10, threshold_pct: 2 }, (p: number, c: number) => p >= -2 && c < -2],
+    // A reversion: coming back up inside the lower level is the long side, falling back inside the upper one the short.
+    [{}, { signal: "threshold_reversion", roc_period: 10, threshold_pct: 2 }, (p: number, c: number) => p <= -2 && c > -2], [{ side: "short" as const }, { signal: "threshold_reversion", roc_period: 10, threshold_pct: 2 }, (p: number, c: number) => p >= 2 && c < 2],
+  ] as [Ask, Record<string, any>, (p: number, c: number) => boolean][]) {
+    const r = await evalRun("roc", ask, settings, names);
+    assert.deepEqual(r.data.rows.filter((x) => x.none).map((x) => x.ticker), ["NEW"], JSON.stringify(settings));
+    for (const t of full) tally.roc = (tally.roc ?? 0) + heldTo(r, t, rocFired(t, r.c.period, r.s.roc_period, hit), `roc ${JSON.stringify([ask, settings])}`);
+  }
+  // The other two signal types and weekly bars run, on fewer signals than a zero cross of a short period.
+  const rocZero = (await evalRun("roc", {}, { roc_period: 5 }, ["AAA"])).row("AAA");
+  for (const [ask, settings] of [[{}, { signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }], [{}, { signal: "slope_curvature", roc_period: 20, slope_lookback: 3 }], [{ frequency: "weekly" }, { roc_period: 5 }], [{ frequency: "monthly", period: "all" }, { roc_period: 3 }]] as [Ask, Record<string, any>][]) {
+    const row = (await evalRun("roc", ask, settings, ["AAA"])).row("AAA");
+    // Monthly bars have no horizon under a month.
+    assert.ok(row.signals >= 2 && row.signals !== rocZero.signals && row.record.length === row.signals && row.horizons.length === (ask.frequency === "monthly" ? 4 : 6), `roc ${JSON.stringify([ask, settings])}: ${row.signals} signals, ${row.horizons.length} horizons`);
+    // Weekly and monthly bars are the name's own weeks and months, not its days.
+    if (ask.frequency) assert.ok(row.bars < rocZero.bars / (ask.frequency === "monthly" ? 15 : 4), `roc ${ask.frequency}: ${row.bars} bars`);
+  }
+
+  // ── TVA, the regime flip: the oscillator's line from the engine on the bars the page loads, its crossings of 0
+  // counted here. Up through 0 is the long side.
+  const [tEng] = await Promise.all([import("@/lib/tvaEngine")]);
+  const tvaBars = async (ticker: string, preset: string) => tEng.loadTvaWork({ ticker, name: ticker }, { runMode: "basket", resampleMode: "daily", frequency: "daily", dateRange: createDateRangeFromPreset(preset), pairTickerA: "", pairTickerB: "", variant: null } as any, { globalDates: [], combinedBasketDef: null });
+  for (const [ask, settings] of [[{}, {}], [{ side: "short" as const, targetPct: 3 }, { length: 10, smoothing: 3, multiplier: 7 }], [{ period: "5y", minHold: 10 }, { length: 30 }]] as [Ask, Record<string, any>][]) {
+    const r = await evalRun("tva", ask, settings, [...names, "NOVOL"]);
+    for (const t of full) {
+      const w = await tvaBars(t, r.c.period) as any;
+      const os = doorTva(w.workPrices, w.workVolumes, r.s.length, r.s.smoothing, r.s.multiplier).os as number[], fired: number[] = [];
+      for (let x = Math.max(r.s.length, r.s.smoothing) + 1; x < os.length; x++) {
+        if (!Number.isFinite(os[x - 1]) || !Number.isFinite(os[x])) continue;
+        if (r.c.side === "long" ? os[x - 1] <= 0 && os[x] > 0 : !(os[x - 1] <= 0 && os[x] > 0) && os[x - 1] >= 0 && os[x] < 0) fired.push(x);
+      }
+      tally.tva = (tally.tva ?? 0) + heldTo(r, t, fired, `tva ${JSON.stringify([ask, settings])}`);
+    }
+    // No volume, or under a year of bars: the page's own note.
+    assert.match(r.row("NOVOL").why, /No daily volume for NOVOL/);
+    assert.match(r.row("NEW").why, /NEW: fewer than \d+ daily bars in the selected range/);
+  }
+  // The pressure crossing its threshold, and weekly bars scored on the daily closes: fewer signals than the flips.
+  const tvaFlip = (await evalRun("tva", {}, {}, ["AAA"])).row("AAA");
+  const tvaThr = (await evalRun("tva", {}, { signal: "threshold_cross", threshold: 0.5 }, ["AAA"])).row("AAA"), tvaWk = (await evalRun("tva", { frequency: "weekly" }, {}, ["AAA"])).row("AAA");
+  assert.ok(tvaThr.signals >= 1 && tvaThr.signals !== tvaFlip.signals && tvaThr.record.length === tvaThr.signals, `${tvaThr.signals} threshold crossings`);
+  assert.ok(tvaWk.signals >= 2 && tvaWk.signals < tvaFlip.signals && tvaWk.bars === tvaFlip.bars, `${tvaWk.signals} weekly flips, scored on ${tvaWk.bars} daily bars`);
+
+  assert.ok(tally.slowstoch >= 300 && tally.stoch >= 150 && tally.ewo >= 100 && tally.roc >= 150 && tally.tva >= 60, JSON.stringify(tally));
+});

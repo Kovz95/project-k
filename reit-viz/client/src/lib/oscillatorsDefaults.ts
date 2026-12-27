@@ -82,3 +82,10 @@ export function oscScreenSpec(a: {
     ...(a.closeOnly ? { closeOnly: true } : {}),
   };
 }
+
+// ── Evaluate: one configuration's record on one series ──
+/** What the Evaluate tab opens on beside the configuration (the wait is the page's one Min Hold, OSCILLATORS_DEFAULTS.minHold). */
+export const OSC_EVAL_DEFAULTS = { side: "long" as "long" | "short" };
+/** The bars a frequency reads its prices on (the page's `ht`). */
+export const oscFreqKey = (frequency: string): "daily" | "weekly" | "monthly" =>
+  frequency === "weekly" ? "weekly" : frequency === "monthly" ? "monthly" : "daily";
