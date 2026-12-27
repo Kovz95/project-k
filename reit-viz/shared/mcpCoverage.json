@@ -123,7 +123,7 @@
   { "group": "Valuation", "page": "Scatter", "at": ["/scatter"], "does": [
     {"what": "Two or three metrics across names on a day", "is": "tool", "tools": ["metric_cross_section"]},
     {"what": "What sorting on the metric would have earned", "is": "tool", "tools": ["quintile_backtest"]},
-    {"what": "The fit line and each name's residual; a name's path over time", "is": "todo", "step": "C"},
+    {"what": "The fit line and each name's residual; a name's path over time", "is": "tool", "tools": ["metric_cross_section", "metric_history"]},
     {"what": "Templates, colours, zoom, PNG and CSV", "is": "view"}
   ] },
   { "group": "Valuation", "page": "Heatmap", "at": ["/heatmap"], "does": [

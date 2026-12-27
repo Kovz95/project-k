@@ -548,6 +548,15 @@ In-App Channels' rules on `alert_inbox`, the queue on `alert_monitoring`, the Pr
     (`TodayTab.tsx`) and the Book's position rule (`lib/bookStore.ts`, as `lib/bookPositions.ts`) moved as they stood
     into `lib/dailySizesView.ts`; run against the old code on 8,000 random lists, Books and volumes, the notes and side
     notes rendered from the old JSX.
+14. **Scatter's fit** (2026-12-26): `metric_cross_section` takes `fit` with two metrics: the page's fit of Y on X over
+    the names with both on the day, on its log axes if asked. It answers the page's line (from 3 names) with the label
+    it writes on the plot, or with `by` a line a group at a classification level (groups of 3 or more, as the page's
+    Regression choice draws them; a level the workbook doesn't use is refused with the levels it does), each name's
+    residual from the line over every name, the page's Outliers (the three furthest above, "expensive", and below,
+    "cheap", from 5 names), the mean response's band at a chosen level, and the LOESS curve with a span. The page
+    draws no path over time: `metric_history` on each of the two metrics reads a name's. The fit and its labels moved
+    as they stood from `pages/Scatter.tsx` into `lib/scatterFit.ts`; run against the old code on 30,000 random point
+    sets (zeros, negatives, ties, one X for every name, log axes, every level and switch).
 
 ## 5. Rules that stay
 
@@ -600,7 +609,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 241: 168 covered, 20 partly, 39 to build, 3 off, 11 need none |
+| Things a person does on viz's pages | 241: 169 covered, 20 partly, 38 to build, 3 off, 11 need none |
 | Things a person does in the alert section | 49: 34 covered, 0 partly, 6 to build, 9 off, 0 need none |
 | Server routes | 272: 177 covered, 0 partly, 34 to build, 41 off, 20 need none |
 | Alert section actions | 133: 70 covered, 0 partly, 14 to build, 47 off, 2 need none |
@@ -716,7 +725,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`attribution-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 | **Scatter** `/scatter` | Two or three metrics across names on a day | ✅ `metric_cross_section` |
 |  | What sorting on the metric would have earned | ✅ `quintile_backtest` |
-|  | The fit line and each name's residual; a name's path over time | ☐ C |
+|  | The fit line and each name's residual; a name's path over time | ✅ `metric_cross_section`, `metric_history` |
 |  | Templates, colours, zoom, PNG and CSV | view only |
 | **Heatmap** `/heatmap` | Metrics across names as values, z-scores or percentiles | ✅ `metric_cross_section`, `valuation_snapshot` |
 |  | Pair matrix: every pair of a group | ✅ `pairs_screen` |

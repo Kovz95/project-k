@@ -499,8 +499,12 @@ function mountSite(app: express.Express) {
     res.json({ targetSeries: dates.map((_, i) => (t === "CCC" || i === dates.length - 1 ? null : 10 + i)), groupSeries: dates.map(() => 10), dates, peerClass: "Office REITs", n: 3 });
   });
   const cross: Record<string, number[]> = { AAA: [10.123456789, 4, 1], BBB: [20, 6, 2], CCC: [15, 5, 3] };
+  // Scatter's fit (metric_cross_section's `fit`): eight names with both values, one without X. Its line over all
+  // eight is y = 0.5x + 5.55 (worked out by hand); F8's Y is below 0, so a log Y leaves it out.
+  const FIT: [string, number | null, number, string][] = [["F1", 1, 3.1, "Office"], ["F2", 2, 4.8, "Office"], ["F3", 3, 7.4, "Office"], ["F4", 4, 8.9, "Retail"], ["F5", 5, 11.2, "Retail"], ["F6", 6, 12.7, "Retail"], ["F7", 7, 15.3, ""], ["F8", 8, -1, "Retail"], ["F9", null, 2, "Office"]];
   app.get("/api/scatter", (req, res) => {
     note(req);
+    if (req.query.x === "Fit X") return void res.json({ points: FIT.map(([t, x, y, sector]) => ({ ticker: t, name: `Fit ${t}`, subindustry: "Office REITs", sector, x, y, z: null })), resolvedDate: "2026-12-23" });
     res.json({ points: names.map((n) => ({ ticker: n.ticker, name: n.name, subindustry: n.subindustry, x: cross[n.ticker]?.[0] ?? null, y: cross[n.ticker]?.[1] ?? null, z: req.query.z ? cross[n.ticker]?.[2] ?? null : null })), resolvedDate: req.query.date ? "2026-11-30" : "2026-12-23" });
   });
   // The Scatter page's backtest samples (server/routes.ts): 12 names over 4 rebalance dates. Name i's metric is i
@@ -2320,6 +2324,25 @@ test("metric_cross_section and cohort_backtest: metrics across the workbook on a
   assert.match(vol.metrics[0].note, /not kept up between uploads.*`liquidity`/);
   assert.equal(vol.metrics[1].note, "a workbook series the site doesn't keep up between uploads");
   assert.match((await call("metric_cross_section", { metrics: ["close"], tickers: ["AAA"], basket: "My Office" })).error!, /tickers or a basket, not both/);
+
+  // Scatter's fit: the line over every name, each name's residual, the page's outliers, its band and curve.
+  const fit = (await call("metric_cross_section", { metrics: ["Fit X", "Fit Y"], fit: { loess_span: 0.5 } })).data;
+  assert.deepEqual([fit.fit.x, fit.fit.y, fit.fit.names, fit.fit.line], ["Fit X", "Fit Y", 8, { slope: 0.5, intercept: 5.55, r_squared: 0.0520523, label: "R²=0.052  β=0.500  α=5.55", reading: "Above = expensive; Below = cheap" }]);
+  assert.deepEqual(fit.rows.map((r: { ticker: string; residual?: number }) => [r.ticker, r.residual]), [["F1", -2.95], ["F2", -1.75], ["F3", 0.35], ["F4", 1.35], ["F5", 3.15], ["F6", 4.15], ["F7", 6.25], ["F8", -10.55], ["F9", undefined]], "a name without X has no residual");
+  assert.deepEqual([fit.fit.expensive, fit.fit.cheap], [["F7", "F6", "F5"], ["F2", "F1", "F8"]], "the three furthest above, then the three furthest below in the page's order");
+  assert.deepEqual([fit.fit.band.level_pct, fit.fit.band.residual_se, fit.fit.band.at.map((b: { x: number; fitted: number }) => [b.x, b.fitted])], [95, 5.64535, [[1, 6.05], [2.75, 6.925], [4.5, 7.8], [6.25, 8.675], [8, 9.55]]]);
+  for (const b of fit.fit.band.at) assert.ok(b.low < b.fitted && b.fitted < b.high && Math.abs((b.high - b.fitted) - (b.fitted - b.low)) < 1e-3, "the band sits evenly about the line");
+  assert.ok(fit.fit.band.at[2].high - fit.fit.band.at[2].low < fit.fit.band.at[0].high - fit.fit.band.at[0].low, "narrowest at the mean X");
+  assert.equal(fit.fit.loess.length, 64);
+  const grouped = (await call("metric_cross_section", { metrics: ["Fit X", "Fit Y"], fit: { by: "sector" } })).data.fit;
+  assert.deepEqual([grouped.by, grouped.groups, "line" in grouped, "band" in grouped, grouped.expensive], ["sector", [
+    { group: "Office", names: 3, slope: 2.15, intercept: 0.8, r_squared: 0.985608, label: "Office R²=0.99 n=3" },
+    { group: "Retail", names: 4, slope: -2.63429, intercept: 23.0971, r_squared: 0.532027, label: "Retail R²=0.53 n=4" },
+  ], false, false, ["F7", "F6", "F5"]], "a group of fewer than 3 (F7's, Other) has no line; the page draws no line over every name then, and no band");
+  const logged = (await call("metric_cross_section", { metrics: ["Fit X", "Fit Y"], fit: { log_x: true, log_y: true } })).data.fit;
+  assert.deepEqual([logged.names, logged.left_out_on_the_log_axis, logged.line.slope, logged.line.intercept, logged.line.r_squared], [7, 1, 0.824115, 0.468244, 0.993089], "a value at or below 0 has no place on a log axis");
+  assert.match((await call("metric_cross_section", { metrics: ["Fit X"], fit: {} })).error!, /fit: give two metrics, X then Y/);
+  assert.match((await call("metric_cross_section", { metrics: ["Fit X", "Fit Y"], fit: { by: "subsector" } })).error!, /fit: this workbook's classification has no subsector level \(the page offers [a-zA-Z, ]*sector/);
 
   site.asked.length = 0;
   const b = (await call("cohort_backtest", { tickers: ["aaa", "BBB", "OFF"], horizons: [126, 21, 126] })).data;

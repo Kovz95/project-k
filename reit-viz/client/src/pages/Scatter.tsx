@@ -1,5 +1,6 @@
 // Reconstructed from recovered-bundle/Scatter-BxBV76dr.js on 2026-06-11
-import { computeRegression, pearsonCorr, planeBacktest, PLANE_BT_Q, sampleStdArr, type RegressionResult } from "@/lib/planeBacktest";
+import { pearsonCorr, planeBacktest, PLANE_BT_Q, sampleStdArr } from "@/lib/planeBacktest";
+import { ABOVE_LINE, BELOW_LINE, bandHalfWidth, confBandOf, fitLabel, groupFitLabel, groupFitsOf, loessOf, outliersOf, overallFitOf, REGRESSION_LEVEL_OPTIONS, transformPoints, type XY } from "@/lib/scatterFit";
 import { visibleLevelsOf } from "@/lib/classTaxonomy";
 import { useState, useRef, useEffect, useMemo, useCallback } from "react";
 import { useResolvedTheme } from "@/lib/theme";
@@ -182,16 +183,6 @@ function persistSavedPresets(presets: Record<string, any>) {
   } catch { /* storage full / unavailable */ }
 }
 
-const REGRESSION_LEVEL_OPTIONS = [
-  { key: "none", label: "All (universe)" },
-  { key: "economy", label: "Economy" },
-  { key: "sector", label: "Sector" },
-  { key: "subsector", label: "Subsector" },
-  { key: "industryGroup", label: "Industry Group" },
-  { key: "industry", label: "Industry" },
-  { key: "subindustry", label: "Subindustry" },
-];
-
 // ---------------------------------------------------------------------------
 // Helpers
 // ---------------------------------------------------------------------------
@@ -221,7 +212,6 @@ function getCategoryColor(idx: number): string {
 // ---------------------------------------------------------------------------
 // Stats / ML helpers — all pure & deterministic (no Math.random / Date)
 // ---------------------------------------------------------------------------
-interface XY { x: number; y: number }
 
 // Cluster palette (reuse category colors)
 const CLUSTER_COLORS = CATEGORY_COLORS;
@@ -298,37 +288,6 @@ function convexHull(points: XY[]): XY[] {
   return lower.concat(upper);
 }
 
-// LOESS (local linear, tricube weights) — returns a sorted smooth curve.
-function loessCurve(points: XY[], span: number, nOut = 64): XY[] {
-  const n = points.length;
-  if (n < 4) return [];
-  const pts = points.slice().sort((a, b) => a.x - b.x);
-  const xs = pts.map((p) => p.x);
-  const xMin = xs[0], xMax = xs[n - 1];
-  if (xMax - xMin < 1e-12) return [];
-  const k = Math.max(2, Math.floor(Math.min(1, Math.max(0.1, span)) * n));
-  const out: XY[] = [];
-  for (let i = 0; i < nOut; i++) {
-    const x0 = xMin + ((xMax - xMin) * i) / (nOut - 1);
-    const sorted = xs.map((x) => Math.abs(x - x0)).sort((a, b) => a - b);
-    const h = sorted[Math.min(k, n) - 1] || 1e-9;
-    let sw = 0, swx = 0, swy = 0, swxx = 0, swxy = 0;
-    for (let j = 0; j < n; j++) {
-      const d = Math.abs(pts[j].x - x0) / (h || 1e-9);
-      if (d >= 1) continue;
-      const w = (1 - d ** 3) ** 3;
-      sw += w; swx += w * pts[j].x; swy += w * pts[j].y; swxx += w * pts[j].x * pts[j].x; swxy += w * pts[j].x * pts[j].y;
-    }
-    if (sw === 0) continue;
-    const denom = sw * swxx - swx * swx;
-    const yhat = Math.abs(denom) < 1e-12
-      ? swy / sw
-      : (() => { const b = (sw * swxy - swx * swy) / denom; const a = (swy - b * swx) / sw; return a + b * x0; })();
-    out.push({ x: x0, y: yhat });
-  }
-  return out;
-}
-
 // Mahalanobis distance of each point from the joint centroid (2D).
 function mahalanobisDist(points: XY[]): number[] {
   const n = points.length;
@@ -345,26 +304,6 @@ function mahalanobisDist(points: XY[]): number[] {
     const dx = p.x - mx, dy = p.y - my;
     return Math.sqrt(Math.max(0, dx * dx * ixx + dy * dy * iyy + 2 * dx * dy * ixy));
   });
-}
-
-// Inverse normal CDF (Acklam) — for confidence-band z, then bumped to a t-quantile.
-function invNorm(p: number): number {
-  if (p <= 0) return -6; if (p >= 1) return 6;
-  const a = [-3.969683028665376e+01, 2.209460984245205e+02, -2.759285104469687e+02, 1.383577518672690e+02, -3.066479806614716e+01, 2.506628277459239e+00];
-  const b = [-5.447609879822406e+01, 1.615858368580409e+02, -1.556989798598866e+02, 6.680131188771972e+01, -1.328068155288572e+01];
-  const c = [-7.784894002430293e-03, -3.223964580411365e-01, -2.400758277161838e+00, -2.549732539343734e+00, 4.374664141464968e+00, 2.938163982698783e+00];
-  const d = [7.784695709041462e-03, 3.224671290700398e-01, 2.445134137142996e+00, 3.754408661907416e+00];
-  const pl = 0.02425;
-  if (p < pl) { const q = Math.sqrt(-2 * Math.log(p)); return (((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
-  if (p > 1 - pl) { const q = Math.sqrt(-2 * Math.log(1 - p)); return -(((((c[0] * q + c[1]) * q + c[2]) * q + c[3]) * q + c[4]) * q + c[5]) / ((((d[0] * q + d[1]) * q + d[2]) * q + d[3]) * q + 1); }
-  const q = p - 0.5, r = q * q;
-  return (((((a[0] * r + a[1]) * r + a[2]) * r + a[3]) * r + a[4]) * r + a[5]) * q / (((((b[0] * r + b[1]) * r + b[2]) * r + b[3]) * r + b[4]) * r + 1);
-}
-function tCritical(conf: number, dof: number): number {
-  const z = invNorm(1 - (1 - conf) / 2);
-  if (dof >= 100) return z;
-  // Cornish–Fisher bump from z to Student-t
-  return z + (z ** 3 + z) / (4 * dof) + (5 * z ** 5 + 16 * z ** 3 + 3 * z) / (96 * dof * dof);
 }
 
 // ---------------------------------------------------------------------------
@@ -677,60 +616,24 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
   }, [rawPoints, searchText, classFilters, manualTickers, universeTickers, basketScope.members, geo.filterByGeo]);
 
   const transformedPoints = useMemo(
-    () =>
-      filteredPoints
-        .filter((p) => !(logX && p.x <= 0) && !(logY && p.y <= 0))
-        .map((p) => ({
-          ...p,
-          x: logX ? Math.log10(p.x) : p.x,
-          y: logY ? Math.log10(p.y) : p.y,
-          _rawX: p.x,
-          _rawY: p.y,
-        })),
+    () => transformPoints(filteredPoints, logX, logY),
     [filteredPoints, logX, logY]
   );
 
   const overallRegression = useMemo(
-    () =>
-      !showRegression || regressionLevel !== "none" || transformedPoints.length < 3
-        ? null
-        : computeRegression(transformedPoints.map((p) => ({ x: p.x, y: p.y }))),
+    () => overallFitOf(transformedPoints, showRegression, regressionLevel),
     [transformedPoints, showRegression, regressionLevel]
   );
 
-  const groupRegressions = useMemo(() => {
-    if (!showRegression || regressionLevel === "none") return [];
-    const groups: Record<string, { x: number; y: number }[]> = {};
-    for (const p of transformedPoints) {
-      const key = (p as any)[regressionLevel] || "Other";
-      if (!groups[key]) groups[key] = [];
-      groups[key].push({ x: p.x, y: p.y });
-    }
-    return Object.entries(groups)
-      .filter(([, pts]) => pts.length >= 3)
-      .map(([group, pts]) => ({ group, reg: computeRegression(pts), points: pts }))
-      .sort((a, b) => a.group.localeCompare(b.group));
-  }, [transformedPoints, showRegression, regressionLevel]);
+  const groupRegressions = useMemo(
+    () => groupFitsOf(transformedPoints, showRegression, regressionLevel),
+    [transformedPoints, showRegression, regressionLevel]
+  );
 
-  const outlierTickers = useMemo(() => {
-    if (!showOutliers || transformedPoints.length < 5) return { above: [], below: [] };
-    const reg =
-      overallRegression ??
-      (transformedPoints.length >= 3
-        ? computeRegression(transformedPoints.map((p) => ({ x: p.x, y: p.y })))
-        : null);
-    if (!reg) return { above: [], below: [] };
-    const { slope, intercept } = reg;
-    const residuals = transformedPoints.map((p) => ({
-      ticker: p.ticker,
-      residual: p.y - (slope * p.x + intercept),
-    }));
-    residuals.sort((a, b) => b.residual - a.residual);
-    return {
-      above: residuals.slice(0, 3).map((r) => r.ticker),
-      below: residuals.slice(-3).map((r) => r.ticker),
-    };
-  }, [transformedPoints, overallRegression, showOutliers]);
+  const outlierTickers = useMemo(
+    () => outliersOf(transformedPoints, overallRegression, showOutliers),
+    [transformedPoints, overallRegression, showOutliers]
+  );
 
   const bubbleSizeRange = useMemo(() => {
     if (metricZ === "none") return null;
@@ -1027,24 +930,15 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
 
   // LOESS smooth curve (data coords).
   const loessResult = useMemo(
-    () => (!showLoess || transformedPoints.length < 6 ? null : loessCurve(transformedPoints.map((p) => ({ x: p.x, y: p.y })), loessSpan)),
+    () => loessOf(transformedPoints, showLoess, loessSpan),
     [showLoess, transformedPoints, loessSpan]
   );
 
   // Confidence band around the OLS mean response.
-  const confBandResult = useMemo(() => {
-    if (!showConfBand || !overallRegression || transformedPoints.length < 4) return null;
-    const { slope, intercept } = overallRegression;
-    const n = transformedPoints.length;
-    const mx = transformedPoints.reduce((s, p) => s + p.x, 0) / n;
-    const ssxx = transformedPoints.reduce((s, p) => s + (p.x - mx) ** 2, 0);
-    let sse = 0;
-    for (const p of transformedPoints) { const r = p.y - (slope * p.x + intercept); sse += r * r; }
-    const dof = n - 2;
-    if (dof < 1 || ssxx <= 0) return null;
-    const se = Math.sqrt(sse / dof);
-    return { slope, intercept, se, t: tCritical(confLevel / 100, dof), mx, ssxx, n };
-  }, [showConfBand, overallRegression, transformedPoints, confLevel]);
+  const confBandResult = useMemo(
+    () => confBandOf(transformedPoints, overallRegression, showConfBand, confLevel),
+    [showConfBand, overallRegression, transformedPoints, confLevel]
+  );
 
   const naturalRange = useMemo(() => {
     if (transformedPoints.length === 0) return { xMin: 0, xMax: 1, yMin: 0, yMax: 1 };
@@ -1263,7 +1157,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
 
     // Overall regression
     if (showRegression && overallRegression) {
-      const { slope, intercept, rSquared } = overallRegression;
+      const { slope, intercept } = overallRegression;
       ctx.strokeStyle = "rgba(239, 68, 68, 0.7)";
       ctx.lineWidth = 2;
       ctx.setLineDash([8, 4]);
@@ -1276,7 +1170,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       ctx.font = "bold 10px 'JetBrains Mono', monospace";
       ctx.textAlign = "left";
       ctx.fillText(
-        `R²=${rSquared.toFixed(3)}  β=${slope.toFixed(3)}  α=${intercept.toFixed(2)}`,
+        fitLabel(overallRegression),
         margins.left + 6,
         margins.top + 14
       );
@@ -1285,20 +1179,20 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       const midX = (Math.min(...transformedPoints.map((p) => p.x)) + Math.max(...transformedPoints.map((p) => p.x))) / 2;
       const midRegY = slope * midX + intercept;
       ctx.textAlign = "left";
-      ctx.fillText("Above = expensive", margins.left + 6, ty(midRegY) - 8);
-      ctx.fillText("Below = cheap", margins.left + 6, ty(midRegY) + 14);
+      ctx.fillText(ABOVE_LINE, margins.left + 6, ty(midRegY) - 8);
+      ctx.fillText(BELOW_LINE, margins.left + 6, ty(midRegY) + 14);
     }
 
     // Regression confidence band (mean-response CI around the OLS line)
     if (confBandResult) {
-      const { slope, intercept, se, t, mx, ssxx, n: nB } = confBandResult;
+      const { slope, intercept } = confBandResult;
       const steps = 48;
       const upper: [number, number][] = [];
       const lower: [number, number][] = [];
       for (let i = 0; i <= steps; i++) {
         const xv = xMin + ((xMax - xMin) * i) / steps;
         const yv = slope * xv + intercept;
-        const half = t * se * Math.sqrt(1 / nB + ((xv - mx) ** 2) / ssxx);
+        const half = bandHalfWidth(confBandResult, xv);
         upper.push([tx(xv), ty(yv + half)]);
         lower.push([tx(xv), ty(yv - half)]);
       }
@@ -1315,7 +1209,7 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
       let labelY = margins.top + 14;
       groupRegressions.forEach((grp, idx) => {
         const color = GROUP_COLORS[idx % GROUP_COLORS.length];
-        const { slope, intercept, rSquared } = grp.reg;
+        const { slope, intercept } = grp.reg;
         ctx.strokeStyle = color;
         ctx.lineWidth = 1.5;
         ctx.setLineDash([6, 3]);
@@ -1330,9 +1224,8 @@ function ScatterPane({ stateKey, paneId, paneCount, onAdd, onRemove }: ScatterPa
         ctx.fillStyle = color;
         ctx.font = "bold 9px 'JetBrains Mono', monospace";
         ctx.textAlign = "left";
-        const grpLabel = grp.group.replace(" Equity REITs", "").slice(0, 20);
         ctx.fillText(
-          `${grpLabel} R²=${rSquared.toFixed(2)} n=${grp.points.length}`,
+          groupFitLabel(grp.group, grp.reg, grp.points.length),
           margins.left + 6,
           labelY
         );

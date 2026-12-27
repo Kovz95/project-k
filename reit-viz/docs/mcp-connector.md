@@ -101,7 +101,7 @@ tools that manage alerts are in `siteTools.ts`, which `buildTools` hands its hel
 | `pairs_screen` | `/api/pairs-screen` | every pair of a group: how stretched its ratio is, correlation, beta, cointegration and half-life |
 | `metric_pair` | `/api/pairs` | one pair of workbook names on any series: the ratio, its z, the legs' correlation, the ratio against its own history |
 | `relative_value` | `/api/peer-relative`, `/api/rv-verdict-batch` | a name's metric against its peer group's, its premium, where that premium stands for the name, and with a growth metric the Attractive / Neutral / Expensive verdict |
-| `metric_cross_section` | `/api/scatter`, `/api/batch-trailing` | up to three metrics for every workbook name on a day, the day read (`as_of`), and the day of each value carried from an earlier one (`value_dates`) |
+| `metric_cross_section` | `/api/scatter`, `/api/batch-trailing` | up to three metrics for every workbook name on a day, the day read (`as_of`), and the day of each value carried from an earlier one (`value_dates`); with `fit`, the Scatter page's fit of the second on the first (its line or a line a group, each name's residual, the names furthest above and below, the band, the LOESS curve) |
 | `cohort_backtest` | `/api/cohort-backtest` | a group's forward returns from a start day beside the whole workbook's |
 | `quintile_backtest` | `/api/scatter-backtest` | names sorted into quintiles on a metric at each rebalance: each quintile's return, the top-minus-bottom spread, the IC |
 | `formula_series` | `/api/formula` | one series + − × ÷ another or a number, the newest value against its own history |
