@@ -1017,7 +1017,7 @@ export const SCREENS: ScreenPage[] = [
       horizon: s.horizon_days, measure: s.measure, lookback: c.period, cond: attrPresetOf(s).cond,
     }),
     asked: (s) => ({ preset: s.preset, basis: s.basis, basis_period: s.basis_period, window_days: s.window_days, threshold: s.threshold, horizon_days: s.horizon_days, measure: s.measure, group_by: s.group_by }),
-    notOffered: "a condition built clause by clause, the Study tab (every past date a condition was met and what followed), the table's column filters and a basket as a scope that follows its members: the page itself shows those; run_page's attribution reads one name's split in depth",
+    notOffered: "a condition built clause by clause on the Screen tab, the table's column filters and a basket as a scope that follows its members: the page itself shows those. The Study tab (every past day a condition was met, and what followed) is research_evaluate's (page valattr); run_page's attribution reads one name's split in depth",
   },
   {
     key: "stock", kind: "stock-screener",

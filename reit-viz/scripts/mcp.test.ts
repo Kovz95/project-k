@@ -7006,14 +7006,18 @@ test("research_evaluate: a page's Evaluate on the configuration its Screen takes
   assert.deepEqual([pg.evaluate.run_with, Object.keys(pg.evaluate.settings), pg.evaluate.settings.signal.default, pg.evaluate.every_run, JSON.stringify(pg.evaluate.settings) === JSON.stringify(pg.screen.settings)], [
     "research_evaluate", ["rsi_period", "oversold", "overbought", "signal"], "exit_oversold",
     { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "10y", periods: ["1y", "3y", "5y", "10y", "20y", "all"], side: "long", target_return_pct: 5, min_hold_bars: 0 }, true]);
-  // A page with no Evaluate through the connector yet says so.
+  // A tab's Evaluate is listed under its hub page, named by the tab's own `page` (the Valuation Screener's is its
+  // Attribution tab's study).
   const other = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "valscreen" } })) as { content: { text: string }[] }).content[0].text);
-  assert.deepEqual(other.evaluate, { run_with: null, note: "not built yet: the page itself runs it" });
+  assert.deepEqual([other.page, other.evaluate.run_with, other.evaluate.page, other.screen.page, pg.evaluate.page], ["valscreen", "research_evaluate", "valattr", "valscreen", undefined]);
 
   // The registry and the lists agree: a page is in EVALUATE exactly when the coverage list names the tool for it, its
   // run is one the worker has, and its configuration is a Screen entry's.
   const research = (JSON.parse(fs.readFileSync("shared/mcpCoverage.json", "utf8")) as { research: Record<string, { evaluate?: { is: string; tools?: string[] } }> }).research;
-  assert.deepEqual(Object.entries(research).filter(([, v]) => v.evaluate?.tools?.includes("research_evaluate")).map(([key]) => key).sort(), EVALUATE.map((x) => x.key).sort());
+  // (A tab's entry stands for its hub page, the coverage list's line.)
+  assert.deepEqual(Object.entries(research).filter(([, v]) => v.evaluate?.tools?.includes("research_evaluate")).map(([key]) => key).sort(), EVALUATE.map((x) => SCREENS.find((q) => q.key === x.key)!.hub ?? x.key).sort());
+  // Every page's Evaluate is run by a tool now: none is left to build.
+  assert.deepEqual(Object.entries(research).filter(([, v]) => v.evaluate && v.evaluate.is !== "tool").map(([key]) => key), []);
   // A run of its own for each, but a page whose Evaluate is its Run's table: that one is its Screen's library run.
   for (const x of EVALUATE) assert.ok(RESEARCH[x.kind] && SCREENS.some((q) => q.key === x.key) && (x.table ? SCREENS.find((q) => q.key === x.key)!.library?.kind === x.kind : /^research-[a-z-]+-evaluate$/.test(x.kind)), x.key);
   const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
@@ -7106,7 +7110,7 @@ test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each page's 
   }
   // The tool's own imports stay the pages' pure defaults modules.
   const src = fs.readFileSync("server/mcp/researchEvaluate.ts", "utf8");
-  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/comboDefaults", "@/lib/dualMaDefaults", "@/lib/gapAnalysisDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/maSlopeDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
+  assert.deepEqual([...src.matchAll(/from "(@\/lib\/[^"]+)"/g)].map((m) => m[1]).sort(), ["@/lib/attributionScreenDefaults", "@/lib/comboDefaults", "@/lib/dualMaDefaults", "@/lib/gapAnalysisDefaults", "@/lib/harsiDefaults", "@/lib/maCrossDefaults", "@/lib/maSlopeDefaults", "@/lib/momentumDefaults", "@/lib/oscillatorsDefaults", "@/lib/rocDefaults", "@/lib/rsiRegimeDefaults", "@/lib/slowStochDefaults", "@/lib/tvaDefaults", "@/lib/zscoreDefaults"]);
 });
 
 test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluate tab's state from what was asked, and one side where the page's Screen already reads one", async () => {
@@ -7630,6 +7634,122 @@ test("research_evaluate, Gap Analysis: the page's run on settings of its own, th
   assert.deepEqual((hub.pages as Record<string, any>[]).find((x) => x.page === "gapfill")!.evaluate, { run_with: ["research_evaluate"] });
 });
 
+test("research_evaluate, the Attribution tab's study: the tab's own request, the pooled tables and each name's events", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_evaluate", arguments: { page: "valattr", tickers: ["AAA", "HELD", "GLOB"], ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const full = (n: number, mean: number, hit: number, tClust: number | null) => ({ n, mean, median: mean - 0.111111, p25: mean - 2.222222, p75: mean + 2.222222, hit, t: 3.333333, tClust });
+  const ev = (date: string, over: Record<string, unknown> = {}) => ({ date, state: "compression", tot: -4.123456, mult: -6.234567, est: 2.111111, fwd: { "21": 1.234567, "63": 3.456789, "126": null }, ...over });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  const data = {
+    asked: 3, loaded: 2, maxDate: "2026-12-24", horizons: [21, 63, 126], horizon: 63, measure: "peers", events: 31, names: 2, firstDate: "2015-02-03", lastDate: "2026-11-30", eventsListed: 31,
+    verdict: { label: "Weak bullish", help: "Month-clustered |t| between 1.5 and 2: suggestive, not reliable" },
+    stats: { peers: [full(30, 0.812345, 56.666667, 1.234567), full(28, 2.345678, 64.285714, 1.812345), null], scope: [null, null, null], drift: [full(30, 0.5, 50, 0.4), full(28, 1.5, 53.571429, 0.9), full(25, 2.5, 60, 1.1)], abs: [full(30, 1.5, 60, 1.6), full(28, 4.5, 67.857143, 2.1), full(25, 8.5, 72, 2.4)] },
+    baseline: { peers: [full(900, 0.012345, 49.5, 0.1), full(880, 0.123456, 50.5, 0.2), full(850, 0.2, 51, 0.3)], scope: [null, null, null], drift: [full(900, 0, 50, 0), full(880, 0, 50, 0), full(850, 0, 50, 0)], abs: [full(900, 0.6, 54, 2), full(880, 1.8, 57, 2), full(850, 3.6, 60, 2)] },
+    byGroup: [{ key: "Office", n: 20, lastDate: "2026-11-30", stat: { n: 18, mean: 2.812345, median: 2.5, hit: 66.666667 } }, { key: "Retail", n: 11, lastDate: "2025-06-02", stat: null }],
+    byYear: [{ key: "2015", n: 4, lastDate: "2015-09-01", stat: { n: 4, mean: -1.234567, median: -0.5, hit: 25 } }, { key: "2026", n: 3, lastDate: "2026-11-30", stat: null }],
+    firingNow: [{ ticker: "AAA", group: "Office", date: "2026-12-24", days: 3, stale: false, tot: -4.123456, mult: -6.234567, est: 2.111111 }, { ticker: "HELD", group: "Retail", date: "2026-10-01", days: 12, stale: true, tot: -1.5, mult: -3.5, est: 2 }],
+    rows: [
+      { ticker: "AAA", group: "Office", basis: "FFO FY2", bars: 3200, from: "2014-01-02", to: "2026-12-24", n: 20, lastDate: "2026-11-30", stat: { n: 18, mean: 2.812345, median: 2.5, hit: 66.666667 }, firing: { days: 3, stale: false, tot: -4.123456, mult: -6.234567, est: 2.111111 },
+        listed: 20, log: [ev("2026-11-30", { fwd: { "21": null, "63": null, "126": null } }), ev("2026-03-02"), ev("2025-08-01", { state: null })] },
+      { ticker: "HELD", group: "Retail", basis: "EPS FY2", bars: 900, from: "2023-05-01", to: "2026-10-01", n: 0, lastDate: null, stat: null, firing: null, listed: 0, log: [] },
+      { ticker: "GLOB", none: true, why: "no price and estimate history on this basis longer than the window" },
+    ],
+  };
+  site.tryData["research-valattr-evaluate"] = data;
+  try {
+    // The tab's own state as the run reads it: the Screen's settings, the preset's condition, the study's two.
+    const d = (await call({})).data;
+    assert.deepEqual([last().screenId, last().spec], ["research-valattr-evaluate", { list: [{ ticker: "AAA", name: "Alpha Realty" }, { ticker: "HELD", name: "Held On Workbook" }, { ticker: "GLOB", name: "GLOB" }],
+      groupField: "subindustry", basisMode: "auto", basisPeriod: "FY2", windowDays: 63, threshold: 0.6, horizon: 63, measure: "peers", lookback: "all",
+      cond: { states: ["compression"], clauses: [{ field: "est", op: "gte", value: 1 }] }, cooldown: 21, edgeOnly: true }]);
+    assert.deepEqual(d.asked, { page: "valattr", names: 3, frequency: "daily", period: "all", preset: "compression", basis: "auto", basis_period: "FY2", window_days: 63, threshold: 0.6, horizon_days: 63, measure: "peers", group_by: "subindustry", cooldown_bars: 21, first_day_only: true });
+    assert.deepEqual([d.names_read, d.events, d.names_with_events, d.first_event, d.last_event, d.horizon_days, d.measure, d.verdict, d.verdict_rule, d.no_reading, d.not_evaluated, d.too_little_history, /by month/.test(d.caution) && /other names given/.test(d.caution)],
+      [2, 31, 2, "2015-02-03", "2026-11-30", 63, "peers", "Weak bullish", "Month-clustered |t| between 1.5 and 2: suggestive, not reliable", undefined, [{ ticker: "GLOB", why: "no price and estimate history on this basis longer than the window" }], undefined, true]);
+    // The Stats-by-horizon table for each measure: the events' line, the all-days line beside it and the edge between.
+    assert.deepEqual(d.after_events.peers, {
+      "21": { events: 30, avg_pct: 0.812, median_pct: 0.701, middle_half_pct: [-1.41, 3.03], positive_pct: 56.7, all_days_avg_pct: 0.0123, all_days_positive_pct: 49.5, edge_pct: 0.8, t_by_month: 1.23 },
+      "63": { events: 28, avg_pct: 2.35, median_pct: 2.23, middle_half_pct: [0.123, 4.57], positive_pct: 64.3, all_days_avg_pct: 0.123, all_days_positive_pct: 50.5, edge_pct: 2.22, t_by_month: 1.81 },
+      "126": null });
+    assert.deepEqual([Object.keys(d.after_events), d.after_events.scope, d.after_events.abs["126"].edge_pct, d.after_events.abs["126"].events], [["peers", "scope", "drift", "abs"], { "21": null, "63": null, "126": null }, 4.9, 25]);
+    assert.deepEqual(d.by_group, [{ group: "Office", events: 20, last_event: "2026-11-30", with_a_return: 18, avg_pct: 2.81, median_pct: 2.5, positive_pct: 66.7 }, { group: "Retail", events: 11, last_event: "2025-06-02", with_a_return: 0 }]);
+    assert.deepEqual(d.by_year, [{ year: "2015", events: 4, with_a_return: 4, avg_pct: -1.23, median_pct: -0.5, positive_pct: 25 }, { year: "2026", events: 3, with_a_return: 0 }]);
+    assert.deepEqual(d.meets_it_now, [{ ticker: "AAA", days: 3, price_move_pct: -4.12, rerating_pct: -6.23, revisions_pct: 2.11 }, { ticker: "HELD", days: 12, stale: true, price_move_pct: -1.5, rerating_pct: -3.5, revisions_pct: 2 }]);
+    // A name: its line of the By name table and its events, newest first.
+    const e3 = { state: "compression", price_move_pct: -4.12, rerating_pct: -6.23, revisions_pct: 2.11 };
+    assert.deepEqual(d.rows, [
+      { ticker: "AAA", group: "Office", basis: "FFO FY2", bars: 3200, from: "2014-01-02", to: "2026-12-24", events: 20, last_event: "2026-11-30", with_a_return: 18, avg_pct: 2.81, median_pct: 2.5, positive_pct: 66.7, meets_it_now: { days: 3 },
+        record: [{ date: "2026-11-30", ...e3, after_pct: { "21": null, "63": null, "126": null } }, { date: "2026-03-02", ...e3, after_pct: { "21": 1.23, "63": 3.46, "126": null } }, { date: "2025-08-01", ...e3, state: null, after_pct: { "21": 1.23, "63": 3.46, "126": null } }], record_shown: 3 },
+      { ticker: "HELD", group: "Retail", basis: "EPS FY2", bars: 900, from: "2023-05-01", to: "2026-10-01", events: 0 },
+    ]);
+    const two = (await call({ signals: 2 })).data.rows[0], none = (await call({ signals: 0 })).data;
+    assert.deepEqual([two.record.map((x: any) => x.date), two.record_shown, none.rows[0].record, none.rows[0].record_shown, none.rows[0].events, none.events], [["2026-11-30", "2026-03-02"], 2, undefined, undefined, 20, 31]);
+    // A name whose events are all in the answer says nothing of a cut.
+    site.tryData["research-valattr-evaluate"] = { ...data, rows: [{ ...data.rows[0], n: 3 }, ...data.rows.slice(1)] };
+    assert.deepEqual([(await call({ fresh: true })).data.rows[0].record_shown, last().fresh], [undefined, true]);
+    // No reading on the measure at the horizon asked for: said, with why.
+    site.tryData["research-valattr-evaluate"] = { ...data, measure: "scope", verdict: { label: "Too few events", help: "Fewer than 20 events at this horizon" } };
+    const noRead = (await call({ settings: { measure: "scope" } })).data;
+    assert.deepEqual([noRead.verdict, /^no event has a scope return at 63 days: peers needs two other names given in the name's group, scope two other names given/.test(noRead.no_reading)], ["Too few events", true]);
+    // The reading looked for is the one at the horizon asked for: peers has one at 63 days here and none at 126.
+    site.tryData["research-valattr-evaluate"] = { ...data, horizon: 126 };
+    assert.match((await call({ settings: { horizon_days: 126 } })).data.no_reading, /^no event has a peers return at 126 days/);
+    // No event at all: the counts, and no table.
+    site.tryData["research-valattr-evaluate"] = { ...data, stats: { peers: [null, null, null], scope: [null, null, null], drift: [null, null, null], abs: [null, null, null] }, events: 0, names: 0, firstDate: "", lastDate: "", byGroup: [], byYear: [], firingNow: [], rows: data.rows.map((r) => ("n" in r ? { ...r, n: 0, log: [], firing: null, stat: null } : r)) };
+    const empty = (await call({ settings: { preset: "xrerate" } })).data;
+    assert.deepEqual([empty.events, empty.first_event, empty.after_events, empty.by_group, empty.no_reading, empty.meets_it_now, empty.rows[0].events, empty.rows[0].record], [0, undefined, undefined, undefined, undefined, [], 0, undefined]);
+    site.tryData["research-valattr-evaluate"] = data;
+    // What was asked reaches the tab's state: the Screen's settings, the look-back, and the study's own two.
+    await call({ period: "5y", settings: { preset: "hollow", basis: "EPS", basis_period: "FY1", window_days: 126, threshold: 0.75, horizon_days: 252, measure: "drift", group_by: "sector", cooldown_bars: 5, first_day_only: false } });
+    assert.deepEqual({ ...last().spec, list: undefined }, { list: undefined, groupField: "sector", basisMode: "EPS", basisPeriod: "FY1", windowDays: 126, threshold: 0.75, horizon: 252, measure: "drift", lookback: "5y",
+      cond: { states: [], clauses: [{ field: "tot", op: "gte", value: 5 }, { field: "multShare", op: "gte", value: 80 }, { field: "est", op: "lte", value: 0.5 }] }, cooldown: 5, edgeOnly: false });
+    // A condition built by hand takes the preset's place: states, clauses, or both.
+    const custom = (await call({ settings: { states: ["rerate-rally", "mixed"], clauses: ["mult >= 7.5", " est<=-1 "] } })).data;
+    assert.deepEqual(last().spec.cond, { states: ["rerate-rally", "mixed"], clauses: [{ field: "mult", op: "gte", value: 7.5 }, { field: "est", op: "lte", value: -1 }] });
+    assert.deepEqual([custom.asked.condition, custom.asked.states, custom.asked.clauses, "preset" in custom.asked], ["custom", ["rerate-rally", "mixed"], ["mult >= 7.5", " est<=-1 "], false]);
+    await call({ settings: { preset: "hollow", clauses: ["levelPct <= 20"] } });
+    assert.deepEqual(last().spec.cond, { states: [], clauses: [{ field: "levelPct", op: "lte", value: 20 }] });
+    await call({ settings: { states: ["compression"] } });
+    assert.deepEqual(last().spec.cond, { states: ["compression"], clauses: [] });
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ side: "long" }, /valattr has no side: a study pools every event of the condition and reads each measure at fixed horizons/], [{ target_return_pct: 5, min_hold_bars: 1 }, /valattr has no target_return_pct, min_hold_bars/],
+      [{ period: "3y" }, /valattr has no "3y" period: one of 5y, 10y, all/], [{ frequency: "weekly" }, /valattr has no weekly frequency: the page offers daily/],
+      [{ settings: { clauses: ["est > 1"] } }, /valattr's settings: clauses: "est > 1" isn't a field, >= or <=, and a number\. Fields: tot, mult, est, multShare, multPct, estPct, levelPct, multVsPeers, estVsPeers/],
+      [{ settings: { clauses: ["price >= 1", "est >= 1"] } }, /clauses: "price >= 1" isn't a field/], [{ settings: { states: ["rally"] } }, /valattr's settings: states/], [{ settings: { cooldown_bars: 0 } }, /valattr's settings: cooldown_bars/],
+      [{ settings: { cooldown_bars: 505 } }, /cooldown_bars/], [{ settings: { horizon_days: 30 } }, /horizon_days/], [{ settings: { preset: "none" } }, /preset/],
+      [{ settings: { within_bars: 3 } }, /no setting "within_bars"\. Its settings are preset, basis, basis_period, window_days, threshold, horizon_days, measure, group_by, states, clauses, cooldown_bars, first_day_only/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, before, "refused before anything runs");
+    // The hub page's own key isn't the study's: the tab's is.
+    const hubKey = await c.callTool({ name: "research_evaluate", arguments: { page: "valscreen", tickers: ["AAA"] } }) as { isError?: boolean };
+    assert.equal(hubKey.isError, true);
+  } finally { delete site.tryData["research-valattr-evaluate"]; }
+
+  // research_pages: the study under the Valuation Screener's page, by the tab's key or the hub's, with the Screen's
+  // settings and its own four; the Screen tab's entry points to it.
+  const pageOf = async (page?: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: page ? { page } : {} })) as { content: { text: string }[] }).content[0].text);
+  const viaTab = await pageOf("valattr"), viaHub = await pageOf("valscreen"), hub = await pageOf();
+  assert.deepEqual(viaTab.evaluate, viaHub.evaluate);
+  const tab = viaHub.screen_tabs.find((x: any) => x.page === "valattr");
+  assert.deepEqual([viaHub.evaluate.run_with, viaHub.evaluate.page, Object.keys(viaHub.evaluate.settings), viaHub.evaluate.every_run, Object.keys(tab.settings), /research_evaluate's \(page valattr\)/.test(tab.not_offered)],
+    ["research_evaluate", "valattr", ["preset", "basis", "basis_period", "window_days", "threshold", "horizon_days", "measure", "group_by", "states", "clauses", "cooldown_bars", "first_day_only"],
+      { frequency: "daily", frequencies: ["daily"], period: "all", periods: ["5y", "10y", "all"], no_side_target_or_wait: "a study pools every event of the condition and reads each measure at fixed horizons" },
+      ["preset", "basis", "basis_period", "window_days", "threshold", "horizon_days", "measure", "group_by"], true]);
+  assert.deepEqual([viaHub.evaluate.settings.cooldown_bars.default, viaHub.evaluate.settings.first_day_only.default, viaHub.evaluate.settings.preset.default, /Left out of the study when states or clauses are given/.test(viaHub.evaluate.settings.preset.what),
+    /tot \(Price move \(log %\)\)/.test(viaHub.evaluate.settings.clauses.what), /rev-rally, compression, rerate-rally, derate-selloff, rev-selloff, mixed/.test(viaHub.evaluate.settings.states.what)], [21, true, "compression", true, true, true]);
+  assert.match(viaHub.evaluate.not_offered, /The names that entered a state in the last five bars are research_screen's \(page valattr\)/);
+  assert.deepEqual((hub.pages as Record<string, any>[]).find((x) => x.page === "valscreen")!.evaluate, { run_with: ["research_evaluate"] });
+  await c.close();
+});
+
 test("save_research_screen: what each page's Alert me posts for a screen that has run, and nothing for one that hasn't", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -8064,7 +8184,7 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(Object.entries(coverage.research).filter(([, p]) => p.optimize?.is === "tool" && p.optimize.tools.includes("research_optimize")).map(([key]) => key).sort(), [...runs].sort());
   const byPage = new Map((all.pages as Record<string, any>[]).map((p) => [p.page, p]));
   assert.deepEqual([byPage.get("roc").optimize, byPage.get("valscreen").evaluate, byPage.get("trendtemplate").screen, byPage.get("macross").evaluate], [
-    { run_with: ["research_optimize"] }, { run_with: null, note: "not built yet: the page itself runs it" }, { run_with: ["run_screen"] },
+    { run_with: ["research_optimize"] }, { run_with: ["research_evaluate"] }, { run_with: ["run_screen"] },
     { run_with: ["research_evaluate"] },
   ]);
   // A page's defaults module is read on the server's own thread: it loads types and other defaults modules only, so

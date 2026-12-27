@@ -5,6 +5,7 @@
 // module only are imported.
 import type { AlertUniverse } from "@shared/alerts";
 import type { BasisMode, BasisPeriod } from "@/lib/attributionDefaults";
+import type { FwdStats, StudyParams } from "@/lib/attributionScreen";
 
 export type AttrState =
   | "rev-rally" | "rerate-rally" | "compression"
@@ -104,6 +105,47 @@ export const ATTR_SCREEN_DEFAULTS = {
   basisMode: "auto" as BasisMode, basisPeriod: "FY2" as BasisPeriod, windowDays: 63, threshold: 0.6, horizon: 63, measure: "peers" as AttrMeasure,
   lookback: "all", groupField: "subindustry", cond: ATTR_PRESETS[0].cond, condLabel: ATTR_PRESETS[0].label,
 };
+/** The first day of a look-back's history ("" = every bar), counted back from today. Moved from the tab as it stood. */
+export function attrLookbackStart(key: string): string {
+  const lb = ATTR_SCREEN_LOOKBACKS.find((l) => l.key === key);
+  if (!lb || lb.years == null) return "";
+  const d = new Date();
+  d.setUTCFullYear(d.getUTCFullYear() - lb.years);
+  return d.toISOString().slice(0, 10);
+}
+
+// ── The Study tab ("Study this setup") ───────────────────────────────────────
+
+/** The Study tab's opening values: bars before a name can trigger again, and only the day a condition turns true. */
+export const ATTR_STUDY_DEFAULTS = { cooldown: 21, edgeOnly: true };
+/** The most events a study returns in its event list (the newest). */
+export const ATTR_STUDY_MAX_EVENTS = 3000;
+/** The horizons a study reads: 1M, 3M and 6M, and the tab's own horizon. */
+export const attrStudyHorizons = (horizon: number): number[] => [...new Set([21, 63, 126, horizon])].sort((a, b) => a - b);
+/** What the tab's "Run study" asks its engine (lib/attributionScreen computeStudy). */
+export function attrStudyParams(a: { windowDays: number; threshold: number; cond: AttrCondition; horizons: number[]; cooldown: number; edgeOnly: boolean; startDate: string }): StudyParams {
+  return {
+    window: a.windowDays, shareThreshold: a.threshold, cond: a.cond, horizons: a.horizons,
+    cooldown: a.cooldown, edgeOnly: a.edgeOnly, startDate: a.startDate, maxEvents: ATTR_STUDY_MAX_EVENTS,
+  };
+}
+/** The study's headline verdict, from the events' statistics at one horizon and the all-days baseline's. Moved from
+ *  the tab as it stood. */
+export function attrStudyVerdict(s: FwdStats | null, base: FwdStats | null): { label: string; cls: string; help: string } {
+  if (!s || s.n < 20) return { label: "Too few events", cls: "text-muted-foreground border-border", help: "Fewer than 20 events at this horizon" };
+  const t = s.tClust;
+  const edge = s.mean - (base?.mean ?? 0);
+  if (t != null && Math.abs(t) >= 2) {
+    return edge > 0
+      ? { label: "Bullish edge", cls: "text-emerald-300 border-emerald-500/50 bg-emerald-500/10", help: "Event mean beats the baseline with a month-clustered |t| ≥ 2" }
+      : { label: "Bearish edge", cls: "text-rose-300 border-rose-500/50 bg-rose-500/10", help: "Event mean trails the baseline with a month-clustered |t| ≥ 2" };
+  }
+  if (t != null && Math.abs(t) >= 1.5) {
+    return { label: edge > 0 ? "Weak bullish" : "Weak bearish", cls: "text-amber-300 border-amber-500/50 bg-amber-500/10", help: "Month-clustered |t| between 1.5 and 2: suggestive, not reliable" };
+  }
+  return { label: "No reliable edge", cls: "text-muted-foreground border-border bg-muted/20", help: "Month-clustered |t| < 1.5 vs the baseline" };
+}
+
 /** A hit is a name that entered a state within this many bars. */
 export const ATTR_SCREEN_ENTER_DAYS = 5;
 

@@ -41,6 +41,8 @@ g.fetch = async (u: any) => {
   asked.push(p);
   if (p === "/api/classification-overrides") return json({ overrides: {} });
   if (p === "/api/dates") return json(axis);
+  // A name whose file is damaged (a series that isn't a list): a page's loader throws on it.
+  if (p === "/api/ticker/BOOM") return json({ dates: ["2020-01-02"], metrics: { close: 5, "FFO FY2": 7 } });
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, subsector: SUBSECTOR[ticker] })));
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
@@ -4290,7 +4292,7 @@ test("the Gap Analysis page runs and filters through the modules the connector's
   const e = EVALUATE.find((x) => x.key === "gapfill")!;
   assert.deepEqual([e.kind, typeof e.detail?.why, typeof e.detail?.summary, Object.keys(e.own!.settings.shape), e.own!.frequencies, e.own!.periods, e.defaults.frequency, e.defaults.datePreset],
     ["research-gap-evaluate", "string", "function", ["gap", "min_gap_pct", "min_gap_atr", "benchmark", "direction", "earnings", "size_unit", "size_edges", "horizon", "split_by_direction"], ["daily", "weekly", "monthly"], GAP_RANGE_KEYS, "daily", "5y"]);
-  assert.deepEqual(EVALUATE.map((x) => x.key).slice(15), ["gapfill"]);
+  assert.deepEqual(EVALUATE.map((x) => x.key).slice(15, 16), ["gapfill"]);
   // The tabs' filter, on gaps made by hand: the direction, the earnings days kept or left out, one name, one
   // condition's bucket (the direction condition's own).
   const ev = (sym: string, dir: "up" | "down", earnings: boolean) => ({ sym, dir, earnings }) as never;
@@ -4434,4 +4436,214 @@ test("research_evaluate, Gap Analysis: every gap found again from the bars, and 
   // A benchmark: its own gap that bar, as a condition.
   const withBench = (await run({}, { min_gap_pct: 0.1, benchmark: "BBB" }, ["AAA", "T1"])).data;
   assert.ok(withBench.conditions.results.some((c: any) => c.key === "bench"), "the benchmark condition");
+});
+
+// ── Valuation Screener › Attribution: "Study this setup" ──
+import {
+  ATTR_STUDY_DEFAULTS, ATTR_STUDY_MAX_EVENTS, ATTR_SCREEN_LOOKBACKS as ATTR_LB, ATTR_SCREEN_DEFAULTS as ATTR_D, ATTR_PRESETS as ATTR_P, ATTR_STATES as ATTR_ST,
+  attrLookbackStart, attrStudyHorizons, attrStudyParams, attrStudyVerdict,
+} from "@/lib/attributionScreenDefaults";
+import { attrClauseOf } from "../server/mcp/researchEvaluate";
+
+test("the Attribution tab's study asks, dates and judges through the module the connector's run reads", () => {
+  const read = (p: string) => fs.readFileSync(p, "utf8");
+  const tab = read("client/src/components/valuation/AttributionScreenerTab.tsx"), adapters = read("server/alerts/adapters.ts"), run = read("server/alerts/research.ts");
+  for (const line of ["const lookbackStart = attrLookbackStart;", "const [cooldown, setCooldown] = useState(ATTR_STUDY_DEFAULTS.cooldown);", "const [edgeOnly, setEdgeOnly] = useState(ATTR_STUDY_DEFAULTS.edgeOnly);",
+    "const studyHorizons = useMemo(() => attrStudyHorizons(horizon), [horizon]);", "const params: StudyParams = attrStudyParams({ windowDays, threshold, cond: c, horizons: studyHorizons, cooldown, edgeOnly, startDate });",
+    "const verdictOf = attrStudyVerdict;", "const res = await getClient().study(params);", "const hIdx = study ? Math.max(0, study.horizons.indexOf(horizon)) : 0;"]) assert.ok(tab.includes(line), line);
+  // The tab keeps no second copy of them.
+  assert.ok(!/maxEvents: 3000|new Set\(\[21, 63, 126|Too few events|setUTCFullYear/.test(tab));
+  // One Load for the nightly screen and the study: the tab's rule for a name it leaves out.
+  assert.ok(adapters.includes("if (res && res.aligned.dates.length > spec.windowDays + 20) inputs.push({ ticker: t, group: groupOf.get(t) ?? \"—\", basis: `${res.basis} ${spec.basisPeriod}`, ...res.aligned });"));
+  assert.equal(adapters.split("loadBasisAligned(t, spec.basisMode, spec.basisPeriod)").length, 2, "one Load");
+  assert.ok(adapters.includes("const { inputs } = await attributionInputs(tickers, spec);") && run.includes("const { inputs, skipped } = await attributionInputs(names, spec);"));
+  assert.ok(run.includes("const hIdx = Math.max(0, res.horizons.indexOf(spec.horizon)), m = spec.measure as keyof typeof res.stats;"));
+
+  assert.deepEqual([ATTR_STUDY_DEFAULTS, ATTR_STUDY_MAX_EVENTS], [{ cooldown: 21, edgeOnly: true }, 3000]);
+  assert.deepEqual([attrStudyHorizons(63), attrStudyHorizons(21), attrStudyHorizons(252), attrStudyHorizons(5)], [[21, 63, 126], [21, 63, 126], [21, 63, 126, 252], [5, 21, 63, 126]]);
+  const cond = { states: ["compression" as const], clauses: [{ field: "est" as const, op: "gte" as const, value: 1 }] };
+  assert.deepEqual(attrStudyParams({ windowDays: 126, threshold: 0.7, cond, horizons: [21, 63, 126], cooldown: 10, edgeOnly: false, startDate: "2020-01-02" }),
+    { window: 126, shareThreshold: 0.7, cond, horizons: [21, 63, 126], cooldown: 10, edgeOnly: false, startDate: "2020-01-02", maxEvents: 3000 });
+  // The look-back's first day: that many years back from today, to the day; every bar for "all" and for a key it isn't.
+  const today = new Date(), back = (y: number) => { const d = new Date(today); d.setUTCFullYear(d.getUTCFullYear() - y); return d.toISOString().slice(0, 10); };
+  assert.deepEqual([ATTR_LB.map((l) => l.key), attrLookbackStart("5y"), attrLookbackStart("10y"), attrLookbackStart("all"), attrLookbackStart("3y")], [["5y", "10y", "all"], back(5), back(10), "", ""]);
+  // The verdict: 20 events at least, then the by-month t of the edge over the all-days average.
+  const v = (n: number, mean: number, tClust: number | null, base: number | null = 0) => attrStudyVerdict({ n, mean, tClust } as never, base == null ? null : { mean: base } as never).label;
+  assert.deepEqual([attrStudyVerdict(null, null).label, v(19, 5, 9), v(20, 5, 2), v(20, 5, -2), v(20, 1, 2.5, 3), v(20, -1, 2.5, null), v(20, 5, 1.99), v(20, 5, 1.5), v(20, 1, -1.7, 2), v(20, 5, 1.49), v(20, 5, null)],
+    ["Too few events", "Too few events", "Bullish edge", "Bullish edge", "Bearish edge", "Bearish edge", "Weak bullish", "Weak bullish", "Weak bearish", "No reliable edge", "No reliable edge"]);
+  // A clause as the tool takes it.
+  assert.deepEqual([attrClauseOf("est >= 1"), attrClauseOf(" multShare<=80.5 "), attrClauseOf("mult <= -5"), attrClauseOf("est > 1"), attrClauseOf("price >= 1"), attrClauseOf("est >= one"), attrClauseOf("est >= 1 and tot <= 2")],
+    [{ field: "est", op: "gte", value: 1 }, { field: "multShare", op: "lte", value: 80.5 }, { field: "mult", op: "lte", value: -5 }, null, null, null, null]);
+  const e = EVALUATE.find((x) => x.key === "valattr")!, sc = SCREENS.find((x) => x.key === "valattr")!;
+  assert.deepEqual([e.kind, typeof e.detail?.why, typeof e.detail?.summary, Object.keys(e.own!.settings.shape), e.own!.frequencies, e.own!.periods, e.defaults.frequency, e.defaults.datePreset, sc.hub],
+    ["research-valattr-evaluate", "string", "function", [...Object.keys(sc.settings.shape), "states", "clauses", "cooldown_bars", "first_day_only"], ["daily"], ["5y", "10y", "all"], "daily", ATTR_D.lookback, "valscreen"]);
+  assert.deepEqual(EVALUATE.map((x) => x.key).slice(16), ["valattr"]);
+});
+
+test("research_evaluate, the Attribution tab's study: every event found again from the series, and each table counted again from the events", async () => {
+  const { loadBasisAligned } = await import("@/lib/attribution");
+  const e = EVALUATE.find((x) => x.key === "valattr")!, sc = SCREENS.find((x) => x.key === "valattr")!;
+  const run = async (period: string, settings: Record<string, unknown>, names: string[]) => {
+    const metas = names.map((ticker) => ({ ticker, name: ticker }));
+    const s = e.own!.settings.parse({ group_by: "subsector", ...settings });
+    assert.equal(e.own!.refuse?.(s), undefined);
+    const spec = JSON.parse(JSON.stringify(e.detail!.spec({ c: { frequency: "daily", period, side: "long", targetPct: 0, minHold: 0 }, s, metas, screenAsk: { frequency: "daily", period, firingFilter: "recent", firingBars: 0 }, sc })));
+    const data = await RESEARCH[e.kind](spec) as Record<string, any>;
+    return { spec, data, row: (t: string) => data.rows.find((r: any) => r.ticker === t) };
+  };
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  const median = (xs: number[]) => { const o = [...xs].sort((a, b) => a - b), k = o.length; return k % 2 ? o[(k - 1) / 2] : (o[k / 2 - 1] + o[k / 2]) / 2; };
+  const close = (x: number | null, y: number, what: string) => assert.ok(x != null && Math.abs(x - y) <= 6e-6 * Math.abs(y) + 1e-9, `${what}: ${x} against ${y}`);
+  const names = ["AAA", "BBB", "T1", "T2", "SOLO", "NEW", "GONE"];
+
+  // Each name's series as the tab loads them, and its split on each bar: the price's log move over the window, the
+  // estimate's, and the multiple's (price ÷ estimate here, so the two add up to the price's).
+  type S = { dates: string[]; c: number[]; tot: number[]; est: number[]; mult: number[] };
+  const W = 63, seriesOf = new Map<string, S>();
+  for (const t of names.slice(0, 6)) {
+    const a = (await loadBasisAligned(t, "auto", "FY2"))!.aligned, n = a.dates.length;
+    const tot = new Array(n).fill(NaN), est = new Array(n).fill(NaN), mult = new Array(n).fill(NaN);
+    for (let i = W; i < n; i++) { tot[i] = Math.log(a.close[i] / a.close[i - W]) * 100; est[i] = Math.log(a.estimate[i] / a.estimate[i - W]) * 100; mult[i] = Math.log(a.multiple[i] / a.multiple[i - W]) * 100; }
+    seriesOf.set(t, { dates: a.dates, c: a.close, tot, est, mult });
+  }
+  // A state, by the tab's rule: the driver with the threshold's share of the move names it.
+  const stateOf = (est: number, mult: number, thr: number) => {
+    const d = Math.abs(est) + Math.abs(mult);
+    if (d < 1e-9) return "mixed";
+    const share = Math.abs(est) / d;
+    return share >= thr ? (est > 0 ? "rev-rally" : "rev-selloff") : 1 - share >= thr ? (mult > 0 ? "rerate-rally" : est > 0 ? "compression" : "derate-selloff") : "mixed";
+  };
+  type Ev = { t: string; i: number; date: string };
+  const eventsOf = (on: (s: S, i: number) => boolean, o: { cooldown: number; edgeOnly: boolean; from: string }): Ev[] => {
+    const out: Ev[] = [];
+    for (const [t, s] of seriesOf) {
+      const start = Math.max(W, o.from ? s.dates.findIndex((d) => d >= o.from) : 0);
+      let last = -Infinity, prev = start > 0 ? on(s, start - 1) : false;
+      for (let i = start; i < s.dates.length; i++) {
+        const now = on(s, i);
+        if (now && (!o.edgeOnly || !prev) && i - last >= o.cooldown) { out.push({ t, i, date: s.dates[i] }); last = i; }
+        prev = now;
+      }
+    }
+    return out;
+  };
+  const fwd = (ev: Ev, h: number) => { const s = seriesOf.get(ev.t)!; return ev.i + h < s.c.length ? Math.log(s.c[ev.i + h] / s.c[ev.i]) * 100 : null; };
+
+  // A condition built by hand: the price up 5% or more over the window while the estimate fell.
+  const on1 = (s: S, i: number) => Number.isFinite(s.tot[i]) && s.tot[i] >= 5 && s.est[i] <= 0;
+  const { spec, data, row } = await run("all", { measure: "abs", clauses: ["tot >= 5", "est <= 0"] }, names);
+  assert.deepEqual(spec, { list: names.map((ticker) => ({ ticker, name: ticker })), groupField: "subsector", basisMode: "auto", basisPeriod: "FY2", windowDays: 63, threshold: 0.6, horizon: 63, measure: "abs", lookback: "all",
+    cond: { states: [], clauses: [{ field: "tot", op: "gte", value: 5 }, { field: "est", op: "lte", value: 0 }] }, cooldown: 21, edgeOnly: true });
+  const mine = eventsOf(on1, { cooldown: 21, edgeOnly: true, from: "" });
+  assert.ok(mine.length > 25, `${mine.length} events found again`);
+  assert.deepEqual([data.asked, data.loaded, data.events, data.names, data.horizons, data.horizon, data.measure, data.eventsListed], [7, 6, mine.length, new Set(mine.map((x) => x.t)).size, [21, 63, 126], 63, "abs", mine.length]);
+  const sorted = [...mine].sort((a, b) => (a.date < b.date ? -1 : a.date > b.date ? 1 : 0));
+  assert.deepEqual([data.firstDate, data.lastDate], [sorted[0].date, sorted.at(-1)!.date]);
+  assert.deepEqual(row("GONE"), { ticker: "GONE", none: true, why: "no price and estimate history on this basis longer than the window" });
+  // Each name: its events newest first, the split on each and what the price did after.
+  for (const [t, s] of seriesOf) {
+    const a = row(t), own = mine.filter((x) => x.t === t).reverse();
+    assert.deepEqual([a.group, a.basis, a.bars, a.from, a.to, a.n, a.listed, a.lastDate], [SUBSECTOR[t], "FFO FY2", s.dates.length, s.dates[0], s.dates.at(-1), own.length, own.length, own[0]?.date ?? null], t);
+    assert.deepEqual(a.log.map((x: any) => x.date), own.map((x) => x.date), `${t}: its events`);
+    a.log.forEach((x: any, k: number) => {
+      const ev = own[k];
+      close(x.tot, s.tot[ev.i], `${t} ${x.date} price move`); close(x.est, s.est[ev.i], `${t} ${x.date} revisions`); close(x.mult, s.mult[ev.i], `${t} ${x.date} re-rating`);
+      assert.ok(Math.abs(x.tot - x.mult - x.est) < 1e-3, "the two add up to the price's move");
+      assert.equal(x.state, stateOf(s.est[ev.i], s.mult[ev.i], 0.6), `${t} ${x.date} state`);
+      assert.deepEqual(Object.keys(x.fwd), ["21", "63", "126"]);
+      for (const h of [21, 63, 126]) { const r = fwd(ev, h); if (r == null) assert.equal(x.fwd[h], null, `${t} ${x.date} ${h}d: not that many days yet`); else close(x.fwd[h], r, `${t} ${x.date} ${h}d after`); }
+    });
+    // Its line of the By name table, at the horizon asked for.
+    const got = own.map((x) => fwd(x, 63)).filter((x): x is number => x != null);
+    if (!got.length) assert.equal(a.stat, null, `${t}: no event old enough`);
+    else { assert.equal(a.stat.n, got.length); close(a.stat.mean, mean(got), `${t} average`); close(a.stat.median, median(got), `${t} median`); close(a.stat.hit, got.filter((x) => x > 0).length / got.length * 100, `${t} positive`); }
+    // Whether it meets the condition on its last bar, and for how many bars running.
+    let days = 0; for (let j = s.dates.length - 1; j >= 0 && on1(s, j); j--) days++;
+    assert.deepEqual(a.firing ? a.firing.days : 0, days, `${t}: meets it now`);
+  }
+  assert.deepEqual(data.firingNow.map((f: any) => f.ticker).sort(), [...seriesOf].filter(([, s]) => on1(s, s.dates.length - 1)).map(([t]) => t).sort());
+  // Pooled, the price's own move after the events at each horizon, and every tenth day's as the baseline.
+  [21, 63, 126].forEach((h, k) => {
+    const got = mine.map((x) => fwd(x, h)).filter((x): x is number => x != null), st = data.stats.abs[k];
+    assert.equal(st.n, got.length, `${h}d: the events old enough`); close(st.mean, mean(got), `${h}d average`); close(st.median, median(got), `${h}d median`); close(st.hit, got.filter((x) => x > 0).length / got.length * 100, `${h}d positive`);
+    const base: number[] = [];
+    for (const [, s] of seriesOf) for (let i = W; i < s.dates.length - 1; i += 10) if (i + h < s.c.length) base.push(Math.log(s.c[i + h] / s.c[i]) * 100);
+    assert.equal(data.baseline.abs[k].n, base.length, `${h}d: the baseline's days`); close(data.baseline.abs[k].mean, mean(base), `${h}d all-days average`);
+    // Against the name's own drift: the same move less its average bar's, that many bars over.
+    const drift = mine.map((x) => { const s = seriesOf.get(x.t)!, r = fwd(x, h); return r == null ? null : r - Math.log(s.c.at(-1)! / s.c[0]) * 100 / (s.c.length - 1) * h; }).filter((x): x is number => x != null);
+    close(data.stats.drift[k].mean, mean(drift), `${h}d against drift`);
+  });
+  // Peers are the other names given in the name's group: no group here has two others, so no reading; the scope has.
+  assert.deepEqual([data.stats.peers, data.stats.scope.every((x: any) => x && x.n > 0)], [[null, null, null], true]);
+  // The breakdowns at the horizon and measure asked for: every event in one group and one year.
+  for (const [rows, keyOf] of [[data.byGroup, (x: Ev) => SUBSECTOR[x.t]], [data.byYear, (x: Ev) => x.date.slice(0, 4)]] as [any[], (x: Ev) => string][]) {
+    assert.equal(rows.reduce((k: number, r: any) => k + r.n, 0), mine.length);
+    for (const r of rows) {
+      const xs = sorted.filter((x) => keyOf(x) === r.key), got = xs.map((x) => fwd(x, 63)).filter((x): x is number => x != null);
+      assert.deepEqual([r.n, r.lastDate, r.stat?.n ?? 0], [xs.length, xs.at(-1)!.date, got.length], `breakdown ${r.key}`);
+      if (got.length) close(r.stat.mean, mean(got), `breakdown ${r.key} average`);
+    }
+  }
+  // The verdict is the tab's rule on the pooled line and its baseline.
+  const st63 = data.stats.abs[1], t = st63.tClust, edge = st63.mean - data.baseline.abs[1].mean;
+  assert.equal(data.verdict.label, st63.n < 20 ? "Too few events" : t != null && Math.abs(t) >= 2 ? (edge > 0 ? "Bullish edge" : "Bearish edge") : t != null && Math.abs(t) >= 1.5 ? (edge > 0 ? "Weak bullish" : "Weak bearish") : "No reliable edge");
+
+  // What was asked changes the study. Every day the condition holds, a day apart at least:
+  const every = (await run("all", { measure: "abs", clauses: ["tot >= 5", "est <= 0"], cooldown_bars: 1, first_day_only: false }, names)).data;
+  const days = [...seriesOf].reduce((k, [, s]) => k + s.dates.filter((_, i) => i >= W && on1(s, i)).length, 0);
+  assert.ok(days > mine.length * 3 && every.events === days, `${every.events} days against ${days}`);
+  assert.deepEqual([every.eventsListed, every.rows.filter((r: any) => !r.none).every((r: any) => r.log.length === Math.min(500, r.listed))], [Math.min(days, 3000), true]);
+  // A longer wait between a name's events:
+  const slow = (await run("all", { measure: "abs", clauses: ["tot >= 5", "est <= 0"], cooldown_bars: 252 }, names)).data;
+  assert.equal(slow.events, eventsOf(on1, { cooldown: 252, edgeOnly: true, from: "" }).length);
+  // The history from five years back:
+  const five = (await run("5y", { measure: "abs", clauses: ["tot >= 5", "est <= 0"] }, names)).data, from5 = attrLookbackStart("5y");
+  const mine5 = eventsOf(on1, { cooldown: 21, edgeOnly: true, from: from5 });
+  assert.ok(mine5.length < mine.length && five.events === mine5.length && five.firstDate >= from5, `${five.events} events since ${from5}`);
+  // A state with a clause (the Compression preset, the tab's opening condition), at a threshold of its own:
+  const preset = await run("all", { measure: "abs", threshold: 0.55 }, names);
+  assert.deepEqual([preset.spec.cond, preset.spec.threshold], [ATTR_P[0].cond, 0.55]);
+  const onC = (s: S, i: number) => Number.isFinite(s.tot[i]) && stateOf(s.est[i], s.mult[i], 0.55) === "compression" && s.est[i] >= 1;
+  const mineC = eventsOf(onC, { cooldown: 21, edgeOnly: true, from: "" });
+  assert.ok(mineC.length > 10 && preset.data.events === mineC.length, `${preset.data.events} compression events against ${mineC.length}`);
+  assert.ok(preset.data.rows.filter((r: any) => !r.none).every((r: any) => r.log.every((x: any) => x.state === "compression" && x.est >= 1)));
+  // States alone, any of them:
+  const two = await run("all", { measure: "abs", states: ["rev-rally", "rev-selloff"] }, names);
+  assert.deepEqual(two.spec.cond, { states: ["rev-rally", "rev-selloff"], clauses: [] });
+  assert.equal(two.data.events, eventsOf((s, i) => Number.isFinite(s.tot[i]) && /^rev-/.test(stateOf(s.est[i], s.mult[i], 0.6)), { cooldown: 21, edgeOnly: true, from: "" }).length);
+  // The horizon asked for is read with the study's three; the measure asked for is the one the lines are in.
+  const year = (await run("all", { measure: "drift", horizon_days: 252, clauses: ["tot >= 5", "est <= 0"] }, names)).data;
+  assert.deepEqual([year.horizons, year.horizon, year.measure, Object.keys(year.rows[0].log[0].fwd)], [[21, 63, 126, 252], 252, "drift", ["21", "63", "126", "252"]]);
+  const sA = seriesOf.get("AAA")!, a252 = mine.filter((x) => x.t === "AAA").map((x) => fwd(x, 252)).filter((x): x is number => x != null).map((r) => r - Math.log(sA.c.at(-1)! / sA.c[0]) * 100 / (sA.c.length - 1) * 252);
+  close(year.rows[0].stat.mean, mean(a252), "a name's line against its drift, a year on");
+  // A longer window leaves out a name without that much history, and says so.
+  const long = await run("all", { measure: "abs", window_days: 126, clauses: ["tot >= 5"] }, names);
+  assert.deepEqual([long.data.loaded, long.data.rows.filter((r: any) => r.none).map((r: any) => r.ticker)], [5, ["NEW", "GONE"]]);
+  // One group for every name (a level the workbook here doesn't carry): the peers are then the scope's other names.
+  const one = (await run("all", { measure: "peers", group_by: "sector", clauses: ["tot >= 5", "est <= 0"] }, names)).data;
+  assert.ok(one.stats.peers[1].n > 0 && one.byGroup.length === 1);
+  one.stats.peers.forEach((x: any, k: number) => close(x.mean, one.stats.scope[k].mean, "peers are the scope"));
+  // A condition every bar meets: more events than the study lists (its newest 3,000), each name's count still its
+  // own; every name meets it now, and has since its first bar with a window behind it.
+  const always = (await run("all", { measure: "abs", clauses: ["tot >= -1000"], cooldown_bars: 1, first_day_only: false }, names)).data;
+  const bars = [...seriesOf].reduce((k, [, s]) => k + s.dates.length - W, 0);
+  assert.ok(bars > 3000 && always.events === bars && always.eventsListed === 3000, `${always.events} events, ${always.eventsListed} listed`);
+  for (const [t, s] of seriesOf) assert.deepEqual([always.rows.find((r: any) => r.ticker === t).n, always.rows.find((r: any) => r.ticker === t).firing?.days], [s.dates.length - W, s.dates.length - W], `${t}: every bar`);
+  assert.deepEqual([always.rows.reduce((k: number, r: any) => k + (r.listed ?? 0), 0), always.firingNow.length, always.firingNow[0].days, always.firingNow[0].ticker], [3000, 6, 120 - W, "NEW"]);
+  // The verdict reads the edge over the all-days average, not the events' own average: here the events lost a little
+  // against the scope and the ordinary day lost more, so the edge is up.
+  const edgy = (await run("all", { measure: "scope", clauses: ["est >= 0"], cooldown_bars: 1, first_day_only: false }, names)).data, es = edgy.stats.scope[1], eb = edgy.baseline.scope[1];
+  assert.ok(es.n >= 20 && es.mean < 0 && es.mean - eb.mean > 0 && es.tClust >= 2, `${es.mean} against ${eb.mean}, t ${es.tClust}`);
+  assert.equal(edgy.verdict.label, "Bullish edge");
+  // A name whose data can't be read (the tab's loader throws on it) is left out with why, like one without the series.
+  await assert.rejects(loadBasisAligned("BOOM", "auto", "FY2"));
+  const boom = (await run("all", { measure: "abs" }, ["AAA", "BOOM"])).data;
+  assert.deepEqual([boom.loaded, boom.rows.map((r: any) => [r.ticker, !!r.none, typeof r.why])], [1, [["AAA", false, "undefined"], ["BOOM", true, "string"]]]);
+  // The basis asked for is the one loaded: this workbook carries an FY2 FFO estimate and no other.
+  const eps = (await run("all", { measure: "abs", basis: "EPS" }, names)).data, fy1 = (await run("all", { measure: "abs", basis_period: "FY1" }, names)).data;
+  assert.deepEqual([eps.loaded, eps.rows.every((r: any) => r.none && r.why), fy1.loaded, (await run("all", { measure: "abs", basis: "FFO" }, names)).data.loaded], [0, true, 0, 6]);
+  // No name with the series: no study, each name with why.
+  const none = (await run("all", { measure: "abs" }, ["GONE", "GONE2"])).data;
+  assert.deepEqual([none.loaded, none.events, none.rows.map((r: any) => [r.ticker, r.none])], [0, 0, [["GONE", true], ["GONE2", true]]]);
+  assert.equal(ATTR_ST.length, 6);
 });

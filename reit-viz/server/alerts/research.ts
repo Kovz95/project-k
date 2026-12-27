@@ -644,6 +644,62 @@ const gapAnalysis: ResearchRun = async (spec) => {
   };
 };
 
+// ── Valuation Screener › Attribution, "Study this setup" (components/valuation/AttributionScreenerTab.tsx
+// runStudy): the tab's Load on the names given (./adapters.ts attributionInputs, which the nightly screen loads
+// through too), then the tab's own request (lib/attributionScreenDefaults attrStudyParams, attrStudyHorizons,
+// attrLookbackStart) to its engine (lib/attributionScreen createAttrEngine().study), and the headline's verdict
+// (attrStudyVerdict) at the tab's horizon and measure. spec: { list: metas, groupField, basisMode, basisPeriod,
+// windowDays, threshold, horizon, measure, lookback, cond, cooldown, edgeOnly }.
+//
+// Sent: the Stats-by-horizon table for each measure with the all-days baseline, the breakdowns by group and by
+// year at the tab's horizon and measure (as its breakdown table reads them), who meets the condition now, and each
+// name's own line of the By-name breakdown with its events from the event list (the newest 3,000 of the study,
+// 500 a name at most). The day-by-day path and the histogram stay the page's.
+const valattrEvaluate: ResearchRun = async (spec) => {
+  const [{ attributionInputs }, { createAttrEngine }, D] = await Promise.all([import("./adapters"), import("@/lib/attributionScreen"), import("@/lib/attributionScreenDefaults")]);
+  const names: string[] = (spec.list as any[]).map((x) => x.ticker);
+  const { inputs, skipped } = await attributionInputs(names, spec);
+  const none = skipped.map((ticker) => ({ ticker, none: true, why: "no price and estimate history on this basis longer than the window" }));
+  if (!inputs.length) return { rows: none, asked: names.length, loaded: 0, events: 0, names: 0, horizons: D.attrStudyHorizons(spec.horizon), horizon: spec.horizon, measure: spec.measure };
+  const eng = createAttrEngine();
+  eng.load(inputs);
+  const res = eng.study(D.attrStudyParams({
+    windowDays: spec.windowDays, threshold: spec.threshold, cond: spec.cond, horizons: D.attrStudyHorizons(spec.horizon),
+    cooldown: spec.cooldown, edgeOnly: spec.edgeOnly, startDate: D.attrLookbackStart(spec.lookback),
+  }));
+  // The tab's StudyPanel: the horizon's place among the study's, the first when it isn't one of them.
+  const hIdx = Math.max(0, res.horizons.indexOf(spec.horizon)), m = spec.measure as keyof typeof res.stats;
+  const full = (x: any) => (x ? { n: x.n, mean: six(x.mean), median: six(x.median), p25: six(x.p25), p75: six(x.p75), hit: six(x.hit), t: six(x.t), tClust: six(x.tClust) } : null);
+  const lite = (x: any) => (x ? { n: x.n, mean: six(x.mean), median: six(x.median), hit: six(x.hit) } : null);
+  const measures = D.ATTR_MEASURES.map((x) => x.key);
+  const breakdown = (rows: typeof res.byGroup) => rows.map((r) => ({ key: r.key, n: r.n, lastDate: r.lastDate, stat: lite(r.stats[m][hIdx]) }));
+  const byTicker = new Map(res.byTicker.map((r) => [r.key, r]));
+  const firing = new Map(res.firingNow.map((f) => [f.ticker, f]));
+  const verdict = D.attrStudyVerdict(res.stats[m]?.[hIdx] ?? null, res.baseline[m]?.[hIdx] ?? null);
+  return {
+    asked: names.length, loaded: inputs.length, maxDate: res.maxDate, horizons: res.horizons, horizon: res.horizons[hIdx], measure: spec.measure,
+    events: res.nEvents, names: res.nTickers, firstDate: res.firstDate, lastDate: res.lastDate, eventsListed: res.events.length,
+    verdict: { label: verdict.label, help: verdict.help },
+    stats: Object.fromEntries(measures.map((k) => [k, res.stats[k].map(full)])), baseline: Object.fromEntries(measures.map((k) => [k, res.baseline[k].map(full)])),
+    byGroup: breakdown(res.byGroup), byYear: breakdown(res.byYear),
+    firingNow: res.firingNow.map((f) => ({ ticker: f.ticker, group: f.group, date: f.date, days: f.days, stale: f.stale, tot: six(f.tot), mult: six(f.mult), est: six(f.est) })),
+    rows: [
+      ...inputs.map((inp: any) => {
+        const b = byTicker.get(inp.ticker), f = firing.get(inp.ticker), evs = res.events.filter((e) => e.ticker === inp.ticker);
+        return {
+          ticker: inp.ticker, group: inp.group, basis: inp.basis, bars: inp.dates.length, from: inp.dates[0], to: inp.dates[inp.dates.length - 1],
+          n: b?.n ?? 0, lastDate: b?.lastDate ?? null, stat: b ? lite(b.stats[m][hIdx]) : null,
+          firing: f ? { days: f.days, stale: f.stale, tot: six(f.tot), mult: six(f.mult), est: six(f.est) } : null,
+          listed: evs.length,
+          log: evs.slice(0, 500).map((e) => ({ date: e.date, state: e.state, tot: six(e.tot), mult: six(e.mult), est: six(e.est), fwd: Object.fromEntries(res.horizons.map((h, k) => [h, six(e.fwd[m][k])])) })),
+        };
+      }),
+      ...none,
+    ],
+  };
+};
+
+
 // ── Range optimizer (/range-optimizer), its Single mode a name: lib/rangeEngine rangeSingleRun (the name's bars, its
 // indicator features and the search's payload, as the page builds them) + lib/rangeSearch runRangeSearch. spec:
 // { list: metas, settings: RangeSingleSettings without the input series and the indicators, top }.
@@ -1024,6 +1080,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-scanner-evaluate": scannerEvaluate,
   "research-fib-evaluate": fibEvaluate,
   "research-gap-evaluate": gapAnalysis,
+  "research-valattr-evaluate": valattrEvaluate,
   "research-range": range,
   "research-pair-opt": pairOpt,
   "research-auto-trendline": autoTrendlineBt,

@@ -32,7 +32,7 @@ import { ATTR_STATES, ATTR_STATE_LABELS, type AttrState } from "@/lib/attributio
 import {
   ATTR_FIELDS, ATTR_MEASURES, ATTR_PRESETS, describeCondition,
   type AttrClause, type AttrCondition, type AttrField, type AttrMeasure, type AttrSeriesInput,
-  type ScreenRow, type StudyParams, type StudyResult, type FwdStats, type BreakdownRow,
+  type ScreenRow, type StudyParams, type StudyResult, type BreakdownRow,
 } from "@/lib/attributionScreen";
 import { AttrEngineClient } from "@/lib/attributionScreenClient";
 import { useRollAdjust, ROLL_ADJUST_HELP } from "@/lib/useRollAdjust";
@@ -46,7 +46,10 @@ import { ColHead } from "@/components/ColHead";
 import type { Hint } from "@/lib/hints/types";
 import { G, GH } from "@/lib/columns/glossary";
 import { PagePresets } from "@/components/PagePresets";
-import { ATTR_SCREEN_DEFAULTS, ATTR_SCREEN_HORIZONS, ATTR_SCREEN_LOOKBACKS, ATTR_SCREEN_WINDOWS, attrScreenLabel, attrScreenSpec, attrScreenSummary } from "@/lib/attributionScreenDefaults";
+import {
+  ATTR_SCREEN_DEFAULTS, ATTR_SCREEN_HORIZONS, ATTR_SCREEN_LOOKBACKS, ATTR_SCREEN_WINDOWS, attrScreenLabel, attrScreenSpec, attrScreenSummary,
+  ATTR_STUDY_DEFAULTS, attrLookbackStart, attrStudyHorizons, attrStudyParams, attrStudyVerdict,
+} from "@/lib/attributionScreenDefaults";
 import { useUniversePin } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { AlertMeButton } from "@/components/AlertMeButton";
@@ -74,13 +77,9 @@ const PERIODS = BASIS_PERIODS;
 const winLabel = (d: number) => WINDOWS.find((w) => w.days === d)?.label ?? `${d}d`;
 const horLabel = (d: number) => HORIZONS.find((w) => w.days === d)?.label ?? `${d}d`;
 
-function lookbackStart(key: string): string {
-  const lb = LOOKBACKS.find((l) => l.key === key);
-  if (!lb || lb.years == null) return "";
-  const d = new Date();
-  d.setUTCFullYear(d.getUTCFullYear() - lb.years);
-  return d.toISOString().slice(0, 10);
-}
+// The look-back's first day, and the study's horizons, request and verdict, live in lib/attributionScreenDefaults:
+// the connector's run (server/alerts/research.ts research-valattr-evaluate) reads them too.
+const lookbackStart = attrLookbackStart;
 
 const STATE_SHORT: Record<AttrState, string> = {
   "rev-rally": "Rev rally",
@@ -266,8 +265,8 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
   const [screenPreset, setScreenPreset] = useState("");
   const [cond, setCond] = useState<AttrCondition>(ATTR_SCREEN_DEFAULTS.cond);
   const [condLabel, setCondLabel] = useState(ATTR_SCREEN_DEFAULTS.condLabel);
-  const [cooldown, setCooldown] = useState(21);
-  const [edgeOnly, setEdgeOnly] = useState(true);
+  const [cooldown, setCooldown] = useState(ATTR_STUDY_DEFAULTS.cooldown);
+  const [edgeOnly, setEdgeOnly] = useState(ATTR_STUDY_DEFAULTS.edgeOnly);
   const [breakdownTab, setBreakdownTab] = useState<"group" | "ticker" | "year">("group");
   const [eventTicker, setEventTicker] = useState("");
   const [showStale, setShowStale] = useState(false);
@@ -457,7 +456,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
   }, [loadData]);
 
   // ── Study
-  const studyHorizons = useMemo(() => [...new Set([21, 63, 126, horizon])].sort((a, b) => a - b), [horizon]);
+  const studyHorizons = useMemo(() => attrStudyHorizons(horizon), [horizon]);
   const runStudy = useCallback(async (c: AttrCondition = cond, label: string = condLabel) => {
     if (!c.clauses.length && !c.states.length) { setError("Add at least one condition or state."); return; }
     setError(null);
@@ -465,10 +464,7 @@ export function AttributionScreenerTab({ scope }: { scope: ScreenerScope }) {
       const ok = await loadData();
       if (!ok) return;
     }
-    const params: StudyParams = {
-      window: windowDays, shareThreshold: threshold, cond: c, horizons: studyHorizons,
-      cooldown, edgeOnly, startDate, maxEvents: 3000,
-    };
+    const params: StudyParams = attrStudyParams({ windowDays, threshold, cond: c, horizons: studyHorizons, cooldown, edgeOnly, startDate });
     setComputing(true);
     try {
       const res = await getClient().study(params);
@@ -926,20 +922,7 @@ interface StudyPanelProps {
   lblCls: string;
 }
 
-function verdictOf(s: FwdStats | null, base: FwdStats | null): { label: string; cls: string; help: string } {
-  if (!s || s.n < 20) return { label: "Too few events", cls: "text-muted-foreground border-border", help: "Fewer than 20 events at this horizon" };
-  const t = s.tClust;
-  const edge = s.mean - (base?.mean ?? 0);
-  if (t != null && Math.abs(t) >= 2) {
-    return edge > 0
-      ? { label: "Bullish edge", cls: "text-emerald-300 border-emerald-500/50 bg-emerald-500/10", help: "Event mean beats the baseline with a month-clustered |t| ≥ 2" }
-      : { label: "Bearish edge", cls: "text-rose-300 border-rose-500/50 bg-rose-500/10", help: "Event mean trails the baseline with a month-clustered |t| ≥ 2" };
-  }
-  if (t != null && Math.abs(t) >= 1.5) {
-    return { label: edge > 0 ? "Weak bullish" : "Weak bearish", cls: "text-amber-300 border-amber-500/50 bg-amber-500/10", help: "Month-clustered |t| between 1.5 and 2: suggestive, not reliable" };
-  }
-  return { label: "No reliable edge", cls: "text-muted-foreground border-border bg-muted/20", help: "Month-clustered |t| < 1.5 vs the baseline" };
-}
+const verdictOf = attrStudyVerdict;
 
 function StudyPanel(props: StudyPanelProps) {
   const {
