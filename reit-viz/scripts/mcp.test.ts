@@ -18,6 +18,7 @@ import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
 import { NEW_PIPE, pipeJudgeSpec, withAddedStep, withStepInd, withUse } from "../client/src/lib/pairRankJudgeBuild";
+import { SCREENER_TEMPLATES, screenerPresetBody, stockScreenCondition, stockScreenIndicator, stockScreenTemplateConditions } from "../client/src/lib/stockScreenerDefaults";
 import { STARTER_JUDGES } from "../client/src/lib/pairRankPipe";
 import { PAGE_TOOLS, runsByPage } from "../server/mcp/pageTools";
 import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
@@ -323,6 +324,7 @@ const site = {
   /** Chart notes, ranking templates, hidden names and Scanner templates, as their stores keep them. */
   notes: [{ id: 1, ticker: "AAA", date: "2026-12-01", text: "guide cut", color: "#f59e0b" }] as Record<string, any>[],
   templates: [{ id: 1, label: "Cheap and growing" }] as { id: number; label: string }[],
+  screenerPresets: [{ id: 1, label: "Cheap offices", conditions: JSON.stringify([{ leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 15 }]), createdAt: "2026-12-01T00:00:00.000Z" }] as { id: number; label: string; conditions: string; createdAt: string }[],
   excluded: { workbook: ["CCC"], global: [] } as Record<string, string[]>,
   scanTemplates: [{ kind: "template", name: "Washout", conditions: ["rsi(14) < 30"], savedAt: "2026-12-01T00:00:00.000Z" }] as Record<string, any>[],
   /** Charts' saved charts, as the store answers them (the state a string, the columns in snake case). One the person
@@ -816,6 +818,21 @@ function mountSite(app: express.Express) {
     const i = site.templates.findIndex((t) => t.id === Number(req.params.id));
     if (i < 0) return void res.status(404).json({ error: "Template not found" });
     site.templates.splice(i, 1);
+    res.json({ ok: true });
+  });
+  // server/routes.ts's screener presets: the conditions stored as JSON, ordered by label.
+  app.get("/api/screener-presets", (_req, res) => void res.json([...site.screenerPresets].sort((x, y) => x.label.localeCompare(y.label))));
+  app.post("/api/screener-presets", (req, res) => {
+    kept(req);
+    const p = { id: Math.max(0, ...site.screenerPresets.map((x) => x.id)) + 1, label: req.body.label, conditions: JSON.stringify(req.body.conditions), createdAt: new Date().toISOString() };
+    site.screenerPresets.push(p);
+    res.json(p);
+  });
+  app.post("/api/screener-presets/:id/delete", (req, res) => {
+    kept(req);
+    const i = site.screenerPresets.findIndex((x) => x.id === Number(req.params.id));
+    if (i < 0) return void res.status(404).json({ error: "Preset not found" });
+    site.screenerPresets.splice(i, 1);
     res.json({ ok: true });
   });
   // server/setupsLog: the spec normalised (legs sorted, the default settings), a running twin answered and not started.
@@ -2821,10 +2838,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner or ranking template \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner or ranking template or a Stock Screener preset \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -3574,6 +3591,48 @@ test("the tools that change something: only with the box ticked, each as the sit
   fresh();
   await run("save_ranking_template", { label: "Plain", metrics: ["P/FFO FY2"], weights: { "P/FFO FY2": 1 } });
   assert.deepEqual(posted("/api/ranking-templates"), [{ label: "Plain", metrics: ["P/FFO FY2"], showRevisions: false }], "all defaults: neither map is sent");
+
+  // save_screener_preset: the Stock Screener's own "Save preset" body (lib/stockScreenerDefaults screenerPresetBody),
+  // its conditions built as the page's editor row builds them (research_screen's Stock Screener's).
+  fresh();
+  const oneCond = [{ metric: "close", is: ">", value: 1 }];
+  assert.match((await run("save_screener_preset", { label: "X" })).error!, /give conditions, or a template, one of the two/);
+  assert.match((await run("save_screener_preset", { label: "X", template: SCREENER_TEMPLATES[0].name, conditions: oneCond })).error!, /give conditions, or a template, one of the two/);
+  assert.match((await run("save_screener_preset", { label: "  ", conditions: oneCond })).error!, /the preset needs a label/);
+  assert.match((await run("save_screener_preset", { label: "X", conditions: [{ metric: "Made Up", is: ">", value: 1 }] })).error!, /no workbook name carries "Made Up"/);
+  assert.match((await run("save_screener_preset", { label: "X", conditions: [{ metric: "close", is: ">" }] })).error!, /conditions\[0\]: give one right side/);
+  assert.deepEqual((await run("save_screener_preset", { label: "cheap OFFICES", conditions: oneCond })).data.already_there, { id: 1, label: "Cheap offices", conditions: 1 });
+  assert.equal(site.runs.length, 0, "nothing refused is sent");
+  const preset = (await run("save_screener_preset", {
+    label: " Cheap and above its average ",
+    conditions: [{ metric: "P/FFO FY2", is: "<", percentile: 20, percentile_days: 504 }, { metric: "close", indicator: "SMA", indicator_period: 50, is: ">", versus_metric: "close", bars: "weekly", any_within_days: 21 }],
+  })).data;
+  const presetWant = screenerPresetBody("Cheap and above its average", [
+    stockScreenCondition("a", { metric: "P/FFO FY2", operator: "<", percentile: 20, percentileDays: 504, freq: "daily" }),
+    stockScreenCondition("b", { metric: "close", indicator: stockScreenIndicator("SMA", 50), operator: ">", versusMetric: "close", freq: "weekly", anyWithinDays: 21 }),
+  ]);
+  assert.deepEqual(posted("/api/screener-presets"), [presetWant], "pages/Screener.tsx handleSavePreset's body");
+  assert.ok(presetWant!.conditions.every((c) => !("id" in c)) && presetWant!.conditions[1].freq === "weekly" && presetWant!.conditions[0].rightType === "percentile", "the page's own conditions, without their ids");
+  assert.deepEqual({ ...preset, reads: typeof preset.reads }, { saved: true, id: 2, label: "Cheap and above its average", reads: "string", conditions: 2, frequency: "daily", presets_now: 2 });
+  fresh();
+  const tplPreset = (await run("save_screener_preset", { label: "Template", template: SCREENER_TEMPLATES[0].name })).data;
+  assert.deepEqual(posted("/api/screener-presets"), [screenerPresetBody("Template", stockScreenTemplateConditions(SCREENER_TEMPLATES[0], (i) => `t${i}`))], "a ready-made screen as the page's Templates menu loads it");
+  assert.deepEqual([tplPreset.template, tplPreset.conditions], [SCREENER_TEMPLATES[0].name, SCREENER_TEMPLATES[0].conditions.length]);
+  fresh();
+  await run("save_screener_preset", { label: "Monthly", conditions: oneCond, frequency: "monthly" });
+  assert.equal(posted("/api/screener-presets")[0].conditions[0].freq, "monthly", "on the asked bars");
+  // The page's save calls the same function and posts its answer; its delete is the POST route.
+  const screenerSrc = fs.readFileSync("client/src/pages/Screener.tsx", "utf8").replace(/\r\n/g, "\n");
+  assert.match(screenerSrc, /function handleSavePreset\(\) \{\n(?:\s*\/\/.*\n)*\s*const body = screenerPresetBody\(saveName, conditions\);\n\s*if \(!body\) return;\n\s*savePresetMut\.mutate\(body\);\n\s*\}/);
+  assert.match(screenerSrc, /apiRequest\("POST", "\/api\/screener-presets", payload\)/);
+  assert.match(screenerSrc, /apiRequest\("POST", `\/api\/screener-presets\/\$\{id\}\/delete`\)/);
+  // delete_saved's screener_preset: the page's delete, one preset by its id.
+  fresh();
+  assert.deepEqual((await run("delete_saved", { kind: "screener_preset" })).data.saved.map((x: { id: number; label: string; conditions: number }) => [x.id, x.label, x.conditions]),
+    [[2, "Cheap and above its average", 2], [1, "Cheap offices", 1], [4, "Monthly", 1], [3, "Template", SCREENER_TEMPLATES[0].conditions.length]]);
+  const presetGone = (await run("delete_saved", { kind: "screener_preset", which: "cheap offices" })).data;
+  assert.deepEqual([presetGone.deleted, presetGone.was.id, presetGone.left], [true, 1, 3]);
+  assert.deepEqual(site.runs.map((r) => r.path), ["/api/screener-presets/1/delete"], "the Stock Screener's own delete");
 
   // delete_saved: the kind's saved ones listed, one deleted by its page's own delete, by id or exact label.
   fresh();
