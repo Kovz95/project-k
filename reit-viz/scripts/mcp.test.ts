@@ -262,7 +262,7 @@ const MACRO_CATALOG = [
 let server: http.Server;
 let dataDir = "";
 let clock = 1_800_000_000;
-const seriesCalls: { expression: string; n: number; last: string }[] = [];
+const seriesCalls: { expression: string; n: number; last: string; close: number[]; volume?: number[] }[] = [];
 const saCalls: { key: string; arg: any; args: any[] }[] = [];
 /** What the stand-in site holds and the tools that change something write to. */
 /** The import lines of the defaults modules given, and of the defaults modules those load, that load anything else:
@@ -1430,7 +1430,7 @@ before(async () => {
       pause: async () => { if (site.lookHold) await site.lookHold; },
       // A stand-in for the engine: the close plus the number in the call, and a refusal the engine would give.
       series: async (expression, bars) => {
-        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1] });
+        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1], close: [...bars.close], ...(bars.volume ? { volume: [...bars.volume] } : {}) });
         if (/^nope\(/.test(expression)) throw new Error("unknown function nope");
         if (/volume/.test(expression) && !bars.volume) throw new Error("these bars have no volume");
         const k = Number(/\((\d+)/.exec(expression)?.[1] ?? 0);
@@ -3500,6 +3500,27 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual(update.state.indicatorsMap, { 1: { heikinAshi: { type: "EMA", period: 5 }, vwap: true } });
   assert.deepEqual([over.replaced, over.name, over.panes, over.on_the_price, over.saved_charts], [true, "Trend", ["price", "P/FFO FY2"], ["Heikin-Ashi EMA 5", "VWAP"], 2]);
 
+  // A pair: Charts' pair target "A/B" (lib/pairSymbol parsePairTicker, the page's rule). The engine checks each
+  // indicator on the pair's candles as Charts' indicators read them (lib/ratioCandles), from each leg's own bars: HELD's
+  // are the workbook's, the first 30 days' 22 weekdays, all of which AAA has. Its panes are A's series over B's.
+  fresh();
+  seriesCalls.length = 0;
+  const pairChart = (await run("save_chart", { name: "Pair", ticker: " aaa / held ", indicators: ["rsi(14)", "sma(4)_weekly"], panes: ["P/FFO FY2"] })).data;
+  assert.deepEqual(seriesCalls.map((c) => [c.expression, c.n, c.last]), [["rsi(14)", 22, "2024-01-30"], ["sma(4)", 5, "2024-01-30"]], "the days both legs have; the weekly one on each leg's own weeks");
+  assert.deepEqual([seriesCalls[0].close, seriesCalls[0].volume], [Array.from({ length: 22 }, (_, i) => (100 + i) / (51 + i)), Array(22).fill(0)], "A's close over B's, and no volume: a ratio trades nothing");
+  assert.deepEqual(seriesCalls[1].close, [104 / 55, 109 / 60, 114 / 65, 119 / 70, 121 / 72], "each leg's own week, divided");
+  const pairPost = site.tryPosts.at(-1) as { screenId: string; spec: Record<string, any> };
+  assert.deepEqual([pairPost.screenId, pairPost.spec.ticker, pairPost.spec.metrics], ["research-chart-state", "AAA/HELD", ["close", "P/FFO FY2"]]);
+  const [pairMade] = posted("/api/custom-charts") as { name: string; state: Record<string, any> }[];
+  assert.deepEqual([pairMade.name, pairMade.state.activeTicker, pairMade.state.panes.map((x: { id: number; label: string; ticker: string }) => [x.id, x.label, x.ticker])],
+    ["Pair", "AAA/HELD", [[1, "AAA/HELD \u2014 Price", "AAA/HELD"], [2, "AAA/HELD \u2014 P/FFO FY2", "AAA/HELD"]]]);
+  assert.deepEqual(pairMade.state.plottedSeries.map((x: Record<string, any>) => [x.ticker, x.metric, x.paneIndex, x.data]), [["AAA/HELD", "close", 1, []], ["AAA/HELD", "P/FFO FY2", 2, []]], "Charts fetches both legs when it is opened");
+  assert.deepEqual([pairChart.saved, pairChart.ticker, pairChart.panes, pairChart.open_it], [true, "AAA/HELD", ["price", "P/FFO FY2"], "Charts, the My Charts menu: it is listed under AAA/HELD"]);
+  site.charts = site.charts.filter((c) => c.id !== pairChart.id);
+  // Charts reads its pair target by the rule save_chart reads (moved out of the page as it stood).
+  const dashSrc = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8");
+  assert.ok(dashSrc.includes('import { parsePairTicker } from "@/lib/pairSymbol";') && dashSrc.includes("export { parsePairTicker };") && !dashSrc.includes("function parsePairTicker"));
+
   // What can't be drawn is refused before anything is saved.
   fresh();
   for (const [args, why] of [
@@ -3509,7 +3530,14 @@ test("the tools that change something: only with the box ticked, each as the sit
     [{ ticker: "AAA", indicators: ["sma(40)_daily"] }, /weekly or monthly bars/],
     [{ ticker: "AAA", indicators: ["valuation(key='p_ffo_fy1')"] }, /a valuation is a pane, not a line on the price.*p_ffo_fy1/],
     [{ ticker: "NOPE" }, /the site has no daily prices for NOPE/],
-    [{ ticker: "AAA/BBB" }, /a pair isn't saved as a chart yet/],
+    [{ ticker: "AAA/AAA" }, /AAA\/AAA is one name over itself/],
+    [{ ticker: "^GSPC/AAA" }, /isn't a pair Charts reads/],
+    [{ ticker: "BASKET:b1/AAA" }, /a basket leg isn't taken here/],
+    [{ ticker: "AAA/BBB", timeframe: "hourly" }, /from its legs' daily bars/],
+    [{ ticker: "AAA/BBB", vwap: true }, /a pair's candles have no volume/],
+    [{ ticker: "AAA/NOPE" }, /the site has no daily prices for AAA\/NOPE \(NOPE: no prices: FMP has none\)/],
+    [{ ticker: "AAA/OFF", panes: ["P/FFO FY2"] }, /OFF isn't a workbook name: a pair's pane is A's series over B's/],
+    [{ ticker: "AAA/CCC", panes: ["Dividend Yield"] }, /CCC has no series called "Dividend Yield"/],
     [{ ticker: "OFF", panes: ["P/FFO FY2"] }, /OFF isn't a workbook name/],
     [{ ticker: "AAA", panes: ["P/Nothing"] }, /AAA has no series called "P\/Nothing"/],
   ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_chart", { name: "New one", ...args })).error!, why);

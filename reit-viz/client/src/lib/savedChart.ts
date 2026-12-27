@@ -58,7 +58,8 @@ export function buildSavedChart(spec: SavedChartSpec): BuiltSavedChart {
   if (!ticker) throw new Error("a chart needs a ticker");
   const metrics = [...new Set(spec.metrics.map((m) => m.trim()).filter(Boolean))];
   if (metrics[0] !== PRICE_METRIC) throw new Error(`a chart's first pane is the price ("${PRICE_METRIC}"): the indicators are drawn on it`);
-  // A plain name is its own display name (Dashboard's tickerDisplayName: only a basket or a pair has another).
+  // A plain name, or a pair of two ("A/B", Charts' pair target), is its own display name (Dashboard's
+  // tickerDisplayName: only a basket, or a pair with a basket leg, has another).
   const { panes, series } = viewLayout(ticker, ticker, metrics);
   const pricePane = panes[0];
   if (spec.log) pricePane.log = true;

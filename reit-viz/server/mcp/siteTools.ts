@@ -45,6 +45,8 @@ import { pairTemplateKind } from "./corrTemplates";
 import { universalScreenKind } from "./universalScreens";
 import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
 import type { BuiltSavedChart } from "@/lib/savedChart";
+import { parsePairTicker } from "@/lib/pairSymbol";
+import { ratioCandlesAt } from "@/lib/ratioCandles";
 import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
 import { courseCounts } from "@/lib/courseColumns";
 import { courseStats, seasonalYearStats, summarizeSeasonalPaths, type SeasonalPaths } from "@shared/seasonalScan";
@@ -117,7 +119,7 @@ export interface Kit {
   chartUrl: (d: ToolDeps, ticker: string) => { chart?: string };
   /** A name's bars on a timeframe, as price_bars and indicator_readings read them (tools.ts barsOn): throws for a name
    *  the site has no prices for. */
-  barsOn: (ticker: string, timeframe: "hourly" | "daily" | "weekly" | "monthly") => Promise<{ bars: Bars }>;
+  barsOn: (ticker: string, timeframe: "hourly" | "daily" | "weekly" | "monthly") => Promise<{ bars: Bars; forming: boolean }>;
   READ_ONLY: Record<string, unknown>;
   /** How long a job's call to the site may take (tools.ts JOB_CALL_MS). */
   JOB_CALL_MS: number;
@@ -3987,12 +3989,26 @@ export function siteWriteTools(k: Kit): void {
   };
   const { tryRun } = tryKit(k);
 
+  // A pair's candles as Charts' indicators read them (lib/ratioCandles ratioCandlesAt: each field ÷ B's on the days
+  // both legs have, weekly and monthly from each leg's own periods), from each leg's own bars, the period still
+  // forming left out as Charts leaves it out (ChartPane splitPaneForming).
+  const pairBars = async (legs: string[], tf: "daily" | "weekly" | "monthly"): Promise<Bars> => {
+    const of = (b: Bars) => b.dates.map((time, i) => ({ time, open: b.open[i], high: b.high[i], low: b.low[i], close: b.close[i] }));
+    const [ba, bb] = await Promise.all(legs.map(async (x) => {
+      try { return (await k.barsOn(x, "daily")).bars; } catch (e) { const m = (e as Error).message; throw new Error(m.startsWith(x) ? m : `${x}: ${m}`); }
+    }));
+    let r = ratioCandlesAt({ a: of(ba), b: of(bb) }, tf);
+    if (tf !== "daily" && r.length && (await Promise.all(legs.map((x) => k.barsOn(x, tf)))).some((x) => x.forming)) r = r.slice(0, -1);
+    if (!r.length) throw new Error(`${legs[0]} and ${legs[1]} have no ${tf} bars on the same days`);
+    return { dates: r.map((x) => String(x.time)), open: r.map((x) => x.open), high: r.map((x) => x.high), low: r.map((x) => x.low), close: r.map((x) => x.close), volume: r.map(() => 0) };
+  };
+
   tool("save_chart", {
     title: "Save a chart",
     description: [
-      "Build a chart and save it on Charts for the person to open: it appears in Charts' My Charts menu under its ticker, laid out as the page lays one out. Nothing that is open changes. `name`, `ticker` (one name; search_symbols has the spellings), `timeframe` (the bar size) and `chart_type`.",
+      "Build a chart and save it on Charts for the person to open: it appears in Charts' My Charts menu under its ticker, laid out as the page lays one out. Nothing that is open changes. `name`, `ticker` (one name, or a pair as A/B, which Charts draws as A ÷ B; search_symbols has the spellings), `timeframe` (the bar size) and `chart_type`.",
       "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them: sma(200), ema(50), rsi(14), bbands(20, 2), macd(12, 26, 9); list_indicators has them all. End one with _weekly or _monthly to compute it on those bars. Each is drawn as Charts' own indicator where the two give the same numbers, else as the engine's own line (`engine_lines`). One the engine can't compute on this name is refused, and nothing is saved.",
-      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes` adds a pane for each stored series of a workbook name (names from list_metrics), under the price. A chart of that name is kept unless `replace: true`, which overwrites it: pass that only when the person asked to replace that chart.",
+      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes` adds a pane for each stored series of a workbook name (names from list_metrics), under the price; on a pair it is A's ÷ B's (A − B for a rate or a yield), so both need it. A chart of that name is kept unless `replace: true`, which overwrites it: pass that only when the person asked to replace that chart.",
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), ticker: z.string().min(1).max(40),
@@ -4009,17 +4025,30 @@ export function siteWriteTools(k: Kit): void {
     heikin_ashi: boolean | { smooth: (typeof SAVED_CHART_HA_SMOOTH)[number]; period: number }; vwap: boolean; fibonacci: boolean; trendlines: boolean;
     panes: string[]; volume: boolean; log_scale: boolean; replace: boolean;
   }, ctx: Ctx) => {
-    const name = a.name.trim(), t = upper(a.ticker);
+    const name = a.name.trim();
     if (!name) throw new Error("the chart needs a name");
-    if (!okTicker(t)) throw new Error(`"${a.ticker}" isn't a ticker (a pair isn't saved as a chart yet: give one name)`);
+    // A pair is Charts' pair target "A/B" (lib/pairSymbol parsePairTicker, the page's rule): its price pane is the
+    // legs' ratio candles, every other series A's ÷ B's. Plain names only: a basket leg's candles are the page's own.
+    const pair = a.ticker.includes("/") ? parsePairTicker(a.ticker) : null;
+    if (a.ticker.includes("/") && !pair) throw new Error(`"${a.ticker}" isn't a pair Charts reads: give it as A/B, each a ticker of up to 12 letters, digits, dots or dashes`);
+    if (pair && [pair.a, pair.b].some((x) => x.toUpperCase().startsWith("BASKET:"))) throw new Error("a basket leg isn't taken here: give two names");
+    if (pair && pair.a === pair.b) throw new Error(`${pair.a}/${pair.b} is one name over itself: give two different names`);
+    const legs = pair ? [pair.a, pair.b] : null;
+    const t = pair ? `${pair.a}/${pair.b}` : upper(a.ticker);
+    if (!pair && !okTicker(t)) throw new Error(`"${a.ticker}" isn't a ticker`);
+    if (pair && a.timeframe === "hourly") throw new Error("Charts builds a pair's candles from its legs' daily bars: pick daily, weekly or monthly");
+    if (pair && a.vwap) throw new Error("a pair's candles have no volume (a ratio trades nothing), so VWAP has nothing to weigh: leave it off");
 
-    // The panes under the price: stored series of a workbook name, by their exact names.
+    // The panes under the price: stored series of a workbook name, by their exact names; on a pair, both legs'.
     const extra = [...new Set(a.panes.map((m) => m.trim()).filter((m) => m && m !== PRICE_METRIC))];
     if (extra.length) {
-      const me = (await workbook(api)).find((n) => upper(n.ticker) === t);
-      if (!me) throw new Error(`${t} isn't a workbook name: it has a price and no other series to put in a pane`);
-      const missing = extra.filter((m) => !(me.metrics ?? []).includes(m));
-      if (missing.length) throw new Error(`${t} has no series called ${missing.map((m) => `"${m}"`).join(", ")}: list_metrics has the exact names`);
+      const wb = await workbook(api);
+      for (const leg of legs ?? [t]) {
+        const me = wb.find((n) => upper(n.ticker) === leg);
+        if (!me) throw new Error(pair ? `${leg} isn't a workbook name: a pair's pane is A's series over B's, so both legs need it` : `${t} isn't a workbook name: it has a price and no other series to put in a pane`);
+        const missing = extra.filter((m) => !(me.metrics ?? []).includes(m));
+        if (missing.length) throw new Error(`${leg} has no series called ${missing.map((m) => `"${m}"`).join(", ")}: list_metrics has the exact names`);
+      }
     }
 
     // The name has prices at this bar size, and the engine computes each indicator on them: what Charts would refuse
@@ -4027,7 +4056,7 @@ export function siteWriteTools(k: Kit): void {
     const expressions = a.indicators.map((e) => e.trim()).filter(Boolean);
     const barsFor = new Map<string, Bars>();
     const bars = async (tf: SavedChartSpec["frequency"]): Promise<Bars> => {
-      if (!barsFor.has(tf)) barsFor.set(tf, (await k.barsOn(t, tf)).bars);
+      if (!barsFor.has(tf)) barsFor.set(tf, legs ? await pairBars(legs, tf as "daily" | "weekly" | "monthly") : (await k.barsOn(t, tf)).bars);
       return barsFor.get(tf)!;
     };
     try { await bars(a.timeframe); }

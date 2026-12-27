@@ -1,4 +1,5 @@
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
+import { parsePairTicker } from "@/lib/pairSymbol";
 import { useState, useCallback, useEffect, useMemo, useRef } from "react";
 import { useQuery, useMutation, useQueryClient } from "@tanstack/react-query";
 import { allMetricsAvailable, isMetricUnavailable } from "@/lib/metricCategories";
@@ -357,21 +358,8 @@ const basketMetricSeries = basketOhlcField;
  * Basket-aware replacement for getMetricSeries: routes BASKET: tickers through
  * the basket OHLC pipeline, everything else through the normal path.
  */
-/** "AKR/BXP"-style pair ticker → its two legs, or null. A pair target plots
- *  leg-A ÷ leg-B for EVERY metric (close ratio, relative P/FFO, …), letting
- *  the whole current layout be remapped onto a ratio without rebuilding. */
-export function parsePairTicker(t: string | null | undefined): { a: string; b: string } | null {
-  if (!t) return null;
-  // Legs are plain tickers OR BASKET:<id> tokens. Basket ids keep their case
-  // and may contain spaces/colons (auto-basket ids do) — anything but "/".
-  const m = /^(BASKET:[^/]+|[A-Za-z0-9.\-]{1,12})\s*\/\s*(BASKET:[^/]+|[A-Za-z0-9.\-]{1,12})$/.exec(t.trim());
-  if (!m) return null;
-  const norm = (x: string) => {
-    const v = x.trim();
-    return v.toUpperCase().startsWith("BASKET:") ? v : v.toUpperCase();
-  };
-  return { a: norm(m[1]), b: norm(m[2]) };
-}
+// The pair target's rule ("AKR/BXP" → its legs) lives in lib/pairSymbol, where the connector's save_chart reads it too.
+export { parsePairTicker };
 
 /** Same chart target ("akr / bxp" ≡ "AKR/BXP")? */
 function sameChartTicker(x: string, y: string): boolean {

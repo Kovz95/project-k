@@ -820,7 +820,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   layout (`lib/chartViewLayout.ts`, which `Dashboard`'s loader reads too), Open in Charts' rule for each indicator
   (`viz/condition-indicators.ts`), and the hand-off's apply (`lib/handoffApply.ts`, which `ChartArea` calls; the
   moving-average helpers are `lib/maLines.ts`, re-exported by `ChartPane`). A change to how Charts keeps a pane's
-  indicators goes in those modules, not in a second place. Tests: `saved-chart`, and `mcp.test.ts`.
+  indicators goes in those modules, not in a second place. A pair is Charts' pair target `A/B` (`lib/pairSymbol.ts`
+  `parsePairTicker`, the page's rule, re-exported by `Dashboard`): its indicators are checked on the legs' ratio candles
+  (`lib/ratioCandles.ts`), and every series is A's over B's. Tests: `saved-chart`, and `mcp.test.ts`.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - **What it covers** is one list, `reit-viz/shared/mcpCoverage.json` (the plan's §8 is its table): every page, Research
