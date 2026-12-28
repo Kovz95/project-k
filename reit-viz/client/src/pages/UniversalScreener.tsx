@@ -46,7 +46,7 @@ import { PriceOnlyBadge, ScopeSummary } from "@/components/ScopeSummary";
 import { useClassTaxonomy, visibleClassKey, PEER_GROUP_KEYS } from "@/lib/classLevels";
 import { listedBaskets } from "@/lib/autoBaskets";
 import { useTableSort, SortHeader } from "@/lib/useTableSort";
-import { useColumnFilters, type FilterColumn, type ColumnFilterState } from "@/lib/columnFilters";
+import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { formatHitRate, hitRateColorClass, HORIZONS } from "@/lib/signalUtils";
 import {
@@ -88,11 +88,11 @@ import { UNIVERSAL_SIGNALS_HANDOFF, type UniversalSignalsHandoff } from "@/lib/u
 import { UHS_HINTS } from "@/lib/hints/universalScreener";
 import { uhsHead, UHS_EXPANDED_ROWS } from "@/lib/universalScreenerColumns";
 import { Hinted, HintExplainer } from "@/components/Hinted";
-import { useUniversePin, isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type PinMode } from "@/lib/universePin";
+import { useUniversePin, isTemplateUniverse, type PinMode } from "@/lib/universePin";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
-type UniverseMode = "all" | "classification" | "basket" | "global";
+import { SAVED_SCREENS_KEY, UNIVERSAL_SCOPE_OPENING, savedScreenOf, savedScreensWithout, withSavedScreen, type SavedScreen, type UniverseMode } from "@/lib/universalSavedScreens";
 
 interface TickerRow {
   ticker: string;
@@ -104,32 +104,8 @@ const GEO_DIMS = ["nation", "exchange"];
 const globalDimKey = (d: string) => (GEO_DIMS.includes(d) ? d : visibleClassKey(d));
 const SETTINGS_KEY = "reit-viz:universal-screener:settings";
 const CLASS_FILTERS_KEY = "reit-viz:universal-screener:class-filters";
-const SAVED_SCREENS_KEY = "reit-viz:universal-screener:saved-screens";
 
-// A named snapshot of the WHOLE screen configuration: universe scope, every
-// filter, and all sweep settings — apply restores everything in one click.
-interface SavedScreen {
-  id: string;
-  name: string;
-  settings: SweepSettings;
-  universeMode: UniverseMode;
-  classifyDim: string;
-  classifyVal: string;
-  basketId: string;
-  globalDim: string;
-  globalDimVal: string;
-  /** Absent on screens saved before blank starts → "all" (plan D3). */
-  globalStart?: ScopeStart;
-  classFilters: Record<string, string[]>;
-  classSearch: string;
-  manualTickers: string[];
-  geoNations: string[];
-  geoExchanges: string[];
-  /** Results-table column filters (lib/columnFilters); absent on older saves. */
-  colFilters?: ColumnFilterState;
-  /** Exact tickers the screen ran on when saved (lib/universePin); absent on older saves. */
-  universe?: TemplateUniverse;
-}
+// SavedScreen (a named snapshot of the whole configuration) and how "Save screen" makes one: lib/universalSavedScreens.
 
 // Results-table column filters — keys match the SortHeader/sort accessor keys.
 // Labels = the headers (lib/universalScreenerColumns), with the library's horizon.
@@ -231,11 +207,11 @@ export default function UniversalScreener() {
 
   // ── Universe controls (SetupsScreener wiring) ──────────────────────────────
   const [universeMode, setUniverseMode] = useState<UniverseMode>("all");
-  const [classifyDim, setClassifyDim] = useState("sector");
+  const [classifyDim, setClassifyDim] = useState(UNIVERSAL_SCOPE_OPENING.classifyDim);
   const [classifyVal, setClassifyVal] = useState("");
   const [basketId, setBasketId] = useState("");
   const { metas: globalMetas } = useGlobalUniverse();
-  const [globalDim, setGlobalDim] = useState("sector");
+  const [globalDim, setGlobalDim] = useState(UNIVERSAL_SCOPE_OPENING.globalDim);
   const [globalDimVal, setGlobalDimVal] = useState("");
   // Blank start on Global (docs/global-blank-start-plan.md): picking the Global mode sets
   // Blank; a saved Global view without it reopens as "all" (as it showed).
@@ -443,20 +419,11 @@ export default function UniversalScreener() {
 
   const saveScreen = useCallback(() => {
     const name = screenName.trim() || `Screen ${savedScreens.length + 1}`;
-    const snap: SavedScreen = {
-      id: `scr-${Date.now()}`,
-      name,
-      settings,
-      universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart,
-      classFilters: serializeClassFilters(classFilters),
-      classSearch,
-      manualTickers: Array.from(manualTickers),
-      geoNations: Array.from(geo.state.nations),
-      geoExchanges: Array.from(geo.state.exchanges),
-      colFilters: cf.filters,
-      universe: makeTemplateUniverse(universeTickers),
-    };
-    const next = [...savedScreens.filter((s) => s.name !== name), snap];
+    const snap = savedScreenOf({
+      settings, universeMode, classifyDim, classifyVal, basketId, globalDim, globalDimVal, globalStart, classFilters, classSearch, manualTickers,
+      geoNations: geo.state.nations, geoExchanges: geo.state.exchanges, colFilters: cf.filters, universeTickers,
+    }, name, Date.now());
+    const next = withSavedScreen(savedScreens, snap);
     setSavedScreens(next);
     persistSavedScreens(next);
     setScreenName("");
@@ -487,7 +454,7 @@ export default function UniversalScreener() {
 
   const deleteScreen = useCallback((id: string) => {
     setSavedScreens((prev) => {
-      const next = prev.filter((s) => s.id !== id);
+      const next = savedScreensWithout(prev, id);
       persistSavedScreens(next);
       return next;
     });

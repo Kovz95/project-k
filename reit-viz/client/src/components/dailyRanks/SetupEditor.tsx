@@ -3,7 +3,6 @@
 // is the count that will be ranked.
 import { useEffect, useMemo, useRef, useState } from "react";
 import { Loader2 } from "lucide-react";
-import { pairCountOf } from "@/lib/boundedRun";
 import { Dialog, DialogContent, DialogDescription, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -16,16 +15,16 @@ import { useBaskets } from "@/lib/useBaskets";
 import { useBook } from "@/lib/bookStore";
 import { useUniverse } from "@/lib/universeContext";
 import { loadServerPref } from "@/lib/serverPrefs";
-import { BOOK_KEY_LABEL, isBookKey } from "@/lib/rankingsModel";
-import { getJudge, partitionLegs } from "@/lib/pairRank";
+import { isBookKey } from "@/lib/rankingsModel";
 import { resolveDailyGroup, type GroupMember } from "@/lib/dailyGroup";
 import { compositeJudging, offeredComposites, type SavedComposite } from "@/lib/pairRankComposites";
 import {
-  DAILY_METHODS, DEFAULT_METHOD, DEFAULT_SMOOTH, GROUP_LEVELS, GROUP_LEVEL_LABEL, MAX_NAMES, MIN_NAMES, judgingOf, maxNamesOf, setupHash,
+  DAILY_METHODS, DEFAULT_METHOD, DEFAULT_SMOOTH, GROUP_LEVELS, GROUP_LEVEL_LABEL, MAX_NAMES, MIN_NAMES, judgingOf, setupHash,
   type DailyGroup, type DailyJudging, type DailySetupSpec, type GroupLevel,
 } from "@/lib/dailyRank";
 import type { DailySetupInfo } from "@/lib/dailyRanksApi";
 import { groupOfKey, keyOfGroup, saveSetup, useWorkbookCount } from "@/lib/dailyRanksClient";
+import { builtDailyGroup, dailyBasketNames, dailyGroupFit, dailyGroupLabel, dailyInGroups } from "@/lib/dailySetupChecks";
 
 const fmt = (n: number) => n.toLocaleString("en-US");
 const seg = (on: boolean) => `px-2.5 h-7 text-xs ${on ? "bg-primary text-primary-foreground" : "bg-card text-muted-foreground hover:text-foreground"}`;
@@ -79,22 +78,11 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
   const group = useMemo<DailyGroup | null>(() => {
     if (how === "pick") return groupOfKey(pickKey);
     if (scope.isBlank) return null;
-    const s = scope.serialize();
-    const filters = Object.fromEntries(Object.entries(s.filters as Record<string, string[]>).filter(([, v]) => v.length));
-    return { kind: "filter", source: s.source, filters, nations: s.nations, exchanges: s.exchanges, manual: s.manual, limit: s.limit };
+    return builtDailyGroup(scope.serialize());
   }, [how, pickKey, scope.isBlank, scope.serialize]);
 
-  const basketName = useMemo(() => new Map(baskets.map((b) => [b.id, b.name.replace(/^Auto [^:]+:\s*/, "")])), [baskets]);
-  const groupLabel = useMemo(() => {
-    if (!group) return "";
-    if (group.kind === "workbook") return "Whole workbook";
-    if (group.kind === "book") return BOOK_KEY_LABEL[`book:${group.side}`];
-    if (group.kind === "basket") return basketName.get(group.id) ?? (was?.group.kind === "basket" && was.group.id === group.id ? was.groupLabel : "Basket");
-    const picked = [...Object.values(group.filters).flat(), ...(group.nations ?? []), ...(group.exchanges ?? [])];
-    const typed = group.manual ?? [];
-    if (picked.length) return `${picked[0]}${picked.length > 1 ? ` +${picked.length - 1}` : ""}${typed.length ? ` and ${typed.length} typed` : ""}`;
-    return typed.length <= 3 ? typed.join(", ") : `${typed.slice(0, 2).join(", ")} +${typed.length - 2}`;
-  }, [group, basketName, was]);
+  const basketName = useMemo(() => dailyBasketNames(baskets), [baskets]);
+  const groupLabel = useMemo(() => dailyGroupLabel(group, basketName, was), [group, basketName, was]);
 
   const judging = useMemo<DailyJudging>(() => {
     if (method === "kept" && was) return was.judging;
@@ -108,18 +96,8 @@ export function SetupEditor({ setup, onClose, onSaved }: { setup: DailySetupInfo
 
   const preview = usePreview(group);
   const members = preview.state === "ok" ? preview.members : [];
-  const n = members.length;
-  const outside = members.filter((m) => !m.inWorkbook).length;
-  const readsWorkbook = judging.specs.some((s) => s.series || getJudge(s.id)?.defaultSeries);
-  const inGroups = useMemo(() => {
-    if (!within || !n) return null;
-    const of = new Map(members.map((m) => [m.t, m.levels[within] ?? ""]));
-    const p = partitionLegs(members.map((m) => m.t), (t) => of.get(t) ?? "", MIN_NAMES);
-    return { groups: p.groups.length, names: p.groups.reduce((a, g) => a + g.idx.length, 0), pairs: p.groups.reduce((a, g) => a + pairCountOf(g.idx.length), 0) };
-  }, [within, members, n]);
-  const pairs = inGroups ? inGroups.pairs : pairCountOf(n);
-  const limit = maxNamesOf(judging);
-  const tooFew = preview.state === "ok" && (inGroups ? inGroups.names : n) < MIN_NAMES, tooMany = n > limit;
+  const inGroups = useMemo(() => dailyInGroups(members, within, members.length), [within, members]);
+  const { n, outside, readsWorkbook, pairs, limit, tooFew, tooMany } = dailyGroupFit(members, within, judging, preview.state === "ok", inGroups);
   const canSave = !!spec && preview.state === "ok" && !tooFew && !tooMany && !saving;
 
   const addPasted = () => { for (const t of paste.split(/[\s,;]+/).map((x) => x.trim()).filter(Boolean)) scope.addManual(t); setPaste(""); };
