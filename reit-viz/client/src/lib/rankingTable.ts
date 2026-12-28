@@ -224,3 +224,29 @@ export function sortRankingRows(rows: CompositeRow[], sortCol: string, sortDir: 
     return sortDir === "asc" ? av - bv : bv - av;
   });
 }
+
+/** The Table's "Metric Avg" menu (and "Custom..." beside it, any number of days). */
+export const AVG_PRESETS = [
+  { label: "Latest", value: "0" },
+  { label: "5-day avg", value: "5" },
+  { label: "10-day avg", value: "10" },
+  { label: "20-day avg", value: "20" },
+  { label: "60-day avg", value: "60" },
+  { label: "120-day avg", value: "120" },
+  { label: "250-day avg", value: "250" },
+];
+
+/** The Table's "Alert me" (the nightly screen `ranking`, server/alerts/adapters.ts): the names in scope, the metrics,
+ *  the days each value averages, their weights and signs, and how many a side it reports. Moved out of
+ *  pages/Ranking.tsx as it stood; the connector's nightly screen builds its spec here too. */
+export function rankingScreenSpec(tickers: string[], metrics: string[], avgDays: number, weights: Record<string, number>, dirs: Record<string, number>): { error: string } | { spec: Record<string, unknown>; summary: string } {
+  if (tickers.length < 3) return { error: "Need at least 3 names in scope." };
+  const topN = Math.min(10, Math.floor(tickers.length / 3));
+  return {
+    spec: { tickers, metrics, avgDays, weights, dirs, topN },
+    summary: `Every night: rescore ${tickers.length} names on the composite of ${metrics.join(", ")} and report names entering the top or bottom ${topN}.`,
+  };
+}
+
+/** Its name on Nightly Screens, as the page's "Alert me" offers it. */
+export const rankingScreenName = (metrics: string[]): string => `Ranking · ${metrics.join(" + ").slice(0, 60)}`;

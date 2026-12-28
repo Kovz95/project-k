@@ -1007,11 +1007,11 @@ const rankMatrixPairs: ResearchRun = async (spec) => {
 // group and own-history readings) and the Validate tab's walk forward, whose ridge fit is the Ridge Ranker's weights.
 // The page's own code: lib/rankingTemplates, lib/rankingTable and lib/rankingValidateRun.
 const RANK_READINGS: Record<string, string> = { value: "val", z: "z", own_percentile: "hp", own_z: "hz", group_percentile: "gp", group_z: "gz" };
-const ranking: ResearchRun = async (spec) => {
-  const [TM, T, V, VD, DS, CT, MC, AR] = await Promise.all([
-    import("@/lib/rankingTemplates"), import("@/lib/rankingTable"), import("@/lib/rankingValidateRun"), import("@/lib/rankingValidateDefaults"),
-    import("@/lib/dataService"), import("@/lib/classTaxonomy"), import("@/lib/metricCategories"), import("@/lib/apiRequest"),
-  ]);
+/** What a call asks Ranking to rank, read as the page reads it: a template (one of the page's, or one saved on it), or
+ *  metrics with weights and signs of their own, and the days each value averages. The Table's run and its nightly
+ *  screen's spec (./pageScreenSpecs.ts) read it alike. */
+export async function rankingAsked(spec: Record<string, any>) {
+  const [TM, DS, MC, AR] = await Promise.all([import("@/lib/rankingTemplates"), import("@/lib/dataService"), import("@/lib/metricCategories"), import("@/lib/apiRequest")]);
   await DS.getTickers(); // the workbook's names, levels and metrics, loaded before the page's first template
   // What to rank: a template (one of the page's, or one saved on it), or metrics with weights and signs of their own.
   let metrics: string[] = [], weights: Record<string, number> = {}, dirs: Record<string, number> = {};
@@ -1051,10 +1051,20 @@ const ranking: ResearchRun = async (spec) => {
     if (!metrics.includes(m)) throw new Error(`${m} is in higher_is_better but isn't ranked`);
     dirs = { ...dirs, [m]: 1 };
   }
-  const asOf = spec.asOf == null ? "" : String(spec.asOf);
-  if (asOf && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error("as_of is a date, YYYY-MM-DD");
   const avgDays = Number(spec.avgDays ?? 0);
   if (!Number.isInteger(avgDays) || avgDays < 0) throw new Error("avg_days is a whole number of days, 0 for the day's own value");
+  return { metrics, weights, dirs, order, lookback, template, avgDays };
+}
+
+const ranking: ResearchRun = async (spec) => {
+  const [T, V, VD, DS, CT] = await Promise.all([
+    import("@/lib/rankingTable"), import("@/lib/rankingValidateRun"), import("@/lib/rankingValidateDefaults"), import("@/lib/dataService"), import("@/lib/classTaxonomy"),
+  ]);
+  const read = await rankingAsked(spec);
+  const { metrics, weights, dirs, template, avgDays } = read;
+  let { order, lookback } = read;
+  const asOf = spec.asOf == null ? "" : String(spec.asOf);
+  if (asOf && !/^\d{4}-\d{2}-\d{2}$/.test(asOf)) throw new Error("as_of is a date, YYYY-MM-DD");
   if (spec.history != null) {
     lookback = Number(spec.history);
     if (!Number.isInteger(lookback) || lookback < 2) throw new Error("history is a whole number of days, 2 or more");

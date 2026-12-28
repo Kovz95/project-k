@@ -1122,6 +1122,38 @@ test("research-ranking: a saved template, metrics with weights and signs, a read
   await assert.rejects(R({ metrics: ["Dividend Yield"], avgDays: -1 }), /avg_days/);
 });
 
+test("research-screen-ranking: the Table's \"Alert me\" on the names the page ranks, the page's builder, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-ranking"] as typeof run;
+  const [T, DS] = await Promise.all([import("@/lib/rankingTable"), import("@/lib/dataService")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const ask = { metrics: ["Dividend Yield", "P/AFFO FY2"], lowerIsBetter: ["P/AFFO FY2"], weights: { "Dividend Yield": 2 } };
+  const out = await S({ ...ask, avgDays: 5, tickers: ["up1", "DN1", "MID", "UP2", "NOPE"] });
+  const raw = await DS.getMultiMetricForAllTickers(["Dividend Yield", "P/AFFO FY2"], undefined, 5);
+  const base = raw.filter((r) => ["Dividend Yield", "P/AFFO FY2"].some((m) => r.values[m] !== null) && ["UP1", "DN1", "MID", "UP2"].includes(r.ticker)).map((r) => r.ticker);
+  const page = T.rankingScreenSpec(base, ["Dividend Yield", "P/AFFO FY2"], 5, { "Dividend Yield": 2 }, { "P/AFFO FY2": -1 });
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Ranking · Dividend Yield + P/AFFO FY2"], "the page's builder on the names it ranks, in its rows' order");
+  assert.deepEqual([out.spec.topN, out.names, out.left_out], [1, 4, ["NOPE"]], "a third of four, and the name the page holds no row for");
+  assert.deepEqual(out.config, { metrics: ["Dividend Yield", "P/AFFO FY2"], avgDays: "5", metricWeights: { "Dividend Yield": 2 }, metricDirections: { "P/AFFO FY2": -1 } }, "the page's own keys (restoreRanking)");
+  assert.deepEqual(out.asked, { metrics: [{ metric: "Dividend Yield", weight: 2, sign: "higher is better" }, { metric: "P/AFFO FY2", weight: 1, sign: "lower is better" }], avg_days: 5 });
+  // A number off the page's menu is its Custom; a template is read as the page reads it.
+  const custom = await S({ metrics: ["Dividend Yield"], avgDays: 7 });
+  assert.deepEqual([custom.config.avgDays, custom.config.customDays, custom.names], ["custom", "7", Object.keys(series).length], "no names: the whole workbook");
+  const tpl = await S({ template: "cheap and yielding" });
+  assert.deepEqual([tpl.asked.template, tpl.spec.weights, tpl.spec.dirs], ["Cheap and yielding (saved)", { "P/FFO FY2": 2 }, { "P/FFO FY2": -1 }], "the template's weights and signs as the page holds them");
+  // The page's refusal, in its words.
+  assert.deepEqual(await S({ metrics: ["Dividend Yield"], tickers: ["UP1", "DN1"] }), { refused: "Need at least 3 names in scope." });
+  await assert.rejects(S({}), /give a template or metrics/);
+  // The nightly kind runs the spec: the top and the bottom of the names ranked.
+  const hits = await ADAPTERS.ranking(out.spec as never);
+  assert.deepEqual(hits.map((h) => h.direction).sort(), [-1, 1]);
+  assert.deepEqual(writes, [], "a read");
+  // The page's "Alert me" calls the same builder.
+  const src = fs.readFileSync("client/src/pages/Ranking.tsx", "utf8");
+  for (const f of ["getSpec={() => rankingScreenSpec(baseRows.map((r) => r.ticker), activeMetrics, effectiveAvgDays, metricWeights, metricDirections)}", "defaultName={rankingScreenName(activeMetrics)}", "AVG_PRESETS.map("]) assert.ok(src.includes(f), f);
+});
+
 test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {
   const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-ranking"] as typeof run;
   const [V, VD] = await Promise.all([import("@/lib/rankingValidateRun"), import("@/lib/rankingValidateDefaults")]);

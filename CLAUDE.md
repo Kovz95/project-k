@@ -616,7 +616,7 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   actions through `/api/sa`, `sa()`): a new tool wraps a route or an action, it doesn't read the data files or compute
   an indicator.
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
-  `save_research_screen`, `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `merge_lists`, `save_daily_ranks_list`,
+  `save_research_screen`, `save_page_screen`, `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `merge_lists`, `save_daily_ranks_list`,
   `pause_alerts`, `mark_inbox`, `mark_nightly_read`, `edit_inbox_channel`, `route_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_tag_column`, `set_classification`,
   `add_chart_note`, `edit_chart_note`, `save_chart`, `rename_chart`, `delete_chart`, `save_chart_view`, `edit_workspace`, `save_wall`, `edit_wall`, `arrange_wall`, `set_wall_indicators`, `exclude_names`, `book_snapshot`, `restore_book`, `set_my_ranking`, `set_rank_calls`, `save_pair_composite`, `save_pair_judge`, `save_scan_setup`,
   `save_scanner_preset`, `save_ranking_template`, `save_screener_preset`, `save_page_template`,
@@ -811,6 +811,15 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
   calls the module its code moved into. Tests:
   `page-runs` (the real engine) and `mcp.test.ts`.
+- **A page's own nightly screen** (A3 for the pages outside Research, `server/mcp/pageScreens.ts`): `page_screen` tries
+  one and `save_page_screen` saves it, as the page's "Alert me" saves it (its kind, address, preset kind, name and
+  reopen state); `page_runs` lists them (`screen`). A page joins with one entry in `PAGE_SCREENS`: its kind, its
+  settings as a strict object, and how its spec is built. The spec is the page's own: its "Alert me" builder moves into
+  a pure module the page calls (`lib/rankingTable.ts` `rankingScreenSpec`, `lib/fundamentalPrintScreen.ts`), and where
+  the page builds it from what it has loaded, the spec is built in the screens' worker by the page's own code
+  (`server/alerts/pageScreenSpecs.ts` `SCREEN_SPECS`, ids `research-screen-<kind>`), which answers it with the
+  page's name, reopen state, and the names it left out; a page's refusal comes back as `{ refused }`. A screen that
+  hasn't run once is never saved. Tests: `page-runs` and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the

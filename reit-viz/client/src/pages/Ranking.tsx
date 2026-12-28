@@ -69,7 +69,7 @@ import {
 import { LayoutGrid as WallIcon } from "lucide-react";
 import { createWallFromTickers } from "@/lib/walls";
 import { RANKING_TEMPLATES, customTemplatesFrom, templateOrder, type RankingTemplate, type CustomTemplate } from "@/lib/rankingTemplates";
-import { CLASS_LEVELS, compositeRowsOf, loadRankingTrails, sortRankingRows, type ClassLevelKey, type CompositeRow } from "@/lib/rankingTable";
+import { AVG_PRESETS, CLASS_LEVELS, compositeRowsOf, loadRankingTrails, rankingScreenName, rankingScreenSpec, sortRankingRows, type ClassLevelKey, type CompositeRow } from "@/lib/rankingTable";
 import type { ActiveIndicators } from "@/components/ChartPane";
 import {
   DropdownMenu,
@@ -300,16 +300,6 @@ function AttrCompositionBar({ row, width = 64, height = 10 }: { row: Attribution
     </svg>
   );
 }
-
-const AVG_PRESETS = [
-  { label: "Latest", value: "0" },
-  { label: "5-day avg", value: "5" },
-  { label: "10-day avg", value: "10" },
-  { label: "20-day avg", value: "20" },
-  { label: "60-day avg", value: "60" },
-  { label: "120-day avg", value: "120" },
-  { label: "250-day avg", value: "250" },
-];
 
 /** A column's shared date span: its names' median first day → their latest. One span per column, so a
  *  name whose data starts later or stops earlier is drawn there, not stretched to the full width. */
@@ -1595,15 +1585,8 @@ export default function Ranking({ initialTab = "table", initialTemplate }: { ini
             route="/ranking"
             presetKey="page:ranking"
             getConfig={() => serializeRanking()}
-            defaultName={`Ranking · ${activeMetrics.join(" + ").slice(0, 60)}`}
-            getSpec={() => {
-              if (baseRows.length < 3) return { error: "Need at least 3 names in scope." };
-              const topN = Math.min(10, Math.floor(baseRows.length / 3));
-              return {
-                spec: { tickers: baseRows.map((r) => r.ticker), metrics: activeMetrics, avgDays: effectiveAvgDays, weights: metricWeights, dirs: metricDirections, topN },
-                summary: `Every night: rescore ${baseRows.length} names on the composite of ${activeMetrics.join(", ")} and report names entering the top or bottom ${topN}.`,
-              };
-            }}
+            defaultName={rankingScreenName(activeMetrics)}
+            getSpec={() => rankingScreenSpec(baseRows.map((r) => r.ticker), activeMetrics, effectiveAvgDays, metricWeights, metricDirections)}
             testIdPrefix="ranking-alert"
           />
         )}

@@ -8,6 +8,8 @@
 // its run in the screens' worker (server/alerts/pageRuns.ts PAGE_RUNS) and shapes the answer. The run itself is
 // never written here: it is the page's code, run in the worker through a try, one at a time, nothing stored.
 import { z } from "zod";
+import { settingOf } from "./settingDoc";
+import { PAGE_SCREENS, screenListed, screenShown } from "./pageScreens";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
 import { SIMILAR_SETUPS_CHOICES as SS_CHOICES, SIMILAR_SETUPS_DEFAULTS as SS } from "@/lib/similarSetupsDefaults";
@@ -1420,26 +1422,6 @@ export function runsByPage(): string {
   return [...by].map(([pg, runs]) => `${pg} (${runs.join(", ")})`).join("; ");
 }
 
-/** A setting as page_runs shows it, read off its schema (never a second copy of a default or a choice). */
-export function settingOf(schema: z.ZodTypeAny): Row {
-  let s = schema, dflt: unknown, optional = false;
-  for (;;) {
-    if (s instanceof z.ZodDefault) { dflt = s._def.defaultValue(); s = s._def.innerType; } else if (s instanceof z.ZodOptional) { optional = true; s = s.unwrap(); } else break;
-  }
-  const out: Row = s instanceof z.ZodEnum ? { type: "choice", choices: [...s.options] }
-    : s instanceof z.ZodUnion && (s.options as z.ZodTypeAny[]).every((o) => o instanceof z.ZodLiteral) ? { type: "choice", choices: (s.options as z.ZodLiteral<unknown>[]).map((o) => o.value) }
-    : s instanceof z.ZodNumber ? { type: s.isInt ? "whole number" : "number", ...(s.minValue !== null ? { min: s.minValue } : {}), ...(s.maxValue !== null ? { max: s.maxValue } : {}) }
-    : s instanceof z.ZodBoolean ? { type: "true or false" }
-    : s instanceof z.ZodString ? { type: "text" }
-    : s instanceof z.ZodArray ? { type: "list", of: settingOf(s.element), ...(s._def.maxLength ? { at_most: s._def.maxLength.value } : {}) }
-    : s instanceof z.ZodObject ? { type: "object", fields: Object.fromEntries(Object.entries(s.shape as z.ZodRawShape).map(([n, f]) => [n, settingOf(f as z.ZodTypeAny)])) }
-    : s instanceof z.ZodUnion ? { type: "one of", options: (s.options as z.ZodTypeAny[]).map(settingOf) }
-    : s instanceof z.ZodLiteral ? { type: "exactly", value: s.value }
-    : s instanceof z.ZodRecord ? { type: "object of names to values" }
-    : { type: "value" };
-  return { ...out, ...(dflt !== undefined ? { default: dflt } : {}), ...(dflt === undefined && !optional ? { required: true } : {}), ...(schema.description || s.description ? { what: schema.description ?? s.description } : {}) };
-}
-
 /** A zod refusal of a run's settings, in the words research_optimize uses. */
 function settingsRefusal(run: string, t: PageTool, e: z.ZodError): Error {
   const why = e.issues.map((i) => {
@@ -1459,14 +1441,20 @@ export function pageTools(k: Kit): void {
     title: "Page runs",
     description: [
       "The pages outside Research whose computation runs on demand through run_page (Pair Rank and its validation, Correlation's tabs, Analogs), each by the page's own code.",
-      "Without `run`: every run with its page, its address and what it answers. With `run`: how to read it, and its settings, each with its type, its choices or limits and the page's default.",
-      "Read a run here before giving it settings.",
+      "Without `run`: every run with its page, its address and what it answers, and every page's nightly screen (page_screen tries one, save_page_screen saves it). With `run`: how to read it, and its settings, each with its type, its choices or limits and the page's default; with `screen`, the same for a screen.",
+      "Read a run or a screen here before giving it settings.",
     ].join(" "),
-    inputSchema: { run: z.string().max(40).optional() },
+    inputSchema: { run: z.string().max(40).optional(), screen: z.string().max(40).optional() },
     annotations: { ...READ_ONLY, title: "Page runs" },
-  }, (async (a: { run?: string }) => {
+  }, (async (a: { run?: string; screen?: string }) => {
+    if (a.run && a.screen) throw new Error("give a run or a screen, one of the two");
+    if (a.screen) {
+      const p = PAGE_SCREENS.find((x) => x.screen === a.screen!.trim().toLowerCase());
+      if (!p) throw new Error(`no screen "${a.screen}": one of ${PAGE_SCREENS.map((x) => x.screen).join(", ")}`);
+      return screenShown(p);
+    }
     const want = a.run?.trim().toLowerCase();
-    if (!want) return { runs: PAGE_TOOLS.map((t) => ({ run: t.run, page: t.page, at: t.at, does: t.does })), note: "page_runs with `run` lists its settings; run_page runs it" };
+    if (!want) return { runs: PAGE_TOOLS.map((t) => ({ run: t.run, page: t.page, at: t.at, does: t.does })), screens: PAGE_SCREENS.map(screenListed), note: "page_runs with `run` lists its settings and run_page runs it; with `screen`, a screen's settings, and page_screen tries it" };
     const t = byRun.get(want);
     if (!t) throw new Error(`no run "${a.run}": one of ${RUNS.join(", ")}`);
     return {

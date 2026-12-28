@@ -114,6 +114,8 @@ export const toolSource = () => [
   // The saves kept in files of their own (A2).
   "server/mcp/screenerPresets.ts", "server/mcp/pageTemplates.ts", "server/mcp/pageTemplateKeys.ts", "server/mcp/pullbackSetups.ts",
   "server/mcp/matrixLists.ts", "server/mcp/workspaces.ts", "server/mcp/wallTools.ts", "server/mcp/corrTemplates.ts",
+  // The pages' nightly screens (A3).
+  "server/mcp/pageScreens.ts",
 ].map(read).join("\n");
 
 /** What a tool's source has to contain to be calling a route: its address up to the first parameter, and each fixed

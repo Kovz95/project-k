@@ -15,6 +15,7 @@ import type { AlertHit } from "@shared/alerts";
 import { ADAPTERS } from "./adapters";
 import { RESEARCH } from "./research";
 import { PAGE_RUNS } from "./pageRuns";
+import { SCREEN_SPECS } from "./pageScreenSpecs";
 import { beginAlertRun, endAlertRun, fairBudgetMs } from "./runBudget";
 import { engineOnNode } from "../engine";
 import { installBrowserStandIns } from "./browserStandIns";
@@ -43,7 +44,7 @@ async function main(): Promise<void> {
   for (const [i, job] of jobs.entries()) {
     parentPort?.postMessage({ type: "start", id: job.id });
     const t0 = Date.now();
-    const run = ADAPTERS[job.screenId], research = RESEARCH[job.screenId] ?? PAGE_RUNS[job.screenId];
+    const run = ADAPTERS[job.screenId], research = RESEARCH[job.screenId] ?? PAGE_RUNS[job.screenId] ?? SCREEN_SPECS[job.screenId];
     let result: JobResult;
     if (!run && !research) result = { id: job.id, ok: false, error: `no adapter for "${job.screenId}"`, ms: 0 };
     else {

@@ -294,6 +294,9 @@ page that joins `SCREENS` gets both.
 Taken over (2026-12-28, the owner's call) by the session that built B6, C, A4, A1 and A2, so the other one can
 leave it: every "save one: ☐ A3" line left in §8 (eighteen nightly kinds), with B4's two below. The other session
 keeps B5 and PCA.
+Under way (2026-12-28): `page_screen` tries a page's own nightly screen and `save_page_screen` saves it, one entry a
+page in `server/mcp/pageScreens.ts`; the spec is the page's own builder, run in the screens' worker where it reads
+what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking and Fundamental prints.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -982,7 +985,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 238 covered, 18 partly, 16 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 240 covered, 16 partly, 16 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1049,7 +1052,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Validate: what sorting on a metric or a weighted score would have earned | ✅ `run_page`, `page_runs`, `quintile_backtest`, `cohort_backtest` |
 |  | The weighted composite rank and the Ridge Ranker | ✅ `run_page`, `page_runs` |
 |  | Grouping, columns, the wall of charts, CSV | view only |
-|  | Its nightly screen (`ranking`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`ranking`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Weekly Ranks** `/weekly-ranks` | Your rankings against the models, and the models' record | ✅ `vs_models` |
 |  | Run the models again now | ✅ `run_now` |
 |  | Enter or change your own order of a group | ✅ `set_my_ranking` |
@@ -1158,7 +1161,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Guidance walk as the page lays it out: print by print, and each fiscal year's table | ✅ `run_page`, `page_runs`, `fundamentals` |
 |  | The drivers regression as the page lays it out | ✅ `run_page`, `page_runs`, `fundamentals` |
 |  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-|  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed each time a set of conditions fired, for a name, a pair, a group or a set of pairs | ✅ `run_page`, `page_runs`, `condition_history`, `cohort_backtest` |
 |  | Today's move in sigmas across names, with the live session | ✅ `run_page`, `page_runs` |
 

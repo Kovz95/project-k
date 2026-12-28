@@ -1093,6 +1093,8 @@ function mountSite(app: express.Express) {
     { date: "2026-09-12", dividend: 0.55, frequency: "Quarterly" }, { date: "2026-06-12", dividend: 0.5, frequency: "Quarterly" }, { date: "2026-12-12", dividend: 1.2345678, frequency: "Special" },
   ] }));
   // The cells later uploads overwrote, oldest first (server/fundamentals/routes.ts): Q2 2026's revenue twice.
+  // Every company's fundamental periods (lib/fundamentalPeriods: one request, keyed by name).
+  app.get("/api/fundamentals/periods", (_req, res) => void res.json({ tickers: { AAA: { Q: ["3Q26"], FY: ["FY25"] }, BBB: { Q: ["3Q26"], FY: [] } } }));
   app.get("/api/fundamentals/:ticker/revisions", (req, res) => {
     if (req.params.ticker !== "AAA") return void res.status(404).json({ error: `No fundamentals for ${req.params.ticker}` });
     const rv = (row: string, cadence: string, period: string, end: string, old: number, nu: number, at: string) => ({ row, cadence, period, end, old, new: nu, uploadedAt: at, workbook: `book-${at.slice(0, 10)}.xlsx` });
@@ -1668,7 +1670,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "alert_history", "alert_inbox", "alert_monitoring", "api_get", "basket_index", "book", "breadth", "chart_says", "cohort_backtest", "condition_history", "daily_ranks", "data_health",
     "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
     "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
-    "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
+    "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "page_screen", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
     "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "scan_view_link", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
     "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
@@ -2963,7 +2965,7 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "arrange_wall", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column", "set_wall_indicators"];
+  const WRITES = ["add_chart_note", "arrange_wall", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_screen", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column", "set_wall_indicators"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
   assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list or a group \(or its settings changed, its tiles arranged by hand, the indicators its tiles draw set, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
@@ -10995,6 +10997,98 @@ test("research_evaluate, the Attribution tab's study: the tab's own request, the
     /tot \(Price move \(log %\)\)/.test(viaHub.evaluate.settings.clauses.what), /rev-rally, compression, rerate-rally, derate-selloff, rev-selloff, mixed/.test(viaHub.evaluate.settings.states.what)], [21, true, "compression", true, true, true]);
   assert.match(viaHub.evaluate.not_offered, /The names that entered a state in the last five bars are research_screen's \(page valattr\)/);
   assert.deepEqual((hub.pages as Record<string, any>[]).find((x) => x.page === "valscreen")!.evaluate, { run_with: ["research_evaluate"] });
+  await c.close();
+});
+
+test("page_screen and save_page_screen: a page's own nightly screen, built by the page, tried, and saved as its Alert me saves it", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const tools = (await c.listTools()).tools;
+  const tryTool = tools.find((x) => x.name === "page_screen")!, saveTool = tools.find((x) => x.name === "save_page_screen")!;
+  assert.deepEqual([tryTool.annotations?.readOnlyHint, saveTool.annotations?.readOnlyHint, saveTool.annotations?.destructiveHint], [true, false, false]);
+  for (const t of [tryTool, saveTool]) assert.ok((t.description ?? "").length < 1200, t.name);
+  assert.match(tryTool.description!, /Data Management \(fundamental_prints\), Ranking \(ranking\)/, "the screens by page, from the list");
+
+  // page_runs lists them, and each one's settings read off its schema.
+  const listed = (await run("page_runs", {})).data;
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking"]);
+  const rk = (await run("page_runs", { screen: "ranking" })).data;
+  assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
+    ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);
+  assert.match((await run("page_runs", { screen: "nope" })).error!, /no screen "nope": one of fundamental_prints, ranking/);
+  assert.match((await run("page_runs", { screen: "ranking", run: "ranking" })).error!, /a run or a screen, one of the two/);
+
+  // The tear sheet's: no settings, no names, the page's spec.
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 1200, hits: [{ key: "AAA|3Q26", subject: "AAA", label: "printed 3Q26", direction: 0, date: "2026-12-23", detail: "revenue +4% YoY" }] };
+  assert.match((await run("page_screen", { screen: "fundamental_prints", tickers: ["AAA"] })).error!, /fundamental_prints takes no names: it reads every company with uploaded fundamentals/);
+  assert.match((await run("page_screen", { screen: "fundamental_prints", settings: { days: 7 } })).error!, /fundamental_prints's settings: no setting "days"\. Its settings are none/);
+  const fp = (await run("page_screen", { screen: "fundamental_prints" })).data;
+  assert.deepEqual(site.tryPosts, [{ screenId: "fundamentals-print", spec: { scope: "all", windowDays: 7 }, fresh: false }], "components/FundamentalsTearSheet.tsx's spec (lib/fundamentalPrintScreen)");
+  assert.deepEqual({ ...fp, seconds: 0 }, {
+    screen: "fundamental_prints", page: "Data Management › Fundamentals", name: "Fundamental prints", asked: {}, names: 2,
+    what_it_does: "Every company with uploaded fundamentals (2 today, new uploads included): a hit the night a new quarter or fiscal year prints, with the headline reported numbers and their YoY.",
+    data_to: "2026-12-24", seconds: 0, hits: 1, long: 0, short: 0, shown: 1,
+    rows: [{ subject: "AAA", label: "printed 3Q26", date: "2026-12-23", detail: "revenue +4% YoY" }],
+    saved: "nothing: no nightly screen was made, and the Inbox is as it was",
+  });
+
+  // Ranking's: the page builds the spec in the worker (its own scope and builder), then the screen is tried on it.
+  const built = {
+    spec: { tickers: ["AAA", "BBB", "CCC"], metrics: ["Dividend Yield"], avgDays: 0, weights: {}, dirs: {}, topN: 1 }, summary: "Every night: rescore 3 names …", name: "Ranking · Dividend Yield",
+    config: { metrics: ["Dividend Yield"], avgDays: "0", metricWeights: {}, metricDirections: {} }, asked: { metrics: [{ metric: "Dividend Yield", weight: 1, sign: "higher is better" }], avg_days: 0 }, names: 3, left_out: ["GLOB"],
+  };
+  site.tryData["research-screen-ranking"] = built;
+  site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 800, hits: [{ key: "AAA|top", subject: "AAA", label: "▲ #1 of 3 on the composite (top 1)", direction: 1, detail: "composite z 1.1" }, { key: "CCC|bottom", subject: "CCC", label: "▼ #3 of 3", direction: -1 }] };
+  assert.match((await run("page_screen", { screen: "ranking" })).error!, /ranking's settings: give a template or metrics/);
+  assert.match((await run("page_screen", { screen: "ranking", settings: { metrics: ["Dividend Yield"], sort: "x" } })).error!, /no setting "sort"\. Its settings are template, metrics/);
+  assert.match((await run("page_screen", { screen: "ranking", tickers: ["AAA"], list: "My Office", settings: { metrics: ["Dividend Yield"] } })).error!, /give tickers or a saved list, one of the two/);
+  const rkTry = (await run("page_screen", { screen: "ranking", tickers: ["aaa", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"] } })).data;
+  assert.deepEqual(site.tryPosts, [
+    { screenId: "research-screen-ranking", spec: { metrics: ["Dividend Yield"], avgDays: 0, tickers: ["AAA", "BBB", "CCC", "GLOB"] }, fresh: false },
+    { screenId: "ranking", spec: built.spec, fresh: false },
+  ], "the page's spec built first, then the nightly kind tried on it");
+  assert.deepEqual([rkTry.name, rkTry.names, rkTry.left_out, rkTry.left_out_why, rkTry.hits, rkTry.long, rkTry.short, rkTry.rows[1]], ["Ranking · Dividend Yield", 3, ["GLOB"], "the page holds no row for them on these settings", 2, 1, 1, { subject: "CCC", label: "▼ #3 of 3", side: "short" }]);
+  assert.deepEqual((await run("page_screen", { screen: "ranking", list: "My Office", settings: { metrics: ["Dividend Yield"] }, side: "long" })).data.rows.map((r: { subject: string }) => r.subject), ["AAA"]);
+  assert.deepEqual((site.tryPosts.at(-2) as { spec: { tickers: string[] } }).spec.tickers, site.baskets[0].tickers, "a saved list's names");
+  site.tryData["research-screen-ranking"] = { refused: "Need at least 3 names in scope." };
+  assert.match((await run("page_screen", { screen: "ranking", tickers: ["AAA"], settings: { metrics: ["Dividend Yield"] }, fresh: true })).error!, /the page wouldn't save this screen: Need at least 3 names in scope\./);
+
+  // Saved: what the page's "Alert me" posts, after one run; a name already there is left alone.
+  site.tryData["research-screen-ranking"] = built;
+  type Saved = { id: number; name: string; screenId: string; route: string; presetKey: string | null; config: Record<string, any> | null; spec: Record<string, any>; mode: string };
+  const before = site.screens.length;
+  const saved = (await run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC"], settings: { metrics: ["Dividend Yield"] } })).data;
+  const made = site.screens.at(-1) as Saved;
+  assert.equal(site.screens.length, before + 1);
+  assert.deepEqual({ name: made.name, screenId: made.screenId, route: made.route, presetKey: made.presetKey, config: made.config, spec: made.spec, mode: made.mode }, {
+    name: "Ranking · Dividend Yield", screenId: "ranking", route: "/ranking", presetKey: "page:ranking", config: built.config, spec: built.spec, mode: "new",
+  }, "pages/Ranking.tsx's Alert me: its kind, address, preset kind, name, reopen state and spec");
+  assert.deepEqual([saved.saved, saved.id, saved.name, saved.finds_now, saved.screen], [true, made.id, "Ranking · Dividend Yield", 2, "ranking"]);
+  assert.match(saved.reopens, /open Ranking with these metrics, their average, weights and signs, on the page's own scope/);
+  const twin = (await run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC"], settings: { metrics: ["Dividend Yield"] } })).data;
+  assert.deepEqual([twin.saved, twin.already_there.id, site.screens.length], [false, made.id, before + 1], "the same name twice: the first stays");
+  await run("save_page_screen", { screen: "fundamental_prints", name: "Prints, every night", every_run: true });
+  const fpSaved = site.screens.at(-1) as Saved;
+  assert.deepEqual([fpSaved.screenId, fpSaved.route, fpSaved.presetKey, fpSaved.config, fpSaved.mode, fpSaved.name], ["fundamentals-print", "/data", null, null, "every", "Prints, every night"], "the tear sheet's Alert me passes no state");
+  // A screen still on its first run is never saved.
+  let open!: () => void;
+  site.tryGate = new Promise<void>((r) => { open = r; });
+  site.tryData["research-screen-ranking"] = { ...built, name: "Ranking · slow" };
+  const pending = run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"], avg_days: 5 } });
+  const waiting = (await pending).data;
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 2]);
+  open(); site.tryGate = null;
+  await tryRuns.busy();
+  site.screens = site.screens.slice(0, before);
+  delete site.tryData["research-screen-ranking"];
   await c.close();
 });
 
