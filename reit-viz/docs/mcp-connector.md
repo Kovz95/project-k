@@ -1186,6 +1186,10 @@ With `viz:write`:
   apply them: the scope (pairs open at 1.5%, `targetOnScope`), the base (its density defaults, `defaultsForBase`), then
   each field given; all of it in `lib/mtfDefaults.ts` (pure, which `lib/mtfEngine` re-exports). The spec and reopen
   state (the page's serialize) are built in the worker.
+  A wall's scan (`wall_scan`) takes the wall by its id or name from the saved walls (a starter wall the page only
+  shows can't be read at night) and the panel's fields (`settingDoc.ts` `WALL_SCAN_FIELDS`; one left out is the
+  panel's opening value, `DEFAULT_WALL_SCAN`, merged in the worker). The panel keeps no reopen state: its cards open
+  the wall (`route`, `/wall/<id>/1`). run_page's `wall_scan` is the panel's Scan on the same fields.
 - **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,

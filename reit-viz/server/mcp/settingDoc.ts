@@ -4,6 +4,8 @@ import { z } from "zod";
 import { DISLOC_MODES } from "@/lib/correlationRuns";
 import { DRIVERS, REGIME_PRESETS, normalizeSpec as normalizeRegimeSpec, type DriverId, type RegimeSpec } from "@shared/macroRegimes";
 import { SEASONAL_GRIDS, SEASONAL_LIMITS as SL, type SeasonalGrid } from "@shared/seasonalScan";
+import { WALL_SCAN_BOUNDS as WSB, WALL_SCAN_HISTORY, WALL_SCAN_KIND_LABEL, type WallScanDir, type WallScanSeriesMode } from "@/lib/wallScanChoices";
+import type { WallScanKind, WallScanOptions } from "@/lib/wallScan";
 
 type Row = Record<string, any>;
 
@@ -42,6 +44,32 @@ export const SEASONAL_SCAN_FIELDS = {
   lengths: z.number().int().min(1).max(SL.maxSteps), starts: z.enum(SEASONAL_GRIDS.map((g) => g.key) as [SeasonalGrid, ...SeasonalGrid[]]),
   min_years: z.number().int().min(SL.minYears).max(SL.maxYears), distinct: z.boolean(),
 };
+
+/** The Walls page's scan panel (lib/wallScanChoices), as run_page's wall_scan and the wall's nightly screen take it;
+ *  a field left out is the panel's opening value (lib/wallScan DEFAULT_WALL_SCAN, read in the worker). */
+const WALL_SCAN_KINDS = Object.keys(WALL_SCAN_KIND_LABEL) as [WallScanKind, ...WallScanKind[]];
+export const WALL_SCAN_FIELDS = {
+  patterns: z.boolean().optional().describe("chart patterns (Pattern Recognition)"), trendlines: z.boolean().optional().describe("trendlines (Trendlines v2)"),
+  levels: z.boolean().optional().describe("horizontal S/R level breaks"), macd_sr: z.boolean().optional().describe("MACD S/R levels (off on the panel)"),
+  intact: z.boolean().optional().describe("also list key lines and levels that haven't broken, with distance"),
+  series: z.enum(["tile", "close"]).default("tile").describe("each tile's plotted metric, or the share price"),
+  bars: z.enum(["daily", "weekly"]).optional().describe("daily, or each completed week's last value"),
+  recent_bars: z.number().int().min(WSB.recentBars[0]).max(WSB.recentBars[1]).optional().describe("a pattern must complete, a line break, within this many trading days"),
+  sensitivity: z.number().min(WSB.sensitivity[0]).max(WSB.sensitivity[1]).optional().describe("pattern sensitivity: 0 strict … 100 loose"),
+  near_pct: z.number().min(WSB.nearPct[0]).max(WSB.nearPct[1]).optional().describe("\"at trendline\": the last value within this % of the line"),
+  history: z.number().int().refine((d) => WALL_SCAN_HISTORY.some((h) => h.bars === d), `history is one of ${WALL_SCAN_HISTORY.map((h) => h.bars).join(", ")} trading days (0 = all)`).optional(),
+  kinds: z.array(z.enum(WALL_SCAN_KINDS)).min(1).optional().describe(`the kinds listed (${WALL_SCAN_KINDS.map((k) => `${k}: ${WALL_SCAN_KIND_LABEL[k]}`).join(", ")}); left out, all`),
+  direction: z.enum(["all", "bull", "bear"]).default("all"),
+};
+type WallScanAsk = { [K in keyof typeof WALL_SCAN_FIELDS]?: unknown } & { series: WallScanSeriesMode; direction: WallScanDir; kinds?: WallScanKind[] };
+/** What was asked, as the panel holds it: the options changed (the rest the panel's), the series, the kinds ticked, the side. */
+export function wallScanAsk(a: WallScanAsk): { opts: Partial<WallScanOptions>; seriesMode: WallScanSeriesMode; kinds: Record<WallScanKind, boolean> | null; dir: WallScanDir } {
+  const opts: Partial<WallScanOptions> = Object.fromEntries(Object.entries({
+    patterns: a.patterns, trendlines: a.trendlines, levels: a.levels, macdSr: a.macd_sr, intact: a.intact, bars: a.bars === "daily" ? undefined : a.bars,
+    recentBars: a.recent_bars, sensitivity: a.sensitivity, nearPct: a.near_pct, historyBars: a.history,
+  }).filter(([, v]) => v !== undefined));
+  return { opts, seriesMode: a.series, kinds: a.kinds ? Object.fromEntries(WALL_SCAN_KINDS.map((k) => [k, a.kinds!.includes(k)])) as Record<WallScanKind, boolean> : null, dir: a.direction };
+}
 
 /** The workbook's classification levels, as the pages' "within" and group settings take them. */
 export const CLASS_LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;

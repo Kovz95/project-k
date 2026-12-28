@@ -13,7 +13,8 @@
 import { z } from "zod";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, SEASONAL_SCAN_FIELDS, choiceOf, regimeSpecOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, SEASONAL_SCAN_FIELDS, WALL_SCAN_FIELDS, choiceOf, regimeSpecOf, settingOf, wallScanAsk } from "./settingDoc";
+import { storedWalls, wallNamed } from "./wallTools";
 import { RANK_OPTIONS, SEASONAL_POOL, SEASONAL_SETTINGS_DEFAULTS as SEASONAL } from "@/lib/seasonalSettings";
 import type { SeasonalRankBy } from "@/lib/seasonalWindows";
 import { LOOKAHEAD_OPTIONS, SEASONAL_ALERT_KEY, UPCOMING_DEFAULTS, UPCOMING_DIRS, type UpcomingDir } from "@/lib/seasonalUpcomingDefaults";
@@ -551,6 +552,27 @@ export const PAGE_SCREENS: PageScreen[] = [
       };
       const pairs = s.pairs?.map((p: string) => p.split("/").map((t) => x.k.upper(t)));
       return onPage("mtf-setups", () => ({ settings: st, ...(pairs ? { pairs } : {}) }))(s, x);
+    },
+  }),
+  // ── Walls › Scan wall: the scan panel's "Alert me" (lib/wallScanChoices wallScanScreenSpec). ──
+  screen({
+    screen: "wall_scan", kind: "wall-scan", page: "Walls › Scan wall", at: "/wall",
+    does: "a name on the wall newly in a setup: a pattern breakout, a trendline touch or break, an S/R break",
+    about: [
+      "A wall's scan panel's \"Alert me\": every night the wall's names as the wall is then (it follows edits) are scanned as run_page's wall_scan scans them,",
+      "and a pattern, trendline touch or break or S/R break within `recent_bars` is a hit (intact lines are status, never alerted), the kinds and side asked.",
+      "The wall by its id or name (a saved wall: one the Walls page only shows as a starter can't be read at night). Its Inbox cards open the wall.",
+    ].join(" "),
+    names: { none: "it scans the wall's own names" }, presetKey: null,
+    reopens: "the wall (its cards open /wall/<id>); the panel's settings aren't reopened, as the page's alert keeps none",
+    settings: { wall: z.string().min(1).max(200).describe("the wall, by its id or its name"), ...WALL_SCAN_FIELDS },
+    async build(s, x) {
+      const wall = wallNamed(await storedWalls(x.k.api, x.k.need, false), s.wall);
+      const t = await x.tryRun("research-screen-wall-scan", { wallId: wall.id, wallName: wall.name, ...wallScanAsk(s) }, x.fresh, x.ctx);
+      if (t.status === "running") return { running: t };
+      const d = t.data as Row;
+      if (d?.refused) throw new Error(`the page wouldn't save this screen: ${d.refused}`);
+      return d as Built;
     },
   }),
 ];

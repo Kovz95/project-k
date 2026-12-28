@@ -13,8 +13,9 @@ import { loadWallSeries } from "@/lib/wallData";
 import { effectiveTileTemplate, wallPairOpt, type Wall } from "@/lib/walls";
 import { useBaskets } from "@/lib/useBaskets";
 import { scanSeries, wallScanHitKey, DEFAULT_WALL_SCAN, type WallScanHit, type WallScanKind, type WallScanOptions } from "@/lib/wallScan";
+import { sortWallScanHits, wallScanItems } from "@/lib/wallScanRun";
+import { WALL_SCAN_BOUNDS, WALL_SCAN_HISTORY, WALL_SCAN_KIND_LABEL as KIND_LABEL, WALL_SCAN_KINDS_ON, wallScanRoute, wallScanScreenName, wallScanScreenSpec, wallScanShown } from "@/lib/wallScanChoices";
 
-const KIND_LABEL: Record<WallScanKind, string> = { pattern: "Pattern", "tl-near": "At trendline", "tl-break": "Trendline break", "sr-break": "S/R break", "tl-intact": "Intact trendline", "sr-intact": "Intact S/R", "macdsr-break": "MACD S/R break", "macdsr-intact": "Intact MACD S/R" };
 const BATCH = 6;
 
 export interface WallScanPanelProps {
@@ -43,7 +44,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
   const [opts, setOpts] = useState<WallScanOptions>(DEFAULT_WALL_SCAN);
   const [seriesMode, setSeriesMode] = useState<"tile" | "close">("tile");
   const [progress, setProgress] = useState<{ done: number; total: number } | null>(null);
-  const [kinds, setKinds] = useState<Record<WallScanKind, boolean>>({ pattern: true, "tl-near": true, "tl-break": true, "sr-break": true, "tl-intact": true, "sr-intact": true, "macdsr-break": true, "macdsr-intact": true });
+  const [kinds, setKinds] = useState<Record<WallScanKind, boolean>>(WALL_SCAN_KINDS_ON);
   const [dir, setDir] = useState<"all" | "bull" | "bear">("all");
   // Scan settings are part of the workspace (results are not — re-run to refresh).
   const serializeScan = useCallback(() => ({ opts, seriesMode, kinds, dir }), [opts, seriesMode, kinds, dir]);
@@ -78,12 +79,7 @@ export default function WallScanPanel(p: WallScanPanelProps) {
     const worker = async () => {
       while (next < batches.length && runRef.current === id) {
         const batch = batches[next++];
-        const metricOf = new Map<string, string>();
-        const items = (await Promise.all(batch.map(async (tk) => {
-          const metric = seriesMode === "close" ? "close" : effectiveTileTemplate(p.wall, tk).metrics[0];
-          metricOf.set(tk, metric);
-          try { return { ticker: tk, pts: await loadWallSeries(tk, metric, pairOpt) }; } catch { return null; }
-        }))).filter((x): x is { ticker: string; pts: { time: string; value: number }[] } => !!x);
+        const { items, metricOf } = await wallScanItems(p.wall, batch, seriesMode, pairOpt);
         const res = await pool.run<WallScanHit[]>({ items, opts }, async () => {
           const r: WallScanHit[] = [];
           for (const it of items) r.push(...scanSeries(it.ticker, it.pts, opts));
@@ -97,14 +93,12 @@ export default function WallScanPanel(p: WallScanPanelProps) {
     };
     await Promise.all(Array.from({ length: pool.size }, worker));
     if (runRef.current !== id) return;
-    out.sort((a, b) => b.score - a.score);
-    p.onHits(out);
+    p.onHits(sortWallScanHits(out));
     setProgress(null);
   };
   const cancel = () => { runRef.current++; setProgress(null); };
 
-  const shown = useMemo(() => (p.hits ?? []).filter((h) =>
-    kinds[h.kind] && (dir === "all" || (dir === "bull" ? h.direction > 0 : h.direction < 0))), [p.hits, kinds, dir]);
+  const shown = useMemo(() => wallScanShown(p.hits, kinds, dir), [p.hits, kinds, dir]);
   const matchTickers = useMemo(() => [...new Set(shown.map((h) => h.ticker))], [shown]);
 
   const num = (k: keyof WallScanOptions, v: string, lo: number, hi: number) => {
@@ -153,24 +147,20 @@ export default function WallScanPanel(p: WallScanPanelProps) {
           </label>
           <label className="flex items-center justify-between gap-1" title="A pattern must complete / a line must break within this many trading days">
             recent bars
-            <input type="number" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.recentBars} onChange={(e) => num("recentBars", e.target.value, 1, 500)} data-testid="wall-scan-recent" />
+            <input type="number" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.recentBars} onChange={(e) => num("recentBars", e.target.value, ...WALL_SCAN_BOUNDS.recentBars)} data-testid="wall-scan-recent" />
           </label>
           <label className="flex items-center justify-between gap-1" title="Pattern sensitivity: 0 strict … 100 loose">
             sensitivity
-            <input type="number" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.sensitivity} onChange={(e) => num("sensitivity", e.target.value, 0, 100)} />
+            <input type="number" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.sensitivity} onChange={(e) => num("sensitivity", e.target.value, ...WALL_SCAN_BOUNDS.sensitivity)} />
           </label>
           <label className="flex items-center justify-between gap-1" title="'At trendline' = last value within this % of the line">
             near %
-            <input type="number" step="0.5" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.nearPct} onChange={(e) => num("nearPct", e.target.value, 0.1, 20)} />
+            <input type="number" step="0.5" className="h-6 w-14 px-1 bg-background border border-border rounded" value={opts.nearPct} onChange={(e) => num("nearPct", e.target.value, ...WALL_SCAN_BOUNDS.nearPct)} />
           </label>
           <label className="flex items-center justify-between gap-1 col-span-2" title="How much history the detectors look at (trading days; 0 = all)">
             history
             <select className="h-6 px-1 bg-background border border-border rounded text-[11px]" value={opts.historyBars} onChange={(e) => setOpts({ ...opts, historyBars: Number(e.target.value) })}>
-              <option value={252}>1 year</option>
-              <option value={504}>2 years</option>
-              <option value={756}>3 years</option>
-              <option value={1260}>5 years</option>
-              <option value={0}>all</option>
+              {WALL_SCAN_HISTORY.map((h) => <option key={h.bars} value={h.bars}>{h.label}</option>)}
             </select>
           </label>
         </div>
@@ -188,14 +178,9 @@ export default function WallScanPanel(p: WallScanPanelProps) {
               </Button>
               <AlertMeButton
                 screenId="wall-scan"
-                route={`/wall/${encodeURIComponent(p.wall.id)}/1`}
-                defaultName={`${p.wall.name} · wall scan`}
-                getSpec={() => (!opts.patterns && !opts.trendlines && opts.levels === false)
-                  ? { error: "Turn on patterns, trendlines or S/R levels first." }
-                  : {
-                      spec: { wallId: p.wall.id, opts, seriesMode, kinds, dir },
-                      summary: `Every night: scan this wall's names (as the wall is then — it follows edits) for new pattern breakouts, trendline touches/breaks and S/R breaks within ${opts.recentBars} bars${dir === "all" ? "" : `, ${dir === "bull" ? "bullish" : "bearish"} only`}.`,
-                    }}
+                route={wallScanRoute(p.wall.id)}
+                defaultName={wallScanScreenName(p.wall.name)}
+                getSpec={() => wallScanScreenSpec(p.wall.id, opts, seriesMode, kinds, dir)}
                 testIdPrefix="wall-scan-alert"
               />
             </>

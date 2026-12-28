@@ -297,7 +297,7 @@ keeps B5 and PCA.
 Under way (2026-12-28): `page_screen` tries a page's own nightly screen and `save_page_screen` saves it, one entry a
 page in `server/mcp/pageScreens.ts`; the spec is the page's own builder, run in the screens' worker where it reads
 what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking, Fundamental prints, Heatmap conviction,
-Re-rate and Residence, Ratings, Short Interest, Trend Template, the Setups Screener, Analogs, HARSI deciles, Pair Rank, the Pair Screener, Correlation's Dislocations, Performance's Regimes and Earnings reaction, Seasonal Patterns' Upcoming panel, MTF Setups.
+Re-rate and Residence, Ratings, Short Interest, Trend Template, the Setups Screener, Analogs, HARSI deciles, Pair Rank, the Pair Screener, Correlation's Dislocations, Performance's Regimes and Earnings reaction, Seasonal Patterns' Upcoming panel, MTF Setups, and a wall's scan: all of A3's kinds.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -466,7 +466,8 @@ the names and one configuration, builds the spec the page's "Alert me" saves and
 page joins with one entry in `SCREENS`. Done: RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum,
 Z-Score, Combo, Dual MA.
 What is left of B4 (MTF Setups' names on several timeframes, a wall's names scanned for a condition) was taken over
-on 2026-12-28 with A3's last kinds (above).
+on 2026-12-28 with A3's last kinds (above). A wall's scan is run_page's `wall_scan` (2026-12-28): the panel's run,
+moved out as it stood (`lib/wallScanRun.ts`), on the wall's names as the page orders them.
 
 **B5. Widen each run**: pairs and ratios, a combined basket, a metric as the input series, the projected
 frequencies (W/D, M/D) and hourly bars, MA Cross's other signals (slope, combo, triple, indicator). Settings of
@@ -986,7 +987,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 255 covered, 1 partly, 16 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 257 covered, 0 partly, 15 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1340,8 +1341,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A tile's own settings cleared (the tile overrides row's ×) | ✅ `edit_wall` |
 |  | A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic | ✅ `arrange_wall` |
 |  | A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all) | ✅ `set_wall_indicators` |
-|  | Scan a wall's names for a condition | ☐ B4 |
-|  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Scan a wall's names for a condition | ✅ `run_page`, `page_runs` |
+|  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Arrange windows, sync tiles, pick a bar | view only |
 
 ### Data

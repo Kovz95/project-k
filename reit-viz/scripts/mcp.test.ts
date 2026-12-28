@@ -6524,6 +6524,53 @@ test("global_universe: Universe › Global's table through a try, as the page op
   await c.close();
 });
 
+test("wall_scan: a wall's scan panel through a try, the wall by id or name, the panel's options as asked; its nightly screen; refusals", async () => {
+  const { tokens } = await connect(await login(), "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const wallsKey = "walls:v1", had = site.prefs.get(wallsKey);
+  const office = { id: "w-a", name: "Office", source: { kind: "list", tickers: ["AAA", "BBB"] }, layout: "4x2", template: { metrics: ["P/FFO FY2"], sync: true }, createdAt: 1, updatedAt: 1 };
+  site.prefs.set(wallsKey, { walls: [office] });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 200, data: { names: 2, found: 1, listed: 1, hits: [{ ticker: "AAA" }] } };
+  const out = await call("run_page", pageArgs("wall_scan", { wall: "office" }));
+  assert.equal(out.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-wall-scan", fresh: false, spec: { wall: office, opts: {}, seriesMode: "tile", kinds: null, dir: "all" } }, "the panel as it opens: its options are the worker's");
+  await call("run_page", pageArgs("wall_scan", { wall: "w-a", patterns: false, levels: true, macd_sr: true, series: "close", bars: "weekly", recent_bars: 20, sensitivity: 70, near_pct: 2, history: 0, kinds: ["pattern", "tl-break"], direction: "bear" }));
+  assert.deepEqual((site.tryPosts[1] as { spec: Record<string, unknown> }).spec, {
+    wall: office, opts: { patterns: false, levels: true, macdSr: true, bars: "weekly", recentBars: 20, sensitivity: 70, nearPct: 2, historyBars: 0 }, seriesMode: "close",
+    kinds: { pattern: true, "tl-near": false, "tl-break": true, "sr-break": false, "tl-intact": false, "sr-intact": false, "macdsr-break": false, "macdsr-intact": false }, dir: "bear",
+  }, "the panel's own names for what was asked");
+  const posts = site.tryPosts.length;
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "Nope" }))).error!, /no wall is called "Nope"/);
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "w-a", history: 100 }))).error!, /history is one of 252, 504, 756, 1260, 0/);
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "w-a", recent_bars: 501 }))).error!, /recent_bars/);
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "w-a", kinds: ["nope"] }))).error!, /kinds/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  // Its nightly screen: the worker builds the panel's spec; the cards open the wall.
+  const built = { spec: { wallId: "w-a" }, summary: "s", name: "Office · wall scan", config: null, asked: {}, route: "/wall/w-a/1" };
+  site.tryData["research-screen-wall-scan"] = built;
+  const before = site.screens.length;
+  site.tryPosts.length = 0;
+  await call("page_screen", { screen: "wall_scan", settings: { wall: "Office", trendlines: false, direction: "bull" } });
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-wall-scan", spec: { wallId: "w-a", wallName: "Office", opts: { trendlines: false }, seriesMode: "tile", kinds: null, dir: "bull" }, fresh: false });
+  site.tryData["wall-scan"] = [];
+  await call("save_page_screen", { screen: "wall_scan", settings: { wall: "Office" } });
+  const saved = site.screens.at(-1) as Record<string, unknown>;
+  assert.deepEqual([site.screens.length, saved.screenId, saved.route, saved.presetKey, saved.config], [before + 1, "wall-scan", "/wall/w-a/1", null, null], "its cards open the wall");
+  site.screens = site.screens.slice(0, before);
+  delete site.tryData["research-screen-wall-scan"]; delete site.tryData["wall-scan"];
+  // A wall the Walls page only shows as a starter isn't saved: the night can't read it.
+  site.prefs.delete(wallsKey);
+  assert.match((await call("page_screen", { screen: "wall_scan", settings: { wall: "Office" } })).error!, /no wall is called "Office"/);
+  if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+  await c.close();
+});
+
 test("chart_patterns: Charts' Patterns panel through a try, the panel as it opens; its refusals", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -6706,7 +6753,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict", "si_verdict", "spread_technicals", "global_universe"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict", "si_verdict", "spread_technicals", "global_universe", "wall_scan"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -6766,7 +6813,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate, pair_ratios); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict); Short Interest (si_verdict); Yield Correlation (spread_technicals); Universe (global_universe)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict); Short Interest (si_verdict); Yield Correlation (spread_technicals); Universe (global_universe); Walls (wall_scan)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();
@@ -11017,7 +11064,7 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
 
   // page_runs lists them, and each one's settings read off its schema.
   const listed = (await run("page_runs", {})).data;
-  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction", "seasonal_upcoming", "mtf_setups"]);
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction", "seasonal_upcoming", "mtf_setups", "wall_scan"]);
   const rk = (await run("page_runs", { screen: "ranking" })).data;
   assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
     ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);

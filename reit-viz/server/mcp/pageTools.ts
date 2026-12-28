@@ -8,7 +8,7 @@
 // its run in the screens' worker (server/alerts/pageRuns.ts PAGE_RUNS) and shapes the answer. The run itself is
 // never written here: it is the page's code, run in the worker through a try, one at a time, nothing stored.
 import { z } from "zod";
-import { ANALOG_CONDITION, CLASS_LEVELS, DISLOC_SETTINGS, choiceOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, CLASS_LEVELS, DISLOC_SETTINGS, WALL_SCAN_FIELDS, choiceOf, settingOf, wallScanAsk } from "./settingDoc";
 import {
   PAIR_FREQS, PAIR_RANK_CAUTION, PAIR_RANK_INPUTS, PAIR_RANK_LADDER, pairRankCfg, pairRankChecks, pairRankLadderChecks, withLadder, type PairRankArgs,
 } from "./pairRankAsk";
@@ -54,6 +54,7 @@ import { GLOBAL_DEFAULTS, REPORTED_WITHIN_DAYS } from "@/lib/globalUniverseChoic
 import { GLOBAL_COLS } from "@/lib/universeColumns";
 import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { tryKit, type Kit } from "./siteTools";
+import { storedWalls, wallNamed } from "./wallTools";
 import type { Ctx } from "./tools";
 
 /** The Patterns panel's settings as it opens (lib/patternChoices). */
@@ -1370,6 +1371,26 @@ export const PAGE_TOOLS: PageTool[] = [
       const t = await tryRun("research-global-universe", Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return t.data as Row;
+    },
+  }),
+  page({
+    run: "wall_scan", page: "Walls › Scan wall", at: "/wall",
+    does: "the names on a chart wall in a setup now: chart patterns, trendline touches and breaks, S/R breaks, and lines still intact",
+    about: [
+      "A wall's scan panel by its own code: the wall's names as the Walls page resolves them, each one's series as its tile plots it (or the close),",
+      "the tiles' own detectors (Pattern Recognition, Trendlines v2, the key S/R levels, MACD S/R if asked), and the hits the panel lists,",
+      "strongest first: the kinds asked, one side or both. A setup is recent within `recent_bars`; an intact line is status, never an alert.",
+      "Read with hindsight, as the tiles draw them (the detectors read later bars): what the wall shows now. The wall by its id or name.",
+    ].join(" "),
+    settings: {
+      wall: z.string().min(1).max(200).describe("the wall, by its id or its name"),
+      ...WALL_SCAN_FIELDS,
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      const wall = wallNamed(await storedWalls(k.api, k.need), a.wall);
+      const t = await tryRun("research-wall-scan", { wall, ...wallScanAsk(a) }, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
     },
   }),
 ];

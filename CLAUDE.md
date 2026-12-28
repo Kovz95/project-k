@@ -805,7 +805,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   page's verdict backtest: `lib/ratingsBacktest.ts`, `lib/ratingsBacktestLoad.ts`), `si_verdict` (the Short Interest
   page's: `lib/siVerdict.ts`, `lib/siVerdictLoad.ts`), `spread_technicals` (Yield
   Correlation's Spread TA: `lib/spreadTechnicals.ts`, the pure `lib/spreadTaChoices.ts`), `global_universe` (Universe ›
-  Global's table: `lib/globalUniverseRows.ts`, `lib/earningsStatus.ts`, the pure `lib/globalUniverseChoices.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  Global's table: `lib/globalUniverseRows.ts`, `lib/earningsStatus.ts`, the pure `lib/globalUniverseChoices.ts`),
+  `wall_scan` (a wall's scan panel: the wall's names as the page orders them, `research.ts` `wallTickersFor`, each
+  series and the tiles' detectors, `lib/wallScanRun.ts`; its kinds, limits and list the pure `lib/wallScanChoices.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
@@ -826,7 +828,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `seasonalUpcomingScreenSpec` with the Upcoming panel's look-ahead menu and opening state in
   `lib/seasonalUpcomingDefaults.ts` and the page's scan in `lib/seasonalSettings.ts` `seasonalScanOf` / `seasonalScanOnBars`,
   `lib/mtfDefaults.ts` `mtfScreenSpec` with MTF Setups' settings, defaults, horizons and scan scopes, which
-  `lib/mtfEngine` re-exports), and where
+  `lib/mtfEngine` re-exports, `lib/wallScanChoices.ts` `wallScanScreenSpec` with the wall scan panel's kinds, limits
+  and history menu), and where
   the page builds it from what it has loaded, the spec is built in the screens' worker by the page's own code
   (`server/alerts/pageScreenSpecs.ts` `SCREEN_SPECS`, ids `research-screen-<kind>`), which answers it with the
   page's name, reopen state, and the names it left out; a page's refusal comes back as `{ refused }`. No names = the

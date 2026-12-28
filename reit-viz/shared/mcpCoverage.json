@@ -389,7 +389,7 @@
     {"what": "A tile's own settings cleared (the tile overrides row's ×)", "is": "tool", "tools": ["edit_wall"]},
     {"what": "A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic", "is": "tool", "tools": ["arrange_wall"]},
     {"what": "A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all)", "is": "tool", "tools": ["set_wall_indicators"]},
-    {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
+    {"what": "Scan a wall's names for a condition", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "wall-scan"},
     {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}
   ] },
@@ -567,7 +567,7 @@
   "attribution-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "pattern-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "ma-slope": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
-  "wall-scan": {"save": {"is": "todo", "step": "A3"}},
+  "wall-scan": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "earnings-reaction": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "macro-regime-flip": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}}
  },

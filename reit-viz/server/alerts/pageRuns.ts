@@ -3053,6 +3053,31 @@ const spreadTechnicals: ResearchRun = async (spec) => {
 // and its Group by's headers (lib/universeGroups). The page's column funnels and tag columns stay the open tab's.
 
 const GU_NUM = ["price", "marketCapMM", "salesMM", "adv", "dollarVolMM", "peFy2"];
+// The Walls page's scan panel (components/wall/WallScanPanel.tsx): the wall's names as the page resolves and orders them
+// (research.ts wallTickersFor, as research-wall-order), each one's series as its tile plots it or the close, the tiles' own
+// detectors (lib/wallScanRun scanWallNames, the panel's run), and the hits the panel lists (lib/wallScanChoices
+// wallScanShown: the kinds ticked, the side). spec: { wall, opts (the options asked; the rest the panel's), seriesMode,
+// kinds (null = all), dir }.
+const wallScanRun: ResearchRun = async (spec) => {
+  const [WS, WC, WR, W, R] = await Promise.all([import("@/lib/wallScan"), import("@/lib/wallScanChoices"), import("@/lib/wallScanRun"), import("@/lib/walls"), import("./research")]);
+  const wall = spec.wall as import("@/lib/walls").Wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const opts = { ...WS.DEFAULT_WALL_SCAN, ...(spec.opts ?? {}) };
+  // The panel's Scan button is off with neither patterns nor trendlines on.
+  if (!opts.patterns && !opts.trendlines) throw new Error("turn on patterns or trendlines: the panel's Scan is off without them");
+  const { tickers, baskets } = await R.wallTickersFor(wall);
+  const { hits, read } = await WR.scanWallNames(wall, tickers, opts, spec.seriesMode === "close" ? "close" : "tile", W.wallPairOpt(wall, baskets));
+  const kinds = spec.kinds ?? WC.WALL_SCAN_KINDS_ON;
+  const dir = spec.dir === "bull" || spec.dir === "bear" ? spec.dir : "all";
+  const shown = WC.wallScanShown(hits, kinds, dir);
+  const byKind: Record<string, number> = {};
+  for (const h of shown) byKind[h.kind] = (byKind[h.kind] ?? 0) + 1;
+  return {
+    wall: { id: wall.id, name: wall.name }, names: tickers.length, series_read: read, opts, found: hits.length, listed: shown.length, by_kind: byKind,
+    hits: shown.map((h) => ({ ticker: h.ticker, kind: WC.WALL_SCAN_KIND_LABEL[h.kind], label: h.label, side: h.direction > 0 ? "bullish" : h.direction < 0 ? "bearish" : "neutral", date: h.date, detail: h.detail, score: h.score, on: h.metric })),
+  };
+};
+
 const globalUniverse: ResearchRun = async (spec) => {
   const [GU, GR, GC, CF, CT, UG, CO, ES, LR, FP, EX, DS, TT, UC] = await Promise.all([
     import("@/lib/globalUniverse"), import("@/lib/globalUniverseRows"), import("@/lib/globalUniverseChoices"), import("@/lib/classFilterCore"),
@@ -3173,4 +3198,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-spread-technicals": spreadTechnicals,
   "research-si-verdict": siVerdict,
   "research-global-universe": globalUniverse,
+  "research-wall-scan": wallScanRun,
 };

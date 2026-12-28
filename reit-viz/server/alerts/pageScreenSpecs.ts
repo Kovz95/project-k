@@ -59,7 +59,7 @@ async function filtersAsked<T>(columns: FilterColumn<T>[], asked: unknown): Prom
  *  no row for. A screen the page would refuse to save answers `refused` with the page's own words. */
 /** `names`: how many names it runs on (none for a screen that takes none, which reads every name its page holds). */
 export type ScreenBuilt =
-  | { spec: Record<string, unknown>; summary: string; name: string; config: Record<string, unknown> | null; asked: Record<string, unknown>; names?: number; left_out?: string[] }
+  | { spec: Record<string, unknown>; summary: string; name: string; config: Record<string, unknown> | null; asked: Record<string, unknown>; names?: number; left_out?: string[]; route?: string }
   | { refused: string };
 
 // ── Ranking › Table (/ranking): the names the page ranks (a value for one metric or more, among the names given; none
@@ -415,6 +415,22 @@ const mtfSetupsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   };
 };
 
+// ── Walls › Scan wall: the panel's "Alert me" (lib/wallScanChoices wallScanScreenSpec) on its options, the panel's
+// opening ones (lib/wallScan DEFAULT_WALL_SCAN) under those asked, as its restore merges them. The wall is read again
+// every night by its id; its Inbox cards open the wall. spec: { wallId, wallName, opts, seriesMode, kinds (null =
+// all), dir }.
+const wallScanScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [WS, WC] = await Promise.all([import("@/lib/wallScan"), import("@/lib/wallScanChoices")]);
+  const opts = { ...WS.DEFAULT_WALL_SCAN, ...(spec.opts ?? {}) };
+  const kinds = { ...WC.WALL_SCAN_KINDS_ON, ...(spec.kinds ?? {}) };
+  const alert = WC.wallScanScreenSpec(String(spec.wallId), opts, spec.seriesMode === "close" ? "close" : "tile", kinds, spec.dir === "bull" || spec.dir === "bear" ? spec.dir : "all");
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: WC.wallScanScreenName(String(spec.wallName)), config: null, route: WC.wallScanRoute(String(spec.wallId)),
+    asked: { wall: spec.wallName, opts, series: alert.spec.seriesMode, kinds: Object.keys(kinds).filter((k) => kinds[k as keyof typeof kinds]), direction: alert.spec.dir },
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
@@ -430,4 +446,5 @@ export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-earnings-reaction": earningsReactionScreen,
   "research-screen-seasonal-upcoming": seasonalUpcomingScreen,
   "research-screen-mtf-setups": mtfSetupsScreen,
+  "research-screen-wall-scan": wallScanScreen,
 };
