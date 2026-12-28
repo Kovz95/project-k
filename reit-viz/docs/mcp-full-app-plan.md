@@ -125,7 +125,18 @@ of A1 above, one pull request a page, after A4's judge builder.
    reads from there. A name already saved is kept unless `replace` (the page writes over it), so the tool is marked
    destructive. `delete_saved` takes `scanner_preset`, the page's delete by name. The moved code was run against the
    old on two seeds (8,830 and 8,814 checks: the same; 22 of 22 changes caught). The Reversion Scanner's presets are
-   its Templates bar, a later item.
+   its Templates bar: item 3.
+3. **The Reversion Scanner's templates** (2026-12-27): `save_page_template` saves a configuration as a template on a
+   Research page's Templates bar (`PagePresets`, a server pref a page). The list is made as the bar's own Save makes
+   it: `presetsWithSaved` in `lib/pagePresetList`, moved out of the component as it stood, and the names kept with
+   it, now in `lib/templateUniverse` (which `lib/universePin` re-exports, so that the server reads it without React).
+   The template holds what the page's saved screens reopen it with (`reopenConfig` in `researchScreen`, which
+   `save_research_screen` now reads too), so it takes `research_screen`'s settings and names, and applying it leaves
+   the rest of the page as it stands. It is saved in the site's data source. A template of the same name is replaced
+   only with `replace`; `delete_saved` takes `page_template`, the bar's remove. A page joins with one entry in
+   `TEMPLATE_PAGES` (`server/mcp/pageTemplateKeys.ts`), whose key `mcp.test` holds to its Screen entry's and to one
+   pref for both data sources; the Reversion Scanner is the first. The moved code was run against the old on two
+   seeds (24,756 and 24,763 checks: the same; 23 of 23 changes caught).
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -786,7 +797,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 254: 203 covered, 18 partly, 14 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 254: 204 covered, 18 partly, 13 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 38 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 81 covered, 0 partly, 3 to build, 47 off, 2 need none |
@@ -1042,7 +1053,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Reversion Scanner** `/scanner` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`signal-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-|  | Save a scanner preset | ☐ A2 |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Z-Score** `/z-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`zscore-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
