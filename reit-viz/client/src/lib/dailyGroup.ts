@@ -37,7 +37,7 @@ export async function resolveDailyGroup(group: DailyGroup, fresh = false): Promi
   if (group.kind === "workbook") return workbook.map(ofWorkbook);
 
   if (group.kind === "filter") {
-    const rows = resolveSavedScope({ source: group.source, filters: group.filters, nations: group.nations, exchanges: group.exchanges, limit: group.limit, manual: group.manual }, workbook as ScopeRow[], group.source === "global" ? ((await globalRows()) as unknown as ScopeRow[]) : []);
+    const rows = resolveSavedScope({ source: group.source, filters: group.filters, nations: group.nations, exchanges: group.exchanges, limit: group.limit, manual: group.manual }, workbook as ScopeRow[], await dailyFilterGlobal(group));
     const seen = new Set<string>();
     return rows.filter((r) => !seen.has(r.symbol) && seen.add(r.symbol)).map((r) => ({ t: r.symbol, name: String(r.name ?? r.symbol), inWorkbook: byWb.has(r.symbol), levels: levelsOf(r) }));
   }
@@ -62,6 +62,11 @@ export async function resolveDailyGroup(group: DailyGroup, fresh = false): Promi
   }
   return describeNames(symbols);
 }
+
+/** The Global rows a built group reads: a global group's, less the names hidden on the Global Universe; none for a
+ *  workbook group. */
+export const dailyFilterGlobal = async (group: Extract<DailyGroup, { kind: "filter" }>): Promise<ScopeRow[]> =>
+  group.source === "global" ? ((await globalRows()) as unknown as ScopeRow[]) : [];
 
 const globalRows = async () => { const [rows, hidden] = await Promise.all([loadEffectiveGlobalRecords(), hiddenGlobal()]); return hidden.size ? rows.filter((r) => !hidden.has(String(r.ticker).toUpperCase())) : rows; };
 /** Bloomberg leaves "False" where it has no company name. */

@@ -114,8 +114,48 @@ What a person would otherwise click together, left saved for them to open.
   pages' "wall" buttons do: the wall `createWallFromTickers` makes and the list `upsertWall` leaves, moved out of
   `lib/walls` as they stood into `lib/wallDefs.ts` (with the first-run seed, which a first wall is saved beside, as
   the page would have saved it), into the `walls:v1` pref. It opens at its overview. `delete_saved` (kind `wall`)
-  deletes one. A wall's tiles (arranged, sorted, overridden, given indicators) and a pairs or group wall are still
-  the page's.
+  deletes one. **A pairs wall** (2026-12-28): with `pairs: true` the tiles are every A/B pair of the names, as the
+  Book's pairs wall is made (no names of its own, the legs in order), or of a basket's members, live, as the Walls
+  page's "pairs of a basket" source; each tile plots A's series over B's. Up to 40 names (780 pairs). **A group wall**
+  (2026-12-28): with `group` the wall's source is the Walls page's Group source, the group as its editor stores it
+  (`{ source, filters, nations, exchanges, limit, manual? }`, the filters as `useGroupScope` serializes them), live as
+  the page keeps it. The group is read the page's way in the screens' worker (`research-wall-tiles`: the pieces of
+  `useWallTickers` it calls, moved out of the hook as they stood, and `resolveWallTickers`), which answers the names and
+  what the group's pool holds at each level asked, so each word is held to it: another spelling of a value is read as
+  the pool spells it, a value it lacks is refused with the ones close to it, and a group with no names is refused.
+  **A group's pairs wall** (2026-12-28): `group` with `pairs: true` is the page's "pairs of a group" source, the group
+  as its editor stores it and the legs its editor publishes: the group control's members (its pool joins the Global
+  Universe's geography to the workbook too, and reads no hidden names), the largest by market cap first, the first 90
+  (`MAX_PAIR_LEGS`, 4,005 pairs), with the editor's note on how many it pairs. The run reads them as the editor does;
+  the legs' rule moved out of the editor into `lib/walls` (`wallGroupPairLegs`) as it stood, run against the old on
+  4,000 random groups (8,000 checks: the same; 6 of 6 changes caught, a seventh does nothing). The page puts the legs in
+  again when the group changes while it shows the wall. **A wall's settings** (2026-12-28): `edit_wall` changes
+  what its card on the Walls page holds (its name, the tiles' series, + close, axis sync, crosshair, layout, tiles a
+  page, sort, a metric sort's own series, and a tile's own series as the card's tile overrides row sets it) through
+  the card's own edits, moved out of the card as they stood (`lib/wallCardEdits`, with `setTileOverride` and
+  `wallPageSize` from `lib/walls`; the grids into `lib/gridLayouts`, which GridLayoutPicker re-exports). A layout, tiles a page or
+  sort re-flows every page and so clears an arrangement made by hand, which the card asks about first: the tool
+  refuses until `clear_arrangement` is given. `clear_tiles` (2026-12-28) gives tiles back the wall's own settings, as
+  the tile overrides row's × does (`setTileOverride` with none): a tile's series, + close, indicators and view go, and
+  the answer says what each had, by the row's own label (`summarizeIndicators`, moved into `lib/wallCardEdits` as it
+  stood so the server reads it without React). So `edit_wall` is marked destructive. `arrange_wall` (2026-12-28) is the
+  card's Arrange grid: each move is its drag of a tile onto a slot (`swapSlots`: the two swap, an empty slot takes it),
+  on the pages the grid shows: the page's order (`useWallTickers`' steps, read in the screens' worker as
+  `research-wall-order`, with the page's baskets and a metric sort's latest values) laid out by `wallPageTickers`.
+  Its `reset` is the grid's "Reset to automatic". The slot functions moved into `lib/wallCardEdits` as they stood,
+  the hook's ordering into `orderedWallTickers`. A wall that changed on the site while its order was read is
+  refused. Destructive (a reset drops the arrangement).
+- **A wall's indicators** (2026-12-28, `set_wall_indicators`): the wall page's Indicators panel. With no tiles it is
+  the panel's apply to all (`wallIndicatorsForAll`, moved out of `WallPage` into `lib/wallCardEdits` as it stood, with
+  `cloneIndicators`, out of `IndicatorsPanel` into `lib/indicatorClone`): the calls join the wall's own and every
+  tile's own indicators are dropped (named in the answer). With tiles it is an edit on each (`applyTileEdit`), which
+  is the wall's own while its Sync is on, so more than one tile is then refused. The calls become indicators as a saved
+  chart's do (Open in Charts' rule, the hand-off's apply), in the screens' worker (`research-wall-indicators`); they
+  are added beside what the tiles draw, unless `replace`. A tile is a line (its ChartPane has no candles and no name),
+  so each call is checked on the tiles' own lines (a tile's first series, a pair's on its first leg's) as the Alert
+  indicator computes one there: what reads highs, lows, opens or volume, or what Charts draws on candles only, is
+  refused; one the engine computes on some tiles and not others is saved and those tiles named, as the page shows its
+  note under them. A call on weekly or monthly bars is refused (a tile's C / W / M chip sets its bars). Destructive.
 - **A pair's chart** (2026-12-27): `save_chart` takes a pair as `A/B`, Charts' pair target, read by the page's own
   rule (`parsePairTicker`, moved out of `Dashboard` into `lib/pairSymbol.ts` as it stood; run against the old on two
   seeds, 20,004 strings each: the same; 6 of 9 changes caught, the other 3 unobservable). Its price pane is the legs'
@@ -125,9 +165,39 @@ What a person would otherwise click together, left saved for them to open.
   leg's own periods, the one still forming left out), from each leg's own bars. Refused: a basket leg, a name over
   itself, hourly bars (Charts builds a pair from daily ones) and VWAP (a ratio has no volume). Charts fetches both legs
   when the chart is opened, as it does for a pair saved there.
-- **Still to build under A1** (§8): two names compared, indicators on a metric pane; a wall's tiles and a pairs or
-  group wall. And a link that opens a saved chart
-  directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
+- **Names compared** (2026-12-27): `save_chart`'s `compare` adds names as Charts' "+ Add stock" does, after the rest:
+  `below`, a price pane of its own at the price pane's frequency and scale (with the price pane's indicators,
+  copied, when `copy_indicators`), or `overlay` on the price pane, which turns to Compare %. The layout is the
+  page's (`lib/comparedLayout.ts`: the pieces of `Dashboard` addComparedStock, moved out as they stood, which the
+  page calls; run against the old on two seeds, about 16,100 checks each: the same; 15 of 15 changes caught), with
+  the ids the page hands out (the next pane, a series id no other series has). A name's label is the page's: with
+  its workbook name, else the ticker (the page also knows names searched on that device). Each name needs prices at
+  the chart's bar size; one below that copies the indicators has each checked on its own bars. Refused: the chart's
+  own name, a name twice, a pair, and `copy_indicators` on an overlay (the page offers it only below).
+- **Indicators on a metric pane** (2026-12-28, `pane_indicators`): calls drawn on one of the chart's metric panes,
+  where Charts' hand-off puts a research run's indicators when the run was on that metric. The pane is found by the
+  hand-off's own rule (`handoffTargetPane`, with `seriesByPaneOf`: ChartArea's, moved into `lib/handoffApply.ts`
+  as they stood, which ChartArea calls) and the indicators go on by its apply, beside none on the price. A metric's
+  pane is a line, one value a bar, so each call is checked on that line as the Alert indicator computes one there
+  (the engine told it lacks candles): what reads highs, lows, opens or volume is refused with the engine's reason.
+  Refused too: one Charts draws on candles only (a registry indicator that neither `worksOnCloseOnly` nor takes
+  `ownCandles`: ChartPane draws nothing for it on a line, CCI for one), a valuation (a pane of its own), a test, a
+  pane not in `panes`, the price pane, and a pair (the hand-off puts nothing on a pair's panes).
+- **Links that open Charts** (2026-12-28, `client/src/lib/chartLinks.ts`, pure). Charts reads two parameters of the
+  address's query when it mounts (`pages/Dashboard.tsx`), as it reads `?ticker=`, and takes both out once read, so a
+  reload opens Charts as usual:
+  - `?chart=<id>` opens a saved chart by the My Charts menu's own loader (`handleLoadCustomChart`). The first name's
+    auto-load waits for it; a workspace restore that lands within 15 s of it (the start-up load) is applied and the
+    chart opened again over it; a chart that isn't there says so and Charts opens as usual. `save_chart` and
+    `list_charts` answer each chart's link (`open_it`).
+  - `?scanview=<…>` is a scan's own view (`viz/scan-charts`), the one the Scanner's chart icon opens on a result,
+    carried whole in the link (base64url JSON, at most 6,000 characters for nginx's 8 KB request line), so nothing is
+    stored and the link keeps. Charts opens it over its layout as it opens the icon's hand-off, which it wins over. A
+    link is typed, so each chart in it is checked too (`scanViewFromSearch`; the hand-off's check is
+    `isScanChartSpec`). `scan_view_link` builds it with the page's own `scanChartSpec` from a scan (a name or a pair,
+    `conditions` on a timeframe or `groups` of timeframes, the look-back, the matched bar, a label), reads each chart
+    once as the view does (`scanner-actions.getIndicatorSeries`) and refuses what the view would fail on.
+- **A1 is built** (§8).
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
 preset (its list and filters), a multi-timeframe setup. Each needs the page's builder as a pure module first, the
@@ -313,6 +383,16 @@ Items 1 to 11 and 13 are live (2026-12-27, #286 to #299); 12, the judge builder,
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
    takes 50 ids a call from `list_alerts`' filters, so that line needs nothing.
+14. **Daily Ranks' Build a group** (2026-12-28): `save_daily_ranks_list` takes `built_group`, the editor's "Build a
+   group" (levels, countries, exchanges, Top N, names typed in; from the workbook, as the editor's group control opens,
+   or the Global Universe), each word held to what the group's pool holds as `save_wall`'s group is (`groupWordsRead`,
+   now shared). Every list it saves is held to the editor's counts first: the group's members read with the nightly
+   job's own resolver (`research-daily-group`, `lib/dailyGroup` `resolveDailyGroup`, read fresh), at least three (in
+   "within" groups of three), at most the judging's limit, and the answer says how many names and pairs, with the
+   editor's note on names off the workbook. Before, a list of two names or of 1,500 was saved and failed at night. The
+   editor's build, the group's name, the basket names and the counts moved as they stood into `lib/dailySetupChecks.ts`,
+   run against the old code on 4,000 random cases (20,000 checks: the same; 7 of 7 changes caught). The group's name is now the editor's
+   ("Long/Short Book · Longs", not the tool's own "Long/Short Book: longs").
 
 ### B. Run what the pages compute (in progress)
 
@@ -881,8 +961,8 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 274: 222 covered, 18 partly, 13 to build, 8 off, 13 need none |
-| Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
+| Things a person does on viz's pages | 283: 233 covered, 18 partly, 11 to build, 8 off, 13 need none |
+| Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
 
@@ -904,8 +984,10 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Create an alert from what is on the chart | ✅ `create_alerts` |
 |  | Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open | ✅ `save_chart` |
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
+|  | A link that opens a saved chart (?chart=<id>), as the My Charts menu opens one | ✅ `save_chart`, `list_charts` |
 |  | A saved chart of a pair (A ÷ B: its candles, its indicators and its series) | ✅ `save_chart` |
-|  | A saved chart of two names compared, or with indicators on a metric pane | ☐ A1 |
+|  | A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %) | ✅ `save_chart` |
+|  | A saved chart with indicators on a metric pane | ✅ `save_chart` |
 |  | Rename a saved chart | ✅ `rename_chart` |
 |  | A view template (label and metric panes), saved or deleted | ✅ `save_chart_view`, `delete_saved` |
 |  | The session as it stands saved as a named workspace, written over one, or opened | ✕ off: a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there |
@@ -957,6 +1039,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The list's Track record and Over time tabs | ✅ `daily_ranks` |
 |  | Sizes from the ranks | ✅ `daily_ranks` |
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
+|  | Build a list's group (levels, countries, exchanges, Top N, names typed in), held to the editor's counts | ✅ `save_daily_ranks_list` |
 |  | Delete a Daily Ranks list | ✅ `delete_saved` |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
 |  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |
@@ -1215,7 +1298,13 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | Page | What a person does there | Through the connector |
 |---|---|---|
 | **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list or a basket and save it to open, or delete one | ✅ `save_wall`, `delete_saved` |
-|  | A wall's tiles arranged, sorted, overridden or given indicators; a pairs or group wall | ☐ A1 |
+|  | A pairs wall: every A/B pair of a set of names, or of a basket's members | ✅ `save_wall` |
+|  | A group wall: a classification group (levels, countries, exchanges, the largest N, names typed in), live | ✅ `save_wall` |
+|  | A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort, a tile's own series | ✅ `edit_wall` |
+|  | A group's pairs wall: every A/B pair of a group's largest names, as its editor picks them | ✅ `save_wall` |
+|  | A tile's own settings cleared (the tile overrides row's ×) | ✅ `edit_wall` |
+|  | A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic | ✅ `arrange_wall` |
+|  | A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all) | ✅ `set_wall_indicators` |
 |  | Scan a wall's names for a condition | ☐ B4 |
 |  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Arrange windows, sync tiles, pick a bar | view only |
@@ -1271,7 +1360,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Alerts from a scan; a nightly scan alert | ✅ `create_alerts`, `save_nightly_scan` |
 |  | Save a Scanner template, or delete one you saved | ✅ `save_scan_setup`, `delete_saved` |
 |  | Save a preset with its list and filters, or delete one | ✅ `save_scanner_preset`, `delete_saved` |
-|  | A scan's own view on Charts, saved to open | ☐ A1 |
+|  | A scan's own view on Charts, as a link that opens it (the chart icon's view, carried whole in the link) | ✅ `scan_view_link` |
 |  | Its nightly screen (`alert-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_nightly_scan` |
 | **Breadth** `/stock-alerts/breadth` | Share of each group above its averages, and what followed | ✅ `breadth` |
 | **Direction Ranks** `/stock-alerts/direction` | Which way every stock and pair of a group points | ✅ `direction_ranks` |
