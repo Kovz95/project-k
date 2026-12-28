@@ -11017,7 +11017,7 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
 
   // page_runs lists them, and each one's settings read off its schema.
   const listed = (await run("page_runs", {})).data;
-  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction"]);
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction", "seasonal_upcoming"]);
   const rk = (await run("page_runs", { screen: "ranking" })).data;
   assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
     ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);
@@ -11222,11 +11222,30 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
   assert.match((await run("page_screen", { screen: "earnings_reaction", settings: { pair_prints: "either" } })).error!, /pair_prints goes with pairs/);
   assert.match((await run("page_screen", { screen: "earnings_reaction", settings: { surprise_basis: "reported", surprise_metric: "NAV" } })).error!, /the reported basis reads auto, FFO/);
   assert.match((await run("page_screen", { screen: "earnings_reaction", settings: { horizon: 15 } })).error!, /horizon is one of 5, 7, 10, 14, 20, 30, 60/);
+  // Seasonality's Upcoming panel: the page's scan settings under what was asked (day fields swapped when crossed).
+  site.tryData["research-screen-seasonal-upcoming"] = { ...built, spec: { tickers: ["AAA"] }, name: "Seasonality · windows · next 30d", config: {} };
+  site.tryPosts.length = 0;
+  const su = await run("page_screen", { screen: "seasonal_upcoming", tickers: ["aaa"], settings: { min_days: 60, max_days: 20, rank_by: "win", lookahead_days: 60, direction: "bearish", outcome: "P/FFO FY2", change: "pct", bars: "monthly" } });
+  assert.equal(su.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-seasonal-upcoming", spec: {
+    settings: { minDays: 20, maxDays: 60, steps: 3, grid: "semimonth", minYears: 5, distinct: true, showN: 5, rankBy: "win", minAbsT: 2 },
+    lookaheadDays: 60, dirFilter: "bearish", metric: "P/FFO FY2", change: "pct", bar: "monthly", tickers: ["AAA"],
+  }, fresh: false }, "the page's defaults under what was asked");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "seasonal_upcoming", settings: {} });
+  assert.deepEqual([(site.tryPosts[0] as Record<string, any>).spec.metric, (site.tryPosts[0] as Record<string, any>).spec.bar, (site.tryPosts[0] as Record<string, any>).spec.lookaheadDays], ["close", "daily", 30], "price, daily, 30 days: the page's opening");
+  await run("save_page_screen", { screen: "seasonal_upcoming", tickers: ["AAA"] });
+  const ss = site.screens.at(-1) as Saved;
+  assert.deepEqual([ss.screenId, ss.route, ss.presetKey], ["seasonal-upcoming", "/performance", "page:seasonal-upcoming"]);
+  delete site.tryData["research-screen-seasonal-upcoming"];
+  assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { lookahead_days: 45 } })).error!, /lookahead_days is one of 14, 30, 60, 90/);
+  assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { change: "pct" } })).error!, /change is for an outcome metric/);
+  assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { starts: "daily" } })).error!, /starts/);
   site.tryGate = new Promise<void>((r) => { open = r; });
   site.tryData["research-screen-ranking"] = { ...built, name: "Ranking · slow" };
   const pending = run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"], avg_days: 5 } });
   const waiting = (await pending).data;
-  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 15]);
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 16]);
   open(); site.tryGate = null;
   await tryRuns.busy();
   site.screens = site.screens.slice(0, before);

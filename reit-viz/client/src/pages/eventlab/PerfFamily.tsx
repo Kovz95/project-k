@@ -88,7 +88,9 @@ import { PeriodChartsButton } from "@/components/PeriodChartsButton";
 import { calendarBands, openPeriodInCharts, rangeForYears } from "@/lib/periodCharts";
 import { usePersistedState } from "@/lib/persistedState";
 import { ScanSettingsSection, WindowsSection, SectionHeader, Badge, SEASONAL_SETTINGS_DEFAULTS, compositeChartSymbol, type SeasonalSettings } from "./SeasonalSections";
-import { SEASONAL_POOL } from "@/lib/seasonalSettings";
+import { SEASONAL_POOL, seasonalScanOf, seasonalScanOnBars } from "@/lib/seasonalSettings";
+import { LOOKAHEAD_OPTIONS, SEASONAL_ALERT_KEY, UPCOMING_DEFAULTS, type UpcomingDir, type UpcomingSortKey } from "@/lib/seasonalUpcomingDefaults";
+import { seasonalUpcomingScreenConfig, seasonalUpcomingScreenName, seasonalUpcomingScreenSpec } from "@/lib/seasonalUpcomingAlert";
 import { SeasonalRankSection, SEASONAL_RANK_DEFAULTS, type SeasonalRankCfg } from "./SeasonalRankSection";
 import { RegimesSection, type RegimeComposite } from "./RegimesSection";
 import { REGIME_CFG_DEFAULTS, REGIME_ALERT_KEY, hydrateRegimeCfg, type RegimeCfg } from "@/lib/regimeAlert";
@@ -131,7 +133,6 @@ function majorityGate(gates: GateResult[]): GateResult | null {
   const best = (["block", "warn", "allow"] as const).reduce((a, v) => (count(v) > count(a) || (count(v) === count(a) && rank[v] > rank[a]) ? v : a), "allow" as GateResult["verdict"]);
   return gates.find((g) => g.verdict === best) ?? gates[0];
 }
-const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
 
 // ─── Types ───────────────────────────────────────────────────────────────────
 
@@ -139,12 +140,6 @@ const SEASONAL_ALERT_KEY = "page:seasonal-upcoming";
 
 // ─── Helpers ─────────────────────────────────────────────────────────────────
 
-const LOOKAHEAD_OPTIONS = [
-  { label: "2 weeks", days: 14 },
-  { label: "30 days", days: 30 },
-  { label: "60 days", days: 60 },
-  { label: "90 days", days: 90 },
-];
 
 const EVENT_TYPE_LABELS: Record<string, string> = {
   earnings: "Post-Earnings",
@@ -199,7 +194,7 @@ function ratioOfLegs(series: ReadonlyMap<string, LegPoint[]>, legs: readonly [st
 
 // ─── Upcoming Windows Panel ───────────────────────────────────────────────────
 
-type UpcomingSortKey = "starts" | "avg" | "median" | "win" | "n" | "t" | "ticker" | "status" | "name" | "dir" | "window" | "now" | "course" | "rest";
+// The panel's alert key, look-ahead menu and opening state: lib/seasonalUpcomingDefaults; its "Alert me": lib/seasonalUpcomingAlert.
 
 /** Return so far of a live window (start → last close); null when not live / not priced yet. */
 const nowReturn = (r: any): number | null => (r.isActive ? r.window.current?.ret ?? null : null);
@@ -228,14 +223,14 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
   // Row whose in-window path panel is open (one at a time).
   const [openPath, setOpenPath] = useState<string | null>(null);
   useExpandedSync("perf-path", openPath, setOpenPath);
-  const [lookaheadDays, setLookaheadDays] = useState(30);
-  const [collapsed, setCollapsed] = useState(false);
-  const [tall, setTall] = useState(false);
-  const [dirFilter, setDirFilter] = useState<"all" | "bullish" | "bearish">("all");
-  const [search, setSearch] = useState("");
+  const [lookaheadDays, setLookaheadDays] = useState(UPCOMING_DEFAULTS.lookaheadDays);
+  const [collapsed, setCollapsed] = useState(UPCOMING_DEFAULTS.collapsed);
+  const [tall, setTall] = useState(UPCOMING_DEFAULTS.tall);
+  const [dirFilter, setDirFilter] = useState<UpcomingDir>(UPCOMING_DEFAULTS.dirFilter);
+  const [search, setSearch] = useState(UPCOMING_DEFAULTS.search);
   // Default order: active first, then soonest start (the original behavior).
-  const [sortKey, setSortKey] = useState<UpcomingSortKey>("starts");
-  const [sortAsc, setSortAsc] = useState(true);
+  const [sortKey, setSortKey] = useState<UpcomingSortKey>(UPCOMING_DEFAULTS.sortKey);
+  const [sortAsc, setSortAsc] = useState(UPCOMING_DEFAULTS.sortAsc);
 
   const today = useMemo(() => {
     const d = new Date();
@@ -437,24 +432,11 @@ function UpcomingWindowsPanel({ data, scan, view, barsByName, basketIdByName, sh
           <AlertMeButton
             screenId="seasonal-upcoming"
             route="/performance"
-            defaultName={`Seasonality${mv.isPrice ? "" : ` (${mv.metric})`} · ${dirFilter === "all" ? "windows" : `${(dirFilter === "bullish" ? mv.words.up : mv.words.down).toLowerCase()} windows`} · next ${lookaheadDays}d`}
-            getSpec={() => {
-              const tickers = [...new Set(data.map((r) => r.ticker))];
-              if (tickers.length === 0) return { error: "No seasonal pattern rows in scope." };
-              return {
-                // The page's scan + window filters / rank / Show N, so the
-                // nightly run reports the same windows this table lists.
-                // Metric runs add metric / change / unit / words (absent = price, so older alerts are unchanged).
-                spec: { tickers, minYears: scan.minYears, minDays, maxDays, steps: scan.steps, grid: scan.grid, top: scan.top, distinct: scan.distinct, view, lookaheadDays, dirFilter,
-                  ...(mv.isPrice ? {} : { metric: mv.metric, change: mv.mode, unit: mv.unit, words: { up: mv.words.up, down: mv.words.down } }),
-                  // Weekly / monthly bars (absent = daily, every alert saved before 2026-11-20).
-                  ...(isCoarse(mv) ? { bar: mv.bar } : {}) },
-                summary: `Every night: check ${tickers.length} names and report ${dirFilter === "all" ? "" : `${(dirFilter === "bullish" ? mv.words.up : mv.words.down).toLowerCase()} `}seasonal windows${mv.isPrice ? "" : ` in ${mv.label}`} that go live or start within ${lookaheadDays} days.`,
-              };
-            }}
+            defaultName={seasonalUpcomingScreenName(mv, dirFilter, lookaheadDays)}
+            getSpec={() => seasonalUpcomingScreenSpec(data, scan, view, lookaheadDays, dirFilter, mv)}
             presetKey={SEASONAL_ALERT_KEY}
-            // The run's metric too (absent = price), so the alert reopens the page on it.
-            getConfig={() => ({ ...serializeUpcoming(), ...(mv.isPrice ? {} : { metric: mv.metric, changeMode: mv.mode }), ...(isCoarse(mv) ? { barMode: mv.bar } : {}) })}
+            // The run's metric too (absent = price), so the alert reopens the page on it (lib/seasonalUpcomingAlert).
+            getConfig={() => seasonalUpcomingScreenConfig(serializeUpcoming(), mv)}
             testIdPrefix="seasonal-alert"
           />
         }
@@ -850,10 +832,8 @@ export default function PerfFamily() {
   const [pathDlg, setPathDlg] = useState<{ ticker: string; key: string } | null>(null);
   const [pathSize, setPathSize] = useState<PathSizeKey>(DEFAULT_PATH_SIZE);
   const patchSeasonal = useCallback((p: Partial<SeasonalSettings>) => setSeasonal((s) => ({ ...s, ...p })), []);
-  const seasonalScanRaw = useMemo<SeasonalScanOpts>(() => ({
-    minYears: seasonal.minYears, minDays: seasonal.minDays, maxDays: seasonal.maxDays,
-    steps: seasonal.steps, grid: seasonal.grid, top: SEASONAL_POOL, distinct: seasonal.distinct,
-  }), [seasonal.minYears, seasonal.minDays, seasonal.maxDays, seasonal.steps, seasonal.grid, seasonal.distinct]);
+  // eslint-disable-next-line react-hooks/exhaustive-deps
+  const seasonalScanRaw = useMemo<SeasonalScanOpts>(() => seasonalScanOf(seasonal), [seasonal.minYears, seasonal.minDays, seasonal.maxDays, seasonal.steps, seasonal.grid, seasonal.distinct]);
   const [settingsCollapsed, setSettingsCollapsed] = usePersistedState("reit-viz:perf-seasonal:settings-collapsed", false);
   const [showBaskets, setShowBaskets] = useState(false);
   // User-defined pair rows ("A/B") — computed like basket composites but on
@@ -898,12 +878,7 @@ export default function PerfFamily() {
   // Monthly bars: windows start on the 1st (month grid) and run whole months (31-day steps, so
   // each end resolves to the right month-end close). A semimonth grid snapped to month-end
   // closes and mislabelled every mid-month window (frequency plan F3).
-  const seasonalScan = useMemo<SeasonalScanOpts>(() => {
-    if (barMode !== "monthly") return seasonalScanRaw;
-    const m0 = Math.max(1, Math.round(seasonalScanRaw.minDays / 30.4));
-    const m1 = Math.max(m0, Math.round(seasonalScanRaw.maxDays / 30.4));
-    return { ...seasonalScanRaw, grid: "month", minDays: 31 * m0, maxDays: 31 * m1, steps: Math.min(12, m1 - m0 + 1) };
-  }, [seasonalScanRaw, barMode]);
+  const seasonalScan = useMemo<SeasonalScanOpts>(() => seasonalScanOnBars(seasonalScanRaw, barMode), [seasonalScanRaw, barMode]);
   const seasonalScanKey = JSON.stringify(seasonalScan);
   const metricMv = useMemo(() => withBar(metricView(metric, changeMode), barMode), [metric, changeMode, barMode]);
   // Opened from a Seasonality alert: run on the alert's metric (config.metric, else the spec's;

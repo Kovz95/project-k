@@ -1174,7 +1174,13 @@ With `viz:write`:
   Performance's outcome metric and bars, built in the worker (`lib/regimeAlert.ts`, on `lib/metricView`'s view). Earnings
   reaction takes names or a pair set and the Screen view's settings (`lib/earningsReactionDefaults.ts`, whose menus the page
   reads), built in the worker on the page's own rows; it is price only, as the page's alert is, and typed names join the
-  page's whole workbook when it reopens.
+  page's whole workbook when it reopens. Seasonal Patterns' Upcoming panel takes the page's scan (`SEASONAL_SCAN_FIELDS`,
+  the fields `seasonality`'s course study takes, within the page's limits), its rank, Show N and min |t|, and the panel's
+  look-ahead and side, on Performance's metric and bars; built in the worker by the page's scan (`seasonalScanOf`,
+  `seasonalScanOnBars`) and fetcher, a name outside the workbook scanned on its own as the page scans its scope's
+  (`loadPerfGroupRows`). It reopens the panel's controls and the metric; the scan settings are the page's own, since the
+  panel's alert keeps none of them. The page reads a window's month-days in today's year, so in late December a window
+  starting after New Year is not yet "upcoming" (only live windows cross the year): the tool's answer is the page's.
 - **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,

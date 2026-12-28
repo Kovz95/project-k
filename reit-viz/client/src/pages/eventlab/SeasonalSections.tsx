@@ -40,7 +40,7 @@ import {
   type SeasonalSide,
   type SeasonalWindow,
 } from "@/lib/seasonalWindows";
-import { SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";
+import { RANK_OPTIONS, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";
 import {
   SEASONAL_GRIDS,
   SEASONAL_LIMITS,
@@ -162,14 +162,8 @@ const Field = ({ label, children, title }: { label: string; children: ReactNode;
 
 // ─── Scan settings ────────────────────────────────────────────────────────────
 
-export { SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";
+export { RANK_OPTIONS, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";
 
-export const RANK_OPTIONS: { key: SeasonalRankBy; label: string; title: string }[] = [
-  { key: "t", label: "t-stat", title: "Rank by t-stat: average return ÷ its standard error — size AND consistency" },
-  { key: "avg", label: "Avg", title: "Rank by average return over the window" },
-  { key: "med", label: "Med", title: "Rank by median return (less swayed by one big year)" },
-  { key: "win", label: "% yrs right way", title: "Rank by % yrs right way: bullish = % of years up, bearish = % of years down" },
-];
 
 export function ScanSettingsSection({ s, set, pool, busy, collapsed, onToggle, monthlyBars }: {
   /** Monthly bars: the scan runs month-start windows of whole months instead (PerfFamily). */

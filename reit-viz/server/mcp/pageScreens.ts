@@ -13,7 +13,10 @@
 import { z } from "zod";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, choiceOf, regimeSpecOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, SEASONAL_SCAN_FIELDS, choiceOf, regimeSpecOf, settingOf } from "./settingDoc";
+import { RANK_OPTIONS, SEASONAL_POOL, SEASONAL_SETTINGS_DEFAULTS as SEASONAL } from "@/lib/seasonalSettings";
+import type { SeasonalRankBy } from "@/lib/seasonalWindows";
+import { LOOKAHEAD_OPTIONS, SEASONAL_ALERT_KEY, UPCOMING_DEFAULTS, UPCOMING_DIRS, type UpcomingDir } from "@/lib/seasonalUpcomingDefaults";
 import { REGIME_ALERT_KEY, REGIME_CFG_DEFAULTS } from "@/lib/regimeAlert";
 import {
   EARNINGS_DEFAULTS as ER, EARNINGS_MINS as ER_MINS, HORIZON_CHOICES as ER_HORIZONS, POOLS as ER_POOLS, REPORTED_SURPRISE_METRICS, RUNUP_WINDOWS, SURPRISES as ER_SURPRISES,
@@ -468,6 +471,38 @@ export const PAGE_SCREENS: PageScreen[] = [
         ...(s.run_up ? { runUpOn: true, runUpBars: s.run_up.bars, runUpLo: s.run_up.lo, runUpHi: s.run_up.hi } : {}),
       };
       return onPage("earnings-reaction", () => ({ settings, pairs: s.pairs?.map((p: string) => x.k.upper(p)) }))(s, x);
+    },
+  }),
+  // ── Event Lab › Performance › Seasonal Patterns: the Upcoming panel's "Alert me" (lib/seasonalUpcomingAlert). ──
+  screen({
+    screen: "seasonal_upcoming", kind: "seasonal-upcoming", page: "Event Lab › Performance › Seasonal Patterns", at: "/performance",
+    does: "a name's seasonal window (bullish or bearish) that is live or starts within the look-ahead",
+    about: [
+      "The Upcoming panel's \"Alert me\": each name's strongest recurring windows of the year, found by the page's scan (`min_days` to `max_days` long in `lengths` steps, starting on the `starts` grid, over `min_years` years at least),",
+      "each side cut to its `show_n` best by `rank_by` with |t| at least `min_abs_t`; every night a window that has gone live or starts within `lookahead_days` is a hit (`direction` keeps one side).",
+      "On price or a workbook metric (`outcome`, `change`), on the page's bars (monthly: whole months from the 1st, as the page scans them). None given = every workbook name. The page's window column filters aren't taken.",
+    ].join(" "),
+    names: "optional", presetKey: SEASONAL_ALERT_KEY,
+    reopens: "Performance on Seasonal Patterns, its Upcoming panel with the look-ahead and direction, on the metric and bars; the scan settings are the page's own (the panel's alert keeps none of them)",
+    settings: {
+      min_days: SEASONAL_SCAN_FIELDS.min_days.default(SEASONAL.minDays), max_days: SEASONAL_SCAN_FIELDS.max_days.default(SEASONAL.maxDays),
+      lengths: SEASONAL_SCAN_FIELDS.lengths.default(SEASONAL.steps), starts: SEASONAL_SCAN_FIELDS.starts.default(SEASONAL.grid),
+      min_years: SEASONAL_SCAN_FIELDS.min_years.default(SEASONAL.minYears), distinct: SEASONAL_SCAN_FIELDS.distinct.default(SEASONAL.distinct),
+      show_n: z.number().int().min(1).max(SEASONAL_POOL).default(SEASONAL.showN).describe("windows kept per name and side"),
+      rank_by: z.enum(RANK_OPTIONS.map((r) => r.key) as [SeasonalRankBy, ...SeasonalRankBy[]]).default(SEASONAL.rankBy).describe(RANK_OPTIONS.map((r) => `${r.key}: ${r.label}`).join(", ")),
+      min_abs_t: z.number().min(0).max(10).default(SEASONAL.minAbsT).describe("hide windows with |t-stat| below this (0 = none)"),
+      lookahead_days: z.number().int().refine((d) => LOOKAHEAD_OPTIONS.some((o) => o.days === d), `lookahead_days is one of ${LOOKAHEAD_OPTIONS.map((o) => o.days).join(", ")}`).default(UPCOMING_DEFAULTS.lookaheadDays),
+      direction: z.enum(UPCOMING_DIRS as [UpcomingDir, ...UpcomingDir[]]).default(UPCOMING_DEFAULTS.dirFilter),
+      outcome: z.string().min(1).max(80).optional().describe("a workbook metric instead of price"),
+      change: z.enum(["pct", "level"]).optional().describe("the outcome's change: % or in its unit"),
+      bars: z.enum(["daily", "weekly", "monthly"]).default("daily"),
+    },
+    async build(s, x) {
+      if (s.change && !s.outcome) throw new Error("change is for an outcome metric: price moves are % changes");
+      // The page's two day fields swap when crossed.
+      const [lo, hi] = s.min_days <= s.max_days ? [s.min_days, s.max_days] : [s.max_days, s.min_days];
+      const settings = { minDays: lo, maxDays: hi, steps: s.lengths, grid: s.starts, minYears: s.min_years, distinct: s.distinct, showN: s.show_n, rankBy: s.rank_by, minAbsT: s.min_abs_t };
+      return onPage("seasonal-upcoming", () => ({ settings, lookaheadDays: s.lookahead_days, dirFilter: s.direction, metric: s.outcome ?? "close", change: s.change, bar: s.bars }))(s, x);
     },
   }),
 ];

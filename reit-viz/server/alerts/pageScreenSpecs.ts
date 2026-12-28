@@ -349,6 +349,44 @@ const earningsReactionScreen: ResearchRun = async (spec): Promise<ScreenBuilt> =
   };
 };
 
+// ── Event Lab › Performance › Seasonal Patterns, its Upcoming panel: the workbook's names in scope (none given = all of
+// them) scanned as the page scans them (lib/seasonalSettings seasonalScanOf / seasonalScanOnBars, the page's fetcher on
+// Performance's metric view; a name outside the workbook scanned on its own, as the page scans its scope's, by
+// lib/perfGroupRows), each side cut to the view's ranked top N (no column filters), and the panel's "Alert me"
+// (lib/seasonalUpcomingAlert) with its look-ahead and direction. Reopens the panel's controls and the metric; the scan
+// settings are the page's own (the panel's alert keeps none of them).
+const seasonalUpcomingScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [SS, SU, SA, SW, MV, PF, bm, PG] = await Promise.all([
+    import("@/lib/seasonalSettings"), import("@/lib/seasonalUpcomingDefaults"), import("@/lib/seasonalUpcomingAlert"), import("@/lib/seasonalWindows"),
+    import("@/lib/metricView"), import("@/lib/fetchSeasonalPatterns"), import("@shared/barMode"), import("@/lib/perfGroupRows"),
+  ]);
+  const settings = { ...SS.SEASONAL_SETTINGS_DEFAULTS, ...(spec.settings ?? {}) };
+  const bar = bm.parseBarMode(spec.bar);
+  const mv = MV.withBar(MV.metricView(typeof spec.metric === "string" ? spec.metric : "close", spec.change === "pct" || spec.change === "level" ? spec.change : undefined), bar);
+  const scan = SS.seasonalScanOnBars(SS.seasonalScanOf(settings), bar);
+  const { asked, inScope } = await scopeOf(spec);
+  const rows = ((await PF.fetchSeasonalPatterns(scan.minYears, scan.minDays, scan.maxDays, { steps: scan.steps, grid: scan.grid, top: scan.top, distinct: scan.distinct, ...mv.params })) as Array<{ ticker: string }>)
+    .filter((r) => inScope(String(r.ticker)));
+  const have = new Set(rows.map((r) => String(r.ticker)));
+  const outside = asked.filter((t) => !have.has(t));
+  if (outside.length) rows.push(...((await PG.loadPerfGroupRows("seasonal", outside.map((ticker) => ({ ticker, name: ticker })), { ...scan, ...mv.params })).rows as Array<{ ticker: string }>));
+  const view = { showN: settings.showN, rankBy: settings.rankBy, minAbsT: settings.minAbsT, bullFilters: {}, bearFilters: {} };
+  const visible = SW.visibleSeasonalRows(rows as never[], view);
+  const dir = SU.UPCOMING_DIRS.includes(spec.dirFilter) ? spec.dirFilter : SU.UPCOMING_DEFAULTS.dirFilter;
+  const panel = { ...SU.UPCOMING_DEFAULTS, lookaheadDays: Number(spec.lookaheadDays ?? SU.UPCOMING_DEFAULTS.lookaheadDays), dirFilter: dir, colFilters: {} };
+  const alert = SA.seasonalUpcomingScreenSpec(visible, scan, view, panel.lookaheadDays, panel.dirFilter, mv);
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: SA.seasonalUpcomingScreenName(mv, panel.dirFilter, panel.lookaheadDays), config: SA.seasonalUpcomingScreenConfig(panel, mv),
+    asked: {
+      scan: { min_days: scan.minDays, max_days: scan.maxDays, lengths: scan.steps, starts: scan.grid, min_years: scan.minYears, distinct: scan.distinct },
+      show_n: view.showN, rank_by: view.rankBy, min_abs_t: view.minAbsT, lookahead_days: panel.lookaheadDays, direction: panel.dirFilter,
+      outcome: mv.isPrice ? "price" : mv.metric, ...(mv.isPrice ? {} : { change: mv.mode }), bars: bar,
+    },
+    names: alert.spec.tickers.length, ...leftOut(asked, rows.map((r) => r.ticker)),
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
@@ -362,4 +400,5 @@ export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-corr-dislocation": dislocScreen,
   "research-screen-macro-regime-flip": regimeFlipScreen,
   "research-screen-earnings-reaction": earningsReactionScreen,
+  "research-screen-seasonal-upcoming": seasonalUpcomingScreen,
 };

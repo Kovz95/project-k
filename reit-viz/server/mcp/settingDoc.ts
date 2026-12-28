@@ -3,6 +3,7 @@
 import { z } from "zod";
 import { DISLOC_MODES } from "@/lib/correlationRuns";
 import { DRIVERS, REGIME_PRESETS, normalizeSpec as normalizeRegimeSpec, type DriverId, type RegimeSpec } from "@shared/macroRegimes";
+import { SEASONAL_GRIDS, SEASONAL_LIMITS as SL, type SeasonalGrid } from "@shared/seasonalScan";
 
 type Row = Record<string, any>;
 
@@ -33,6 +34,14 @@ export function regimeSpecOf(a: RegimeAsk): RegimeSpec {
   }).filter(([, v]) => v !== undefined));
   return normalizeRegimeSpec({ ...from, ...given });
 }
+
+/** Seasonal Patterns' scan settings within the page's fields' limits (shared/seasonalScan SEASONAL_LIMITS), as the
+ *  seasonality tool's course study and the Upcoming panel's nightly screen take them. */
+export const SEASONAL_SCAN_FIELDS = {
+  min_days: z.number().int().min(SL.minDays).max(SL.maxDays), max_days: z.number().int().min(SL.minDays).max(SL.maxDays),
+  lengths: z.number().int().min(1).max(SL.maxSteps), starts: z.enum(SEASONAL_GRIDS.map((g) => g.key) as [SeasonalGrid, ...SeasonalGrid[]]),
+  min_years: z.number().int().min(SL.minYears).max(SL.maxYears), distinct: z.boolean(),
+};
 
 /** The workbook's classification levels, as the pages' "within" and group settings take them. */
 export const CLASS_LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;
