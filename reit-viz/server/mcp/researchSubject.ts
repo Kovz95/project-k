@@ -17,7 +17,16 @@ export type Subject = { kind: "names" } | { kind: "pairs"; pairs: Pair[] } | { k
 /** One of them on a page: what it runs on there, in a line for research_pages (`limits`), and what a call asks for
  *  that doesn't go with it (bars, a setting): a reason, or nothing. `noPeriod`: the page doesn't apply its date
  *  range to the subject, and why; a period asked for is then refused, and the answer says there is none. */
-export interface SubjectRule<C> { limits: string; refuse(c: C, s: Row): string | undefined; noPeriod?: string }
+export interface SubjectRule<C> {
+  limits: string;
+  /** What doesn't go with the subject: `raw` is the settings as they were given, where a page's rule turns on
+   *  whether a setting was named at all. */
+  refuse(c: C, s: Row, raw?: Row): string | undefined;
+  noPeriod?: string;
+  /** The settings the page reads for the subject, where they aren't the ones given (a page that z-scores a pair's
+   *  own ratio whatever metric is picked). */
+  settle?(s: Row): Row;
+}
 /** Which of them a page's entry takes beside names each on their own. */
 export interface SubjectsTaken<C> { pairs?: SubjectRule<C>; basket?: SubjectRule<C> }
 
@@ -62,8 +71,11 @@ export async function readSubject<C>(k: Lends, a: SubjectArgs, page: string, tak
 }
 
 /** What doesn't go with the subject on this page (bars, a setting): a reason, or nothing. */
-export const subjectRefusal = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject, c: C, s: Row): string | undefined =>
-  (subject.kind === "names" ? undefined : taken?.[subject.kind]?.refuse(c, s));
+export const subjectRefusal = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject, c: C, s: Row, raw?: Row): string | undefined =>
+  (subject.kind === "names" ? undefined : taken?.[subject.kind]?.refuse(c, s, raw));
+/** The settings the page reads for the subject, to lay over the ones given: nothing for names, or where the rule settles none. */
+export const subjectSettled = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject, s: Row): Row =>
+  (subject.kind === "names" ? {} : taken?.[subject.kind]?.settle?.(s) ?? {});
 
 const ruleOf = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject) => (subject.kind === "names" ? undefined : taken?.[subject.kind]);
 /** A period asked for where the page applies none to the subject: a reason, or nothing. */

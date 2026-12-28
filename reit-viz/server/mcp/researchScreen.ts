@@ -66,7 +66,7 @@ import {
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
-import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
@@ -657,6 +657,8 @@ export const SCREENS: ScreenPage[] = [
       rev_lookback_days: "trading days the estimate's change is read over; revision only",
     },
     classified: false,
+    // The page's Frequency buttons for a list of names: its three, and the reading on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
     label: (s) => momScreenLabel(momCfgOf(s)),
     // pages/MomentumOptimizer.tsx "Alert me" getSpec (lib/screenAlertDefaults evalScreenSpec) with the page's
     // momScreenSettings: here the page's defaults with what was asked.
@@ -669,7 +671,7 @@ export const SCREENS: ScreenPage[] = [
       mode: s.mode, ...(s.mode === "revision" ? { rev_metric: s.rev_metric, rev_lookback_days: s.rev_lookback_days } : { lookback_days: s.lookback_days }),
       threshold_pct: s.threshold_pct, signal_side: s.signal_side,
     }),
-    notOffered: "pairs, a combined basket, a metric as the input series, and a percentile crossing read against its side (a row's Screen on the page): the page itself runs those",
+    notOffered: "hourly bars, a metric as the input series, and a percentile crossing read against its side (a row's Screen on the page): the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "z", kind: "zscore-signal",
@@ -697,6 +699,8 @@ export const SCREENS: ScreenPage[] = [
       frac_diff_d: "the fractional-difference order; transform fracdiff only",
     },
     classified: false,
+    // The page's Frequency buttons for a list of names: its three, and the z-score on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
     label: (s, c) => zScreenLabel({ transform: s.transform, frequency: c.frequency, metric: s.metric }, s.window, s.transform === "fracdiff" ? s.frac_diff_d : undefined, s.level, s.signal, s.signal_side),
     // pages/ZScoreOptimizer.tsx "Alert me" getSpec (evalScreenSpec) with the page's zScreenSettings.
     spec: (c, s, tickers) => evalScreenSpec({
@@ -707,7 +711,7 @@ export const SCREENS: ScreenPage[] = [
       firingMode: c.firingFilter, firingN: c.firingBars,
     }),
     asked: (s) => ({ metric: s.metric, transform: s.transform, window: s.window, level: s.level, signal: s.signal, signal_side: s.signal_side, ...(s.transform === "fracdiff" ? { frac_diff_d: s.frac_diff_d } : {}) }),
-    notOffered: "pairs and a combined basket: the page itself runs those",
+    notOffered: "hourly bars: the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "combo", kind: "combo-signal",
@@ -1665,8 +1669,9 @@ export function screenKit(k: Kit) {
     };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 300, ctx);
-    const noSubject = subjectRefusal(p.subjects, subject, c, s) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
+    Object.assign(s, subjectSettled(p.subjects, subject, s));
     const noAsk = p.refuseAsk?.(s, c, subjectCount(subject, names));
     if (noAsk) throw new Error(`${a.page}: ${noAsk}`);
     const book = subject.kind === "names" ? new Map((await workbook(k.api)).map((n) => [upper(n.ticker), n])) : new Map<string, { ticker: string; name?: string }>();

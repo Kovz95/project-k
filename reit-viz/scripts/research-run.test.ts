@@ -6524,3 +6524,258 @@ test("Z-Score and Momentum on a pair: the ratio inside the date range, in the Op
   }
   for (const file of ["client/src/lib/comboEngine.ts", "client/src/lib/comboEvaluate.ts"]) assert.match(fs.readFileSync(file, "utf8"), /const clipped = clipArraysByDateRange\(pairDates, dateRange, pairData\.prices, pairIndices\);/, file);
 });
+
+// ── Z-Score and Momentum widened (the plan's B5): the projected bars, pairs and the names as one basket ──
+import { subjectSettled as SETTLED } from "../server/mcp/researchSubject";
+
+test("Z-Score and Momentum on projected bars, on pairs and on the names as one basket: the reading of that series, each signal counted again", async () => {
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from), n = dates.length;
+  const priceOf = (t: string) => series[t].slice(from), metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from);
+  const ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1", names: Subject = { kind: "names" };
+  const three = ["AAA", "BBB", "T1"], five = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker }));
+  // Projected bars: a reading on each finished week's last bar, carried onto the days from that bar on. A week counts
+  // once no weekday is left in it.
+  const weekOf = (d: string) => Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7);
+  const ends: number[] = [];
+  for (let i = 0; i < n; i++) if (i === n - 1 || weekOf(dates[i + 1]) !== weekOf(dates[i])) ends.push(i);
+  if (weekOf(new Date().toISOString().slice(0, 10)) === weekOf(dates[n - 1]) && new Date(`${dates[n - 1]}T00:00:00Z`).getUTCDay() !== 5) ends.pop();
+  const carried = <T,>(weekly: T[], before: T): T[] => { const out: T[] = []; let k = -1; for (let a = 0; a < n; a++) { while (k + 1 < ends.length && ends[k + 1] <= a) k++; out.push(k >= 0 ? weekly[k] : before); } return out; };
+  const evalOf = (page: string) => {
+    const e = EVALUATE.find((x) => x.key === page)!, sc = SCREENS.find((x) => x.key === page)!;
+    return async (subject: Subject, ask: Record<string, any>, settings: Record<string, unknown>) => {
+      const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+      const s = sc.settings.parse(settings) as Record<string, any>;
+      // As the tool does: the side is the configuration's own, and a pair's or a basket's settings are the page's.
+      c.side = s.signal_side;
+      Object.assign(s, SETTLED(e.subjects, subject, s));
+      const list = subjectMetas(subject) ?? three.map((ticker) => ({ ticker, name: ticker }));
+      const data = await RESEARCH[e.kind]({ list, datePreset: c.period, settings: e.settings(c as never, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+      return { c, s, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+    };
+  };
+  const optOf = (page: string) => {
+    const op = OPT.find((x) => x.key === page)!;
+    return async (subject: Subject, frequency: string, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+      const s = op.settings.parse(settings) as Record<string, any>;
+      Object.assign(s, SETTLED(op.subjects, subject, s));
+      const spec = JSON.parse(JSON.stringify(op.spec({ frequency, period: "10y", target_return_pct: 5 }, s as never, subject)));
+      return { s, spec, rows: (await (RESEARCH[op.kind] as (x: any) => Promise<any>)({ ...spec, list: subjectMetas(subject) ?? list, datePreset: "10y", top: 30 })).rows as any[] };
+    };
+  };
+
+  // ── Z-Score. The z-score by its definition: the value against the mean and the population σ of the `window`
+  // values before it. Under −level is a long breakout, back over it a long reversion; the short side mirrors at +level.
+  const zOf = (xs: number[], w: number) => xs.map((v, i) => {
+    const sl = xs.slice(Math.max(0, i - w), i), m = sl.length;
+    if (m < 2) return null;
+    const mean = sl.reduce((p, q) => p + q, 0) / m, sd = Math.sqrt(Math.max(0, sl.reduce((p, q) => p + q * q, 0) / m - mean * mean));
+    return sd > 0 ? (v - mean) / sd : null;
+  });
+  const zFired = (z: (number | null)[], s: Record<string, any>) => {
+    const lo = -s.level, hi = s.level, brk = s.signal !== "reversion", rev = s.signal !== "breakout", out: number[] = [];
+    let prev: number | null = null;
+    for (let i = 0; i < z.length; i++) {
+      const cur = z[i];
+      if (cur == null) { prev = null; continue; }
+      if (prev != null && (s.signal_side === "long" ? (brk && prev >= lo && cur < lo) || (rev && prev < lo && cur >= lo) : (brk && prev <= hi && cur > hi) || (rev && prev > hi && cur <= hi))) out.push(i);
+      prev = cur;
+    }
+    return out;
+  };
+  // The metric on finished weeks, carried onto the days (the first days carry the first value).
+  const zProjected = (m: number[]) => carried(ends.map((i) => m[i]), m[0]);
+  const zEval = evalOf("z");
+  let zCounted = 0;
+  for (const [ask, settings] of [[{}, {}], [{ targetPct: 3 }, { signal: "reversion", level: 1.5, signal_side: "short" }], [{ minHold: 10 }, { signal: "both", window: 126, level: 1.5 }]] as [Record<string, any>, Record<string, any>][]) {
+    const what = JSON.stringify([ask, settings]);
+    // Projected bars, on the page's metric: the returns are the price's, on the days.
+    const w = await zEval(names, { ...ask, frequency: "weekly_on_daily" }, settings);
+    for (const t of three) {
+      assert.equal(w.row(t).bars, n, "daily bars");
+      holdRecord(w.row(t), recountRecord(priceOf(t), dates, zFired(zOf(zProjected(metricOf(t)), w.s.window), w.s), w.c.side, w.c.targetPct, w.c.minHold), `z W/D ${what} ${t}`);
+      zCounted += w.row(t).signals;
+    }
+    assert.notDeepEqual(w.row("AAA").record.map((x: any) => x.date), (await zEval(names, ask, settings)).row("AAA").record.map((x: any) => x.date), `z ${what}: other bars than the daily z-score's`);
+    // Pairs: the z-score of the ratio, whatever metric the page holds, and the ratio's own return.
+    const p = await zEval(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), ask, settings);
+    assert.equal(p.s.metric, "close", "settled on the price");
+    for (const label of ["AAA/BBB", "T1/SOLO"]) {
+      const [a, b] = label.split("/"), x = ratioOf(a, b);
+      assert.deepEqual([p.row(label).bars, p.row(label).from], [n, dates[0]]);
+      holdRecord(p.row(label), recountRecord(x, dates, zFired(zOf(x, p.s.window), p.s), p.c.side, p.c.targetPct, p.c.minHold), `z on a pair ${what} ${label}`);
+      zCounted += p.row(label).signals;
+    }
+    assert.equal(p.row("AAA/NEW").none, true, "a leg with too few days");
+    // A basket: the z-score of the index, daily and on projected bars.
+    const idx = indexOf(BASKET);
+    for (const [frequency, line] of [["daily", idx], ["weekly_on_daily", zProjected(idx)]] as [string, number[]][]) {
+      const b = await zEval(basketOf(...BASKET), { ...ask, frequency }, settings);
+      assert.deepEqual(b.rows.map((y) => y.ticker), [basketRow]);
+      holdRecord(b.row(basketRow), recountRecord(idx, dates, zFired(zOf(line, b.s.window), b.s), b.c.side, b.c.targetPct, b.c.minHold), `z on a basket ${frequency} ${what}`);
+      zCounted += b.row(basketRow).signals;
+    }
+  }
+  assert.ok(zCounted >= 150, `${zCounted} z-score signals counted again`);
+  // The Screen on projected bars: the last signal on the side read, within the window.
+  let zScreened = 0;
+  for (const [settings, within] of [[{}, 120], [{ signal: "both", level: 1.5 }, 60], [{ signal: "reversion", signal_side: "short", window: 126 }, 250]] as [Record<string, any>, number][]) {
+    const { hits, spec } = await screenHits("z", { frequency: "weekly_on_daily", firingBars: within }, settings, five), s = SCREENS.find((x) => x.key === "z")!.settings.parse(settings) as Record<string, any>;
+    const want = five.map((x) => ({ t: x.ticker, last: zFired(zOf(zProjected(metricOf(x.ticker)), s.window), s).at(-1) })).filter((x) => x.last != null && n - 1 - x.last <= within);
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}`).sort(), want.map((x) => `${x.t}|${dates[x.last!]}`).sort(), `z screen W/D ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.settings.frequency, spec.settings.freqKey], ["weekly_on_daily", "daily"]);
+    zScreened += hits.length;
+  }
+  assert.ok(zScreened >= 3, `${zScreened} names firing on projected bars`);
+  // Optimize: each window's buys (the z-score going under the buy level) and sells (over the sell level).
+  const zOpt = optOf("z");
+  const holdWindows = (row: any, line: number[], what: string) => {
+    let sides = 0;
+    for (const w of row.configs as any[]) {
+      const z = zOf(line, w.window);
+      let buys = 0, sells = 0;
+      for (let i = 1; i < z.length; i++) { const p = z[i - 1], cur = z[i]; if (p == null || cur == null) continue; if (p >= -2 && cur < -2) buys++; if (p <= 2 && cur > 2) sells++; }
+      assert.deepEqual(w.sides.map((x: any) => [x.side, x.signals]), [["buy_breakout", buys], ["sell_breakout", sells]], `${what} window ${w.window}`);
+      sides += 2;
+    }
+    assert.ok(sides >= 10, `${what}: ${sides} sides counted again`);
+  };
+  const zw = await zOpt(names, "weekly_on_daily", {}, three.map((ticker) => ({ ticker, name: ticker })));
+  assert.deepEqual([zw.spec.settings.frequency, zw.spec.settings.freqKey, zw.spec.settings.mode, "combinedBasket" in zw.spec], ["weekly_on_daily", "daily", "basket", false]);
+  for (const t of three) { const row = zw.rows.find((r) => r.ticker === t); assert.equal(row.bars, n); holdWindows(row, zProjected(metricOf(t)), `z sweep W/D ${t}`); }
+  const zp = await zOpt(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), "daily", {});
+  assert.deepEqual([zp.spec.settings.mode, zp.spec.settings.selectedMetric, "combinedBasket" in zp.spec, zp.rows.map((r) => [r.ticker, !!r.none, r.bars ?? null])], ["pairCombo", "close", false, [["AAA/BBB", false, n], ["T1/SOLO", false, n], ["AAA/NEW", true, null]]]);
+  holdWindows(zp.rows[0], ratioOf("AAA", "BBB"), "z sweep on a pair");
+  holdWindows(zp.rows[1], ratioOf("T1", "SOLO"), "z sweep on another pair");
+  for (const frequency of ["daily", "weekly_on_daily"]) {
+    const zb = await zOpt(basketOf(...BASKET), frequency, {});
+    assert.deepEqual([zb.spec.settings.mode, zb.spec.combinedBasket, zb.rows.map((r) => r.ticker)], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [basketRow]]);
+    holdWindows(zb.rows[0], frequency === "daily" ? indexOf(BASKET) : zProjected(indexOf(BASKET)), `z sweep on a basket ${frequency}`);
+  }
+  assert.equal((await zOpt(basketOf("NEW", "NEW2"), "daily", {})).rows[0].none, true, "a basket with under a year of bars");
+  // The week still forming is in no reading: a collapse on the newest bar isn't one until its week is finished
+  // (on a day whose week is finished the two are the same, and this holds either way).
+  series.ZFORM = series.AAA.map((v, i) => (i === series.AAA.length - 1 ? v * 0.5 : v));
+  try {
+    const zf = await zOpt(names, "weekly_on_daily", { metric: "close" }, [{ ticker: "ZFORM", name: "ZFORM" }]);
+    assert.equal(zf.rows[0].bars, n);
+    holdWindows(zf.rows[0], zProjected(priceOf("ZFORM")), "z sweep W/D, a collapse on the newest bar");
+  } finally { delete series.ZFORM; }
+
+  // ── Momentum. The return over the look-back; on projected bars the return over the look-back's weeks, carried
+  // onto the days. Up through the level is the long side, down the short. The percentile is the share of the last
+  // year's readings below today's.
+  const retOf = (c: number[], L: number): (number | null)[] => c.map((v, i) => (i >= L && c[i - L] > 0 ? (v - c[i - L]) / c[i - L] : null));
+  const retProjected = (c: number[], L: number) => carried(retOf(ends.map((i) => c[i]), Math.max(1, Math.round(L / 5))), null);
+  const pctOf = (mom: (number | null)[]) => mom.map((cur, i) => {
+    const win = mom.slice(Math.max(0, i - 251), i + 1).filter((v): v is number => v != null);
+    return cur == null || win.length < 10 ? null : win.filter((v) => v < cur).length / win.length;
+  });
+  const crossed = (vals: (number | null)[], start: number, level: number, side: string) => {
+    const out: number[] = [];
+    let prevAbove: boolean | null = null;
+    for (let i = start; i < vals.length; i++) {
+      const v = vals[i];
+      if (v == null) { prevAbove = null; continue; }
+      const above = v >= level;
+      if (prevAbove !== null && (side === "long" ? !prevAbove && above : prevAbove && !above)) out.push(i);
+      prevAbove = above;
+    }
+    return out;
+  };
+  const momFired = (c: number[], s: Record<string, any>, projected = false) => {
+    const mom = projected ? retProjected(c, s.lookback_days) : retOf(c, s.lookback_days);
+    return s.mode === "percentile" ? crossed(pctOf(mom), s.lookback_days + 252, s.threshold_pct / 100, s.signal_side) : crossed(mom, s.lookback_days, s.threshold_pct / 100, s.signal_side);
+  };
+  const mEval = evalOf("momentum");
+  let mCounted = 0;
+  for (const [ask, settings] of [[{}, {}], [{ targetPct: 3 }, { lookback_days: 21, threshold_pct: 0, signal_side: "short" }], [{ minHold: 10 }, { mode: "percentile", threshold_pct: 80 }]] as [Record<string, any>, Record<string, any>][]) {
+    const what = JSON.stringify([ask, settings]);
+    const w = await mEval(names, { ...ask, frequency: "weekly_on_daily" }, settings);
+    for (const t of three) {
+      assert.equal(w.row(t).bars, n, "daily bars");
+      holdRecord(w.row(t), recountRecord(priceOf(t), dates, momFired(priceOf(t), w.s, true), w.c.side, w.c.targetPct, w.c.minHold), `momentum W/D ${what} ${t}`);
+      mCounted += w.row(t).signals;
+    }
+    const p = await mEval(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), ask, settings);
+    for (const label of ["AAA/BBB", "T1/SOLO"]) {
+      const [a, b] = label.split("/"), x = ratioOf(a, b);
+      assert.deepEqual([p.row(label).bars, p.row(label).from], [n, dates[0]]);
+      holdRecord(p.row(label), recountRecord(x, dates, momFired(x, p.s), p.c.side, p.c.targetPct, p.c.minHold), `momentum on a pair ${what} ${label}`);
+      mCounted += p.row(label).signals;
+    }
+    assert.equal(p.row("AAA/NEW").none, true, "a leg with under a year of days");
+    const idx = indexOf(BASKET);
+    for (const frequency of ["daily", "weekly_on_daily"]) {
+      const b = await mEval(basketOf(...BASKET), { ...ask, frequency }, settings);
+      assert.deepEqual(b.rows.map((y) => y.ticker), [basketRow]);
+      holdRecord(b.row(basketRow), recountRecord(idx, dates, momFired(idx, b.s, frequency !== "daily"), b.c.side, b.c.targetPct, b.c.minHold), `momentum on a basket ${frequency} ${what}`);
+      mCounted += b.row(basketRow).signals;
+    }
+  }
+  assert.ok(mCounted >= 150, `${mCounted} momentum signals counted again`);
+  let mScreened = 0;
+  for (const [settings, within] of [[{}, 60], [{ lookback_days: 21, threshold_pct: 0, signal_side: "short" }, 15], [{ mode: "percentile", threshold_pct: 80 }, 120]] as [Record<string, any>, number][]) {
+    const { hits, spec } = await screenHits("momentum", { frequency: "weekly_on_daily", firingBars: within }, settings, five), s = SCREENS.find((x) => x.key === "momentum")!.settings.parse(settings) as Record<string, any>;
+    const want = five.map((x) => ({ t: x.ticker, last: momFired(priceOf(x.ticker), s, true).at(-1) })).filter((x) => x.last != null && n - 1 - x.last <= within);
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}`).sort(), want.map((x) => `${x.t}|${dates[x.last!]}`).sort(), `momentum screen W/D ${JSON.stringify(settings)}`);
+    assert.deepEqual([spec.settings.frequency, spec.settings.freqKey], ["weekly_on_daily", "daily"]);
+    mScreened += hits.length;
+  }
+  assert.ok(mScreened >= 3, `${mScreened} names firing on projected bars`);
+  // Optimize without an estimate (a pair and a basket have none): a bar is in the top or the bottom share of its
+  // own year's readings, and a signal is the class changing. Counted from the look-back and a year on.
+  const classes = (mom: (number | null)[], L: number, share: number) => {
+    const pct = pctOf(mom), count: Record<string, number> = { momentum_buy: 0, reversal_buy: 0 };
+    let prev: string | null = null;
+    for (let i = L + 252; i < mom.length; i++) {
+      if (mom[i] == null || pct[i] == null) continue;
+      const cls = pct[i]! <= share ? "reversal_buy" : pct[i]! >= 1 - share ? "momentum_buy" : null;
+      if (cls && cls !== prev) count[cls]++;
+      if (cls) prev = cls;
+    }
+    return count;
+  };
+  const holdClasses = (row: any, c: number[], projected: boolean, share: number, what: string) => {
+    assert.deepEqual([row.swept, row.revisions, row.configs.length], [4, false, 4], `${what}: one configuration a look-back, no estimate read`);
+    for (const cfg of row.configs as any[]) {
+      const L = cfg.config.lookback, want = classes(projected ? retProjected(c, L) : retOf(c, L), L, share);
+      assert.deepEqual(Object.fromEntries(cfg.sides.map((x: any) => [x.side, x.signals])), { momentum_buy: want.momentum_buy, momentum_sell: 0, reversal_buy: want.reversal_buy, reversal_sell: 0, oversold_quality: 0, value_trap: 0 }, `${what} look-back ${L}`);
+    }
+    return row.configs.reduce((sum: number, cfg: any) => sum + cfg.sides.reduce((m: number, x: any) => m + x.signals, 0), 0) as number;
+  };
+  const mOpt = optOf("momentum");
+  let entered = 0;
+  for (const share of [0.2, 0.1]) {
+    const mw = await mOpt(names, "weekly_on_daily", { revision_metric: "No Such Estimate", momentum_share: share }, three.map((ticker) => ({ ticker, name: ticker })));
+    assert.deepEqual([mw.spec.settings.frequency, mw.spec.settings.freqKey, mw.spec.settings.runMode], ["weekly_on_daily", "daily", "basket"]);
+    for (const t of three) { const row = mw.rows.find((r) => r.ticker === t); assert.equal(row.bars, n); entered += holdClasses(row, priceOf(t), true, share, `momentum sweep W/D ${t} share ${share}`); }
+    const mp = await mOpt(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), "daily", { momentum_share: share });
+    assert.deepEqual([mp.spec.settings.runMode, "combinedBasket" in mp.spec, mp.rows.map((r) => [r.ticker, !!r.none, r.bars ?? null])], ["pairCombo", false, [["AAA/BBB", false, n], ["T1/SOLO", false, n], ["AAA/NEW", true, null]]]);
+    entered += holdClasses(mp.rows[0], ratioOf("AAA", "BBB"), false, share, `momentum sweep on a pair share ${share}`) + holdClasses(mp.rows[1], ratioOf("T1", "SOLO"), false, share, `momentum sweep on another pair share ${share}`);
+    for (const frequency of ["daily", "weekly_on_daily"]) {
+      const mb = await mOpt(basketOf(...BASKET), frequency, { momentum_share: share });
+      assert.deepEqual([mb.spec.settings.runMode, mb.spec.combinedBasket, mb.rows.map((r) => r.ticker)], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [basketRow]]);
+      entered += holdClasses(mb.rows[0], indexOf(BASKET), frequency !== "daily", share, `momentum sweep on a basket ${frequency} share ${share}`);
+    }
+  }
+  assert.ok(entered >= 300, `${entered} class entries counted again`);
+  // With the estimate a name's projected run reads its revisions too: every look-back against every revision look-back.
+  const full = (await mOpt(names, "weekly_on_daily", {}, [{ ticker: "AAA", name: "AAA" }])).rows[0];
+  assert.deepEqual([full.swept, full.revisions], [12, true]);
+
+  // The pages' own rules: a pair runs on daily bars, anything else on the page's five; the screen needs single names.
+  for (const [file, m] of [["client/src/pages/ZScoreOptimizer.tsx", "mode"], ["client/src/pages/MomentumOptimizer.tsx", "runMode"]]) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.ok(src.includes(`${m} === "pair" || ${m} === "pairCombo" ? ["daily"] : undefined);`), `${file}: the Frequency rule`);
+    assert.ok(src.includes(`if (${m} === "basket" && basketMode === "stocks") return basketTickers.length ? { tickers: basketTickers`) && src.includes("Screen needs a single-ticker scope"), `${file}: the Screen's scope`);
+  }
+  for (const page of ["z", "momentum"]) {
+    const op = OPT.find((x) => x.key === page)!, sc = SCREENS.find((x) => x.key === page)!, e = EVALUATE.find((x) => x.key === page)!;
+    assert.deepEqual([op.frequencies, sc.frequencies, Object.keys(op.subjects ?? {}), sc.subjects, Object.keys(e.subjects ?? {})],
+      [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["pairs", "basket"], undefined, ["pairs", "basket"]], page);
+    assert.equal(op.subjects!.basket!.refuse({ frequency: "weekly_on_daily" } as never, {}), undefined, "a basket on any of the page's bars");
+  }
+});

@@ -6979,8 +6979,8 @@ test("research_optimize, MA Cross's other signals: three averages, a stack, a co
     }
     // A page whose run doesn't take them yet says which page does; a page without that frequency at all says what it offers.
     const refused = async (page: string, frequency: string) => { const r = await c.callTool({ name: "research_optimize", arguments: { page, tickers: ["AAA", "BBB", "CCC"], frequency } }) as { content: { text: string }[]; isError?: boolean }; return r.isError ? r.content[0].text : ""; };
-    assert.match(await refused("harsi", "weekly_on_daily"), /harsi doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on macross, rsi, oscillators, roc\)/);
-    assert.match(await refused("tva", "monthly_on_daily"), /tva doesn't take monthly_on_daily here: daily, weekly, monthly \(the projected bars run on macross, rsi, oscillators, roc\)/);
+    assert.match(await refused("harsi", "weekly_on_daily"), /harsi doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on /);
+    assert.match(await refused("tva", "monthly_on_daily"), /tva doesn't take monthly_on_daily here: daily, weekly, monthly \(the projected bars run on /);
     assert.match(await refused("pca", "weekly_on_daily"), /pca has no weekly_on_daily frequency: the page offers daily and weekly/);
   } finally { site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
   // research_pages: every signal, each setting with the page's default and what reads it, and what stays the page's.
@@ -8325,8 +8325,8 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
     [{ metric: "P/E" }, /macross's settings: metric: no workbook name carries "P\/E" \(list_metrics gives the exact names\)/], [{ frequency: "quarterly" }, /macross has no quarterly frequency: the page offers daily and weekly and monthly and weekly_on_daily and monthly_on_daily/]] as [Record<string, unknown>, RegExp][]) assert.match((await call("macross", args)).error ?? "", why, JSON.stringify(args));
   assert.equal(site.tryPosts.length, tries);
   // A page whose screen doesn't take the projected bars yet says which does.
-  assert.match((await call("tva", { frequency: "weekly_on_daily" })).error ?? "", /tva doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on rsi, oscillators, roc, macross\)/);
-  assert.match((await call("gapfill", { frequency: "monthly_on_daily" })).error ?? "", /gapfill doesn't take monthly_on_daily here: daily, weekly \(the projected bars run on rsi, oscillators, roc, macross\)/);
+  assert.match((await call("tva", { frequency: "weekly_on_daily" })).error ?? "", /tva doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on /);
+  assert.match((await call("gapfill", { frequency: "monthly_on_daily" })).error ?? "", /gapfill doesn't take monthly_on_daily here: daily, weekly \(the projected bars run on /);
 
   // ── Gap Fill: the names and the scan's settings; its own date presets; daily or weekly.
   const gap = (await call("gapfill", {})).data;
@@ -9201,7 +9201,7 @@ test("research_evaluate, MA Cross and Dual MA: MA Cross on its Screen's configur
       [{ page: "macross", side: "long", settings: { signal_side: "short" } }, /macross reads one side/], [{ page: "macross", min_hold_bars: 2, settings: { min_hold_bars: 4 } }, /macross has one wait/],
       [{ page: "macross", settings: { signal: "ma_stack", fast: 20 } }, /macross's settings: fast: not read by ma_stack/], [{ page: "macross", settings: { signal: "combo", leg_a: "Px > Px" } }, /macross's settings: leg_a: write a leg as the page does/],
       [{ page: "macross", settings: { signal: "indicator_cross", with_price: true } }, /with_price: not read by indicator_cross/],
-      [{ page: "macross", settings: { metric: "P/E" } }, /macross's settings: metric: no workbook name carries "P\/E"/], [{ page: "tva", frequency: "weekly_on_daily" }, /tva doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on rsi, oscillators, roc, macross\)/],
+      [{ page: "macross", settings: { metric: "P/E" } }, /macross's settings: metric: no workbook name carries "P\/E"/], [{ page: "tva", frequency: "weekly_on_daily" }, /tva doesn't take weekly_on_daily here: daily, weekly, monthly \(the projected bars run on /],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
@@ -9310,9 +9310,9 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
       [{ page: "macross", tickers: ["AAA", "BBB"], as_basket: true, settings: { basis: "relative" } }, /a basket runs on its own returns: basis relative reads a name's workbook peers, and a basket has none/],
       [{ page: "macross", tickers: ["AAA", "aaa"], as_basket: true }, /a basket needs two names at least/],
       [{ page: "macross", as_basket: true }, /give tickers or a saved list, one of the two/],
-      [{ page: "tva", pairs: ["AAA/BBB"] }, /tva doesn't take pairs here: names each on their own \(pairs run on macross, rsi, oscillators, roc, slowstoch, harsi\)/],
-      [{ page: "tva", tickers: ["AAA", "BBB"], as_basket: true }, /tva doesn't take the names as one basket here: names each on their own \(a basket runs on macross, rsi, oscillators, roc, slowstoch, harsi\)/],
-      [{ page: "z", pairs: ["AAA/BBB"] }, /z doesn't take pairs here/],
+      [{ page: "tva", pairs: ["AAA/BBB"] }, /tva doesn't take pairs here: names each on their own \(pairs run on /],
+      [{ page: "tva", tickers: ["AAA", "BBB"], as_basket: true }, /tva doesn't take the names as one basket here: names each on their own \(a basket runs on /],
+      [{ page: "dualma", pairs: ["AAA/BBB"] }, /dualma doesn't take pairs here/],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args).slice(0, 120));
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
@@ -9332,7 +9332,7 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
       [{ page: "macross", pairs: ["AAA/BBB"], frequency: "monthly" }, /macross: pairs run on daily bars/], [{ page: "macross", pairs: ["AAA/BBB"], settings: { metric: "Dividend Yield" } }, /pairs run on the price: no metric with them/],
       [{ page: "macross", tickers: ["AAA", "BBB"], as_basket: true, settings: { metric: "Dividend Yield" } }, /a basket runs on the price: no metric with it/], [{ page: "macross", pairs: ["AAA-BBB"] }, /"AAA-BBB" isn't a pair/],
       [{ page: "macross", pairs: Array.from({ length: 301 }, (_, i) => `AAA/P${i}`) }, /at most 300 pairs a call \(got 301\): use start_job for up to 3000/],
-      [{ page: "tva", pairs: ["AAA/BBB"] }, /tva doesn't take pairs here: names each on their own \(pairs run on rsi, oscillators, slowstoch, roc, harsi, macross\)/], [{ page: "gapfill", tickers: ["AAA", "BBB"], as_basket: true }, /gapfill doesn't take the names as one basket here: names each on their own \(a basket runs on rsi, oscillators, slowstoch, roc, harsi, macross\)/],
+      [{ page: "tva", pairs: ["AAA/BBB"] }, /tva doesn't take pairs here: names each on their own \(pairs run on /], [{ page: "gapfill", tickers: ["AAA", "BBB"], as_basket: true }, /gapfill doesn't take the names as one basket here: names each on their own \(a basket runs on /],
     ] as [Record<string, unknown>, RegExp][]) {
       assert.match((await run("research_screen", args)).error ?? "", why, JSON.stringify(args).slice(0, 120));
       // The save reads what was asked the same way: the same refusal, and nothing saved.
@@ -9413,7 +9413,7 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
       [{ page: "macross", tickers: ["AAA", "BBB"], as_basket: true, settings: { metric: "Dividend Yield" } }, /a basket runs on the price: no metric with it/],
       [{ page: "macross", pairs: Array.from({ length: 21 }, (_, i) => `AAA/P${i}`) }, /at most 20 pairs a call \(got 21\): use start_job for up to 200/],
       [{ page: "macross", pairs: ["AAA/BBB"], tickers: ["AAA"] }, /pairs go alone/],
-      [{ page: "dualma", pairs: ["AAA/BBB"] }, /dualma doesn't take pairs here: names each on their own \(pairs run on rsi, slowstoch, oscillators, roc, harsi, macross\)/], [{ page: "tva", tickers: ["AAA", "BBB"], as_basket: true }, /tva doesn't take the names as one basket here: names each on their own \(a basket runs on rsi, slowstoch, roc, harsi, macross\)/],
+      [{ page: "dualma", pairs: ["AAA/BBB"] }, /dualma doesn't take pairs here: names each on their own \(pairs run on /], [{ page: "tva", tickers: ["AAA", "BBB"], as_basket: true }, /tva doesn't take the names as one basket here: names each on their own \(a basket runs on /],
       [{ page: "universal", pairs: ["AAA/BBB"] }, /universal doesn't take pairs here/], [{ page: "fib", tickers: ["AAA", "BBB"], as_basket: true }, /fib doesn't take the names as one basket here/],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_evaluate", args)).error ?? "", why, JSON.stringify(args).slice(0, 120));
     assert.equal(site.tryPosts.length, evaluated);
@@ -9430,7 +9430,7 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
   // One reading of the arguments for the four tools.
   for (const file of ["researchTools", "researchScreen", "researchEvaluate"]) {
     const text = fs.readFileSync(`server/mcp/${file}.ts`, "utf8");
-    for (const uses of ["...SUBJECT_IN,", "await readSubject(k, a, a.page, p.subjects, TAKERS,", "subjectRefusal(p.subjects, subject, c, s)", "subjectMetas(subject) ??", "...subjectNote(subject)"]) assert.ok(text.includes(uses), `${file}: ${uses}`);
+    for (const uses of ["...SUBJECT_IN,", "await readSubject(k, a, a.page, p.subjects, TAKERS,", "subjectRefusal(p.subjects, subject, c, s, a.settings)", "Object.assign(s, subjectSettled(p.subjects, subject, s));", "subjectMetas(subject) ??", "...subjectNote(subject)"]) assert.ok(text.includes(uses), `${file}: ${uses}`);
   }
 
   // How many series a run reads, what the answer says back, and which pages of a registry take each.
@@ -9442,7 +9442,21 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
 
   // research_pages: which pages take them, and on a page what each runs on.
   const pages = JSON.parse(((await c.callTool({ name: "research_pages", arguments: {} })) as { content: { text: string }[] }).content[0].text);
-  assert.deepEqual([pages.pairs_run_on, pages.baskets_run_on], [["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi"], ["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi"]]);
+  // The pages each run names are the registries' own: the ones whose entry takes the subject, or lists the projected bars.
+  const takersOf = (reg: readonly { key: string; subjects?: { pairs?: unknown; basket?: unknown } }[], kind: "pairs" | "basket") => reg.filter((x) => x.subjects?.[kind]).map((x) => x.key);
+  assert.deepEqual([pages.pairs_run_on, pages.baskets_run_on], [takersOf(OPTIMIZE, "pairs"), takersOf(OPTIMIZE, "basket")]);
+  assert.deepEqual([takersOf(OPTIMIZE, "pairs"), takersOf(OPTIMIZE, "basket")], [["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi", "z", "momentum"], ["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi", "z", "momentum"]]);
+  assert.deepEqual([takersOf(SCREENS, "pairs"), takersOf(SCREENS, "basket")], [["rsi", "oscillators", "slowstoch", "roc", "harsi", "macross"], ["rsi", "oscillators", "slowstoch", "roc", "harsi", "macross"]], "the Z-Score and Momentum screens take names alone, as the pages' do");
+  assert.deepEqual([takersOf(EVALUATE, "pairs"), takersOf(EVALUATE, "basket")], [["rsi", "slowstoch", "oscillators", "roc", "harsi", "z", "momentum", "macross"], ["rsi", "slowstoch", "roc", "harsi", "z", "momentum", "macross"]]);
+  for (const [tool, reg] of [["research_optimize", OPTIMIZE], ["research_screen", SCREENS], ["research_evaluate", EVALUATE]] as const) {
+    const said = async (args: Record<string, unknown>) => ((await c.callTool({ name: tool, arguments: { page: "tva", ...args } })) as { content: { text: string }[] }).content[0].text;
+    assert.ok((await said({ pairs: ["AAA/BBB"] })).includes(`(pairs run on ${takersOf(reg, "pairs").join(", ")})`), `${tool}: the pages that take pairs`);
+    assert.ok((await said({ tickers: ["AAA", "BBB"], as_basket: true })).includes(`(a basket runs on ${takersOf(reg, "basket").join(", ")})`), `${tool}: the pages that take a basket`);
+  }
+  const projected = (reg: readonly { key: string; frequencies?: readonly string[] }[]) => reg.filter((x) => x.frequencies?.includes("weekly_on_daily")).map((x) => x.key);
+  assert.deepEqual([projected(OPTIMIZE), projected(SCREENS)], [["macross", "rsi", "oscillators", "roc", "z", "momentum"], ["rsi", "oscillators", "roc", "momentum", "z", "macross"]]);
+  for (const [tool, list] of [["research_optimize", projected(OPTIMIZE)], ["research_screen", projected(SCREENS)]] as const)
+    assert.ok(((await c.callTool({ name: tool, arguments: { page: "tva", tickers: ["AAA"], frequency: "weekly_on_daily" } })) as { content: { text: string }[] }).content[0].text.includes(`(the projected bars run on ${list.join(", ")})`), `${tool}: the pages with projected bars`);
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "macross" } })) as { content: { text: string }[] }).content[0].text);
   for (const verb of ["optimize", "screen", "evaluate"]) {
     assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], verb);
@@ -9578,7 +9592,7 @@ test("research tools, Oscillators widened: a metric, projected bars, pairs and (
       [{ page: "oscillators", tickers: ["AAA"], settings: { metric: "P/E" } }, /oscillators's settings: metric: no workbook name carries "P\/E"/], [{ page: "oscillators", pairs: ["AAA/BBB"], frequency: "weekly" }, /oscillators: pairs run on daily bars/],
       [{ page: "oscillators", pairs: ["AAA/BBB"], settings: { metric: "Dividend Yield" } }, /pairs run on the price: no metric with them/],
       // The page's Evaluate has no combined basket: said, with the pages that do.
-      [{ page: "oscillators", tickers: ["AAA", "BBB"], as_basket: true }, /oscillators doesn't take the names as one basket here: names each on their own \(a basket runs on rsi, slowstoch, roc, harsi, macross\)/],
+      [{ page: "oscillators", tickers: ["AAA", "BBB"], as_basket: true }, /oscillators doesn't take the names as one basket here: names each on their own \(a basket runs on /],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_evaluate", args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, evaluated);
   } finally { delete site.tryData["research-oscillators"]; delete site.tryData["research-oscillators-evaluate"]; site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
@@ -9599,6 +9613,140 @@ test("research tools, Oscillators widened: a metric, projected bars, pairs and (
     assert.ok(!/metric as the input|(^|, )pairs,|W\/D/.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
     assert.match(pg[verb].not_offered, verb === "evaluate" ? /^hourly bars, a combined basket \(the page's Evaluate has none\), weekly or monthly bars on pairs/ : /^hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs/);
   }
+  await c.close();
+});
+
+test("research tools, Z-Score and Momentum widened: the projected bars on every run, pairs and the names as one basket on Optimize and Evaluate", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const pairRow = (label: string) => ({ ticker: label, name: label, pairA: label.split("/")[0], pairB: label.split("/")[1] });
+  const evalRow = (ticker: string) => ({ ticker, bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 });
+  const Z = ZSCORE_DEFAULTS, M = MOMENTUM_DEFAULTS;
+  // Each page's own words: its mode key, and its state for each run.
+  const PAGES = [{
+    page: "z", opt: "research-zscore", screen: "zscore-signal", evaluate: "research-zscore-evaluate", modeKey: "mode",
+    optSettings: (mode: string, frequency = "daily", metric: string = Z.selectedMetric) => ({ mode, pairTickerA: "", pairTickerB: "", selectedMetric: metric, freqKey: frequency === "weekly" || frequency === "monthly" ? frequency : "daily", frequency,
+      buyThreshold: Z.buyThreshold, sellThreshold: Z.sellThreshold, targetReturn: Z.targetReturn, band: null, signalType: Z.signalType, transform: Z.transform }),
+    evalState: (frequency = "daily", metric: string = Z.selectedMetric) => ({ selectedMetric: metric, frequency, freqKey: "daily", transform: "none", evalFracDiffD: 0.4, evalSignalType: "breakout", evalWindow: 63, evalThreshold: 2, evalSide: "long", targetReturn: 0.05, evalHold: 0 }),
+    optRow: (ticker: string) => ({ ticker, swept: 10, bestScore: 47, bestWindow: 189, bars: 2515, from: "2016-12-27", to: "2026-12-24", configs: [] }),
+    // On a pair or a basket the page reads the ratio or the index itself: the run and the answer say the price.
+    settled: "close" as string | null,
+  }, {
+    page: "momentum", opt: "research-momentum", screen: "momentum-signal", evaluate: "research-momentum-evaluate", modeKey: "runMode",
+    optSettings: (runMode: string, frequency = "daily") => ({ runMode, pairTickerA: "", pairTickerB: "", inputSelection: M.inputSelection, frequency, freqKey: frequency === "weekly" || frequency === "monthly" ? frequency : "daily",
+      selectedRevMetric: M.selectedRevMetric, rollAdj: true, momThreshold: M.momThreshold, revThreshold: M.revThreshold, returnMode: M.returnMode, bandMin: M.bandMin, bandMax: M.bandMax, targetReturn: M.targetReturn, minHold: M.minHold }),
+    evalState: (frequency = "daily") => ({ frequency, freqKey: "daily", rollAdj: true, signalMode: "momentum", momentumLookback: 63, evalThreshold: 0.05, evalRevLookback: 63, evalRevMetric: "FFO FY2", evalSide: "long", targetReturn: 0.05, minHold: M.minHold }),
+    optRow: (ticker: string) => ({ ticker, swept: 4, bestScore: 55, bestCategory: "Momentum Long", revisions: false, bars: 2515, from: "2016-12-27", to: "2026-12-24", now: { config: "Mom 1M × Rev 63d (FFO FY2)", signal: "None" }, configs: [] }),
+    settled: null as string | null,
+  }];
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  for (const P of PAGES) {
+    const { page } = P;
+    try {
+      // ── research_optimize. The projected bars as the page's frequency; pairs are the page's Pair Combo rows, a basket its "combined".
+      site.tryData[P.opt] = { asked: 1, rows: [P.optRow("AAA")] };
+      for (const frequency of ["weekly_on_daily", "monthly_on_daily", "weekly"]) {
+        const got = (await run("research_optimize", { page, tickers: ["AAA"], frequency })).data;
+        assert.deepEqual([last().screenId, last().spec.settings, "combinedBasket" in last().spec, got.asked.frequency], [P.opt, P.optSettings("basket", frequency), false, frequency], `${page} ${frequency}`);
+      }
+      site.tryData[P.opt] = { asked: 2, rows: [P.optRow("AAA/BBB"), { ticker: "CCC/GLOB", none: true }] };
+      const opx = (await run("research_optimize", { page, pairs: ["aaa/bbb", "CCC/GLOB"], period: "3y" })).data;
+      assert.deepEqual([last().spec.list, last().spec.settings, last().spec.datePreset, "combinedBasket" in last().spec, opx.asked.pairs, opx.asked.period, opx.too_little_history],
+        [[pairRow("AAA/BBB"), pairRow("CCC/GLOB")], P.settled ? P.optSettings("pairCombo", "daily", P.settled) : P.optSettings("pairCombo"), "3y", false, 2, "3y", ["CCC/GLOB"]], page);
+      assert.match(opx.read_on, /the price of A over the price of B/);
+      if (P.settled) assert.equal(opx.asked.metric, P.settled, "the answer says what was read: the ratio itself");
+      site.tryData[P.opt] = { asked: 1, rows: [P.optRow("BASKET:AAA+BBB+CCC")] };
+      const ob = (await run("research_optimize", { page, tickers: ["AAA", "BBB", "CCC"], as_basket: true, frequency: "weekly_on_daily" })).data;
+      assert.deepEqual([last().spec.list, last().spec.combinedBasket, last().spec.settings, ob.asked.as_basket, ob.asked.frequency, ob.rows.map((r: { ticker: string }) => r.ticker)],
+        [[{ ticker: "BASKET:AAA+BBB+CCC", name: "BASKET:AAA+BBB+CCC" }], { name: "AAA+BBB+CCC", tickers: ["AAA", "BBB", "CCC"] }, P.settled ? P.optSettings("basket", "weekly_on_daily", P.settled) : P.optSettings("basket", "weekly_on_daily"), true, "weekly_on_daily", ["BASKET:AAA+BBB+CCC"]], page);
+      assert.match(ob.read_on, /the names as one index/);
+      const tries = site.tryPosts.length;
+      const pairBars: [Record<string, unknown>, RegExp][] = [
+        [{ page, pairs: ["AAA/BBB"], frequency: "weekly" }, new RegExp(`${page}: pairs run on daily bars: the page offers no other frequency for them \\(asked for weekly\\)`)],
+        [{ page, pairs: ["AAA/BBB"], frequency: "weekly_on_daily" }, new RegExp(`${page}: pairs run on daily bars`)],
+      ];
+      for (const [args, why] of [...pairBars, [{ page, tickers: ["AAA"], frequency: "hourly" }, /frequency/i]] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args));
+      assert.equal(site.tryPosts.length, tries, `${page}: refused before anything runs`);
+
+      // ── research_screen: the projected bars; the page's Screen takes names alone.
+      site.tryOutcome = { ok: true, ms: 600, hits: [] };
+      const sw = (await run("research_screen", { page, tickers: ["AAA", "CCC"], frequency: "monthly_on_daily" })).data;
+      assert.deepEqual([last().screenId, last().spec.settings.frequency, last().spec.settings.freqKey, last().spec.tickers, sw.asked.frequency], [P.screen, "monthly_on_daily", "daily", ["AAA", "CCC"], "monthly_on_daily"], page);
+      const screened = site.tryPosts.length;
+      for (const tool of ["research_screen", "save_research_screen"]) {
+        assert.match((await run(tool, { page, pairs: ["AAA/BBB"], name: "x" })).error ?? "", new RegExp(`${page} doesn't take pairs here: names each on their own \\(pairs run on `), `${tool} ${page}`);
+        assert.match((await run(tool, { page, tickers: ["AAA", "BBB"], as_basket: true, name: "x" })).error ?? "", new RegExp(`${page} doesn't take the names as one basket here`), `${tool} ${page}`);
+      }
+      assert.equal(site.tryPosts.length, screened, page);
+      // A saved screen reopens the page on those bars.
+      await run("save_research_screen", { page, tickers: ["BBB", "CCC"], frequency: "weekly_on_daily", name: `${page} weekly on daily` });
+      const saved = site.screens.at(-1) as { screenId: string; config: Record<string, any>; spec: Record<string, any> };
+      assert.deepEqual([saved.screenId, saved.spec.settings.frequency, saved.config.frequency, saved.config.mode, saved.config.basketTickers], [P.screen, "weekly_on_daily", "weekly_on_daily", "basket", ["BBB", "CCC"]], page);
+
+      // ── research_evaluate: the Evaluate tab's state on projected bars, a pair as its row, a basket as `combinedBasket`.
+      site.tryData[P.evaluate] = { asked: 1, rows: [evalRow("AAA")] };
+      const ew = (await run("research_evaluate", { page, tickers: ["AAA"], frequency: "weekly_on_daily" })).data;
+      assert.deepEqual([last().screenId, last().spec.settings, "combinedBasket" in last().spec, ew.asked.frequency], [P.evaluate, P.evalState("weekly_on_daily"), false, "weekly_on_daily"], page);
+      site.tryData[P.evaluate] = { asked: 1, rows: [evalRow("AAA/CCC")] };
+      const ep = (await run("research_evaluate", { page, pairs: ["AAA/CCC"], period: "1y" })).data;
+      assert.deepEqual([last().spec.list, last().spec.settings, last().spec.datePreset, "combinedBasket" in last().spec, ep.asked.pairs, ep.asked.period],
+        [[pairRow("AAA/CCC")], P.settled ? P.evalState("daily", P.settled) : P.evalState(), "1y", false, 1, "1y"], page);
+      if (P.settled) assert.deepEqual([ep.asked.metric, / on close$/.test(ep.configuration)], [P.settled, true], "the answer and the configuration's name say the ratio itself");
+      site.tryData[P.evaluate] = { asked: 1, rows: [evalRow("BASKET:AAA+BBB")] };
+      const eb = (await run("research_evaluate", { page, tickers: ["AAA", "BBB"], as_basket: true, frequency: "weekly_on_daily" })).data;
+      assert.deepEqual([last().spec.list, last().spec.combinedBasket, last().spec.settings, eb.asked.as_basket],
+        [[{ ticker: "BASKET:AAA+BBB", name: "BASKET:AAA+BBB" }], { name: "AAA+BBB", tickers: ["AAA", "BBB"] }, P.settled ? P.evalState("weekly_on_daily", P.settled) : P.evalState("weekly_on_daily"), true], page);
+      const evaluated = site.tryPosts.length;
+      for (const [args, why] of pairBars) assert.match((await run("research_evaluate", args)).error ?? "", why, JSON.stringify(args));
+      assert.equal(site.tryPosts.length, evaluated, page);
+    } finally { delete site.tryData[P.opt]; delete site.tryData[P.evaluate]; site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
+
+    // research_pages: the bars and what else each run takes.
+    const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+    assert.deepEqual([pg.optimize.every_run.frequencies, pg.screen.every_run.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]], page);
+    assert.equal(pg.screen.also_takes, undefined, `${page}: the Screen takes names alone`);
+    assert.match(pg.screen.not_offered, /Its Screen takes names alone \(no pair, no combined basket\), as the page's does$/);
+    for (const verb of ["optimize", "evaluate"]) {
+      assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], `${page} ${verb}`);
+      assert.match(pg[verb].also_takes.pairs, /; daily bars only, on the price \(no metric\)$/);
+      assert.match(pg[verb].also_takes.as_basket, /; any of the page's bars, on the price \(no metric\)$/);
+      assert.ok(!/(^|, )pairs,|combined basket|W\/D/.test(pg[verb].not_offered), `${page} ${verb}: ${pg[verb].not_offered}`);
+    }
+  }
+
+  // Z-Score reads a pair's ratio or a basket's index itself: a metric named with them is refused, the page's own default isn't asked for.
+  const tries = site.tryPosts.length;
+  for (const tool of ["research_optimize", "research_evaluate"]) {
+    assert.match((await run(tool, { page: "z", pairs: ["AAA/BBB"], settings: { metric: "Dividend Yield" } })).error ?? "", /z: pairs run on the price: no metric with them \(the page ignores one there\)/, tool);
+    assert.match((await run(tool, { page: "z", tickers: ["AAA", "BBB"], as_basket: true, settings: { metric: "P/FFO LTM" } })).error ?? "", /z: a basket runs on the price: no metric with it/, tool);
+  }
+  // Momentum: a pair and a basket have no estimate, so its Evaluate reads no revision on them.
+  assert.match((await run("research_evaluate", { page: "momentum", pairs: ["AAA/BBB"], settings: { mode: "revision" } })).error ?? "", /momentum: a pair has no estimate: mode revision reads one \(momentum and percentile read the ratio\)/);
+  assert.match((await run("research_evaluate", { page: "momentum", tickers: ["AAA", "BBB"], as_basket: true, settings: { mode: "revision" } })).error ?? "", /momentum: a basket has no estimate: mode revision reads one \(momentum and percentile read the index\)/);
+  assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+  site.tryData["research-zscore"] = { asked: 1, rows: [PAGES[0].optRow("AAA/BBB")] };
+  try {
+    for (const metric of ["close", "price"]) { const got = (await run("research_optimize", { page: "z", pairs: ["AAA/BBB"], settings: { metric }, fresh: true })).data; assert.deepEqual([last().spec.settings.selectedMetric, got.asked.metric], ["close", "close"], metric); }
+    // Names keep the metric asked for, or the page's own.
+    await run("research_optimize", { page: "z", tickers: ["AAA"], settings: { metric: "Dividend Yield" }, fresh: true });
+    assert.equal(last().spec.settings.selectedMetric, "Dividend Yield");
+  } finally { delete site.tryData["research-zscore"]; }
+
+  // The runs hand the pages' own code the basket, and a pair as the page's own mode; the pages' rule for a pair's bars.
+  const research = fs.readFileSync("server/alerts/research.ts", "utf8");
+  for (const line of ["await eng.runZscoreItem(meta, settings, { globalDates, basketObj: spec.combinedBasket ?? null, sweep: async (p) => sw.runZscoreSweep(p) });",
+    "await eng.runMomentumItem(meta, settings, { globalDates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => sw.runMomentumSweep(p) });",
+    "return evaluateEach(spec, (ticker, dateRange, meta) => ev.zEvaluateRun({", "return evaluateEach(spec, (ticker, dateRange, meta) => ev.momEvaluateRun({"]) assert.ok(research.includes(line), line);
+  assert.ok(fs.readFileSync("client/src/lib/zscoreEngine.ts", "utf8").includes('const effFreq = mode === "pair" || mode === "pairCombo" ? "daily" : freqKey;'));
+  assert.ok(fs.readFileSync("client/src/lib/momentumEngine.ts", "utf8").includes('const fKey = runMode === "pair" || runMode === "pairCombo" ? "daily" : freqKey;'));
   await c.close();
 });
 
@@ -9908,7 +10056,7 @@ test("research tools, ROC widened: a metric, projected bars, pairs and the names
   assert.match(allDays.pairs.limits, /, every day both legs have \(no period\)$/);
   // Each handler asks the rule, and says its answer after the period asked for.
   const handlers = ["researchTools", "researchScreen", "researchEvaluate"].map((f) => fs.readFileSync(`server/mcp/${f}.ts`, "utf8"));
-  for (const src of handlers) assert.ok(src.includes("subjectRefusal(p.subjects, subject, c, s) ?? subjectPeriodRefusal(p.subjects, subject, a.period);") && src.includes("...subjectPeriod(p.subjects, subject), "));
+  for (const src of handlers) assert.ok(src.includes("subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);") && src.includes("...subjectPeriod(p.subjects, subject), "));
   await c.close();
 });
 

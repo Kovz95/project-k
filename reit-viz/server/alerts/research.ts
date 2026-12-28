@@ -375,7 +375,8 @@ const zscore: ResearchRun = async (spec) => {
     ] : []),
   ].map((k) => ({ ...sideOf(k), direction: k.direction }));
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const slot = await eng.runZscoreItem(meta, settings, { globalDates, basketObj: null, sweep: async (p) => sw.runZscoreSweep(p) });
+    // `combinedBasket`: the page's Basket on "combined"; a pair is a row with its legs.
+    const slot = await eng.runZscoreItem(meta, settings, { globalDates, basketObj: spec.combinedBasket ?? null, sweep: async (p) => sw.runZscoreSweep(p) });
     if (!slot) return { ticker: meta.ticker, none: true };
     // The page's best window is the last of equal scores (its reduce); the rest follow by score.
     const windows = (slot.results as any[]).map((w, i) => ({ w, i })).sort((a, b) => (b.w.compositeScore - a.w.compositeScore) || b.i - a.i).map((x) => x.w);
@@ -402,7 +403,8 @@ const momentum: ResearchRun = async (spec) => {
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const buys = new Set(defs.MOM_BUY_CATEGORIES);
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const slot = await eng.runMomentumItem(meta, settings, { globalDates, combinedBasket: null, sweep: async (p) => sw.runMomentumSweep(p) });
+    // `combinedBasket`: the page's Basket on "combined"; a pair is a row with its legs.
+    const slot = await eng.runMomentumItem(meta, settings, { globalDates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => sw.runMomentumSweep(p) });
     if (!slot) return { ticker: meta.ticker, none: true };
     const configs = (slot.configs as any[]).map((c, i) => ({ c, i })).sort((a, b) => (b.c.bestScore - a.c.bestScore) || b.i - a.i).map((x) => x.c);
     return {
@@ -1167,8 +1169,9 @@ const harsiEvaluate: ResearchRun = async (spec) => {
 const zEvaluate: ResearchRun = async (spec) => {
   const ev = await import("@/lib/zscoreEvaluate");
   const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.zEvaluateRun({
-    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, tickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.zEvaluateRun({
+    ...(evaluateScope(spec, ticker, meta, "mode") as { mode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
+    tickers: [], baskets: [],
     selectedMetric: s.selectedMetric, dateRange, frequency: s.frequency, freqKey: s.freqKey,
     transform: s.transform, evalFracDiffD: s.evalFracDiffD, evalSignalType: s.evalSignalType, evalWindow: s.evalWindow, evalThreshold: s.evalThreshold, evalSide: s.evalSide,
     targetReturn: s.targetReturn, evalHold: s.evalHold,
@@ -1179,8 +1182,9 @@ const zEvaluate: ResearchRun = async (spec) => {
 const momEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/momentumEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.momEvaluateRun({
-    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.momEvaluateRun({
+    ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
+    filteredByUniverse: [], baskets: [],
     inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, freqKey: s.freqKey, rollAdj: s.rollAdj,
     signalMode: s.signalMode, momentumLookback: s.momentumLookback, evalThreshold: s.evalThreshold, evalRevLookback: s.evalRevLookback, evalRevMetric: s.evalRevMetric, evalSide: s.evalSide,
     targetReturn: s.targetReturn, minHold: s.minHold,

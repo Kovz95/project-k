@@ -296,11 +296,15 @@
   ] },
   { "group": "Research", "page": "Z-Score", "at": ["/z-optimizer"], "does": [
     {"research": "z"},
-    {"nightly": "zscore-signal"}
+    {"nightly": "zscore-signal"},
+    {"what": "The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "Hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Momentum", "at": ["/momentum"], "does": [
     {"research": "momentum"},
-    {"nightly": "momentum-signal"}
+    {"nightly": "momentum-signal"},
+    {"what": "The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "A metric as the input series, and hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Combo", "at": ["/combo-optimizer"], "does": [
     {"research": "combo"},
