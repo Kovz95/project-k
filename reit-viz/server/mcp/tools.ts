@@ -65,7 +65,9 @@ export interface Bars {
 export interface ToolDeps {
   api: Api;
   /** One alert-engine expression on bars: a value a bar, NaN where it has no reading. Absent = the engine is off. */
-  series?: (expression: string, bars: Bars) => Promise<ArrayLike<number>>;
+  /** `lack`: what the bars don't have, as the Alert indicator tells the engine ("candles" for a line's closes standing
+   *  in); by default "volume" when the bars have none, else "nothing". */
+  series?: (expression: string, bars: Bars, lack?: "nothing" | "candles" | "volume") => Promise<ArrayLike<number>>;
   today?: () => string;
   /** The site's address as this request reached it, for links that open a chart. */
   origin?: string;

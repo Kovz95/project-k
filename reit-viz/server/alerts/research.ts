@@ -449,16 +449,14 @@ const dailyGroupRun: ResearchRun = async (spec) => {
   return out;
 };
 
-// ── A wall's names (Chart Walls): what its tiles are, read as the Walls page reads them (lib/walls useWallTickers'
-// pieces and resolveWallTickers): the workbook rows with the reclassifications, a global group's Global rows, and the
-// names hidden on the workbook and, for a global group, on the Global Universe. Also what its group can be: the levels
-// the pool shows (lib/classTaxonomy) and the values each asked level, country and exchange holds in that pool, which the
-// connector's save_wall reads a group's words against. Nothing is saved. spec: { wall: a Wall, levels?: string[],
-// geo?: boolean }.
-const wallTiles: ResearchRun = async (spec) => {
-  const [W, DS, RO, EX, GS, CT] = await Promise.all([
+// The order a wall's tiles take on the Walls page (lib/walls useWallTickers), which its Arrange grid lays on pages: the
+// tiles as the page resolves them, with the page's baskets where the wall reads one (the saved lists, then the auto
+// baskets, built here as the browser builds them), sorted as the page sorts (a metric sort on lib/wallData's latest
+// values).
+const wallOrder: ResearchRun = async (spec) => {
+  const [W, DS, RO, EX, WD] = await Promise.all([
     import("@/lib/walls"), import("@/lib/dataService"), import("@/lib/reclassificationOverrides"), import("@/lib/excludedTickers"),
-    import("@/lib/groupScope"), import("@/lib/classTaxonomy"),
+    import("@/lib/wallData"),
   ]);
   const wall = spec.wall;
   if (!wall?.source?.kind) throw new Error("a wall is needed");
@@ -469,17 +467,106 @@ const wallTiles: ResearchRun = async (spec) => {
   const needsGlobal = W.wallNeedsGlobal(wall);
   const globalRows = W.wallGlobalRows(needsGlobal ? await W.wallGlobalRecords() : [], rawMetas, overrides);
   const [excluded, excludedGlobal] = await Promise.all([EX.loadExcludedTickers("workbook"), EX.loadExcludedTickers("global")]);
-  const tickers = W.resolveWallTickers(wall, [], metas, W.wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
-  const priceOnly = new Set(W.wallPriceOnlyMetas(wall, metas, globalRows).map((m) => m.ticker.toUpperCase()));
-  const out: Record<string, unknown> = { tickers, priceOnly: tickers.filter((t) => priceOnly.has(t)) };
-  if (wall.source.kind === "class") {
-    const pool = GS.mergeScopePool(wall.source.scope.source, metas as any[], globalRows);
-    const tax = CT.computeClassTaxonomy(pool as any[]);
-    const distinct = (k: string) => [...new Set(pool.map((r: any) => String(r[k] ?? "").trim()).filter(Boolean))].sort();
+  // Only a basket's wall and a basket's pairs read the baskets.
+  let baskets: import("@/lib/useBaskets").Basket[] = [];
+  if (wall.source.kind === "basket" || (wall.source.kind === "pairs" && wall.source.basketId)) {
+    const [UB, AB] = await Promise.all([import("@/lib/useBaskets"), import("@/lib/autoBaskets")]);
+    const saved = await UB.loadSavedBaskets();
+    await DS.getTickers(); // waits for the reclassifications' first load (lib/reclassificationOverrides)
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+    baskets = [...saved, ...AB.getAutoBaskets()];
+  }
+  const raw = W.resolveWallTickers(wall, baskets, metas, W.wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
+  const metric = W.wallSortMetricOf(wall);
+  return { tickers: W.orderedWallTickers(wall, raw, baskets, metric ? await WD.fetchLatestValues(metric) : undefined) };
+};
+
+// A wall's indicators set by the connector (set_wall_indicators), as the wall page's Indicators panel sets them: the
+// expressions become Charts indicators by Open in Charts' rule and go on by the hand-off's apply (as a saved chart's,
+// lib/savedChart), onto every tile (the panel's apply to all, lib/wallCardEdits wallIndicatorsForAll) or onto the tiles
+// given (an edit on a tile, lib/walls applyTileEdit, which writes the wall's own while Sync is on). Answers the wall
+// edited, what went on, and each tile's line (the first series it plots, which its indicators draw on) for the engine's
+// check. Nothing is saved. spec: { wall, tiles?: string[], expressions: string[], replace: boolean, lines: string[] }.
+const wallIndicators: ResearchRun = async (spec) => {
+  const [W, E, CI, HA, SC] = await Promise.all([
+    import("@/lib/walls"), import("@/lib/wallCardEdits"), import("@/stock-alerts/viz/condition-indicators"), import("@/lib/handoffApply"),
+    import("@/lib/savedChart"),
+  ]);
+  const wall = spec.wall as import("@/lib/walls").Wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const expressions = (spec.expressions ?? []) as string[];
+  const read = CI.conditionIndicators(expressions);
+  const onto = (base: import("@/components/ChartPane").ActiveIndicators) => HA.applyHandoffIndicators(spec.replace ? {} : base, read.indicators);
+  let next = wall;
+  let labels: string[] = [];
+  if (!spec.tiles) {
+    const a = onto(wall.template.indicators ?? {});
+    next = E.wallIndicatorsForAll(wall, a.ind);
+    labels = a.labels;
+  } else {
+    for (const tk of spec.tiles as string[]) {
+      const a = onto(W.effectiveTileTemplate(next, tk).indicators);
+      next = W.applyTileEdit(next, tk, { indicators: a.ind });
+      labels = a.labels;
+    }
+  }
+  return {
+    wall: next, labels, engine: read.engine, omitted: read.omitted, valuations: read.valuations ?? [], onCandlesOnly: SC.onCandlesOnlyOf(expressions),
+    lines: Object.fromEntries(((spec.lines ?? []) as string[]).map((tk) => [tk, W.effectiveTileTemplate(wall, tk).metrics[0]])),
+  };
+};
+
+// ── A wall's names (Chart Walls): what its tiles are, read as the Walls page reads them (lib/walls useWallTickers'
+// pieces and resolveWallTickers): the workbook rows with the reclassifications, a global group's Global rows, and the
+// names hidden on the workbook and, for a global group, on the Global Universe. Also what its group can be: the levels
+// the pool shows (lib/classTaxonomy) and the values each asked level, country and exchange holds in that pool, which the
+// connector's save_wall reads a group's words against. A group pairs wall (a pairs source with a `scope`) is read as its
+// group editor reads it (pages/Walls WallGroupEditor): the group control's pool (lib/groupScope mergeScopePool on the
+// reclassified workbook and the Global rows still listed), its members from the saved group (savedScopeFields, from
+// blank, applyScope), and the legs it stores (lib/walls wallGroupPairLegs), whose pairs are the tiles. Nothing is saved.
+// spec: { wall: a Wall, levels?: string[], geo?: boolean }.
+const wallTiles: ResearchRun = async (spec) => {
+  const [W, DS, RO, EX, GS, CT] = await Promise.all([
+    import("@/lib/walls"), import("@/lib/dataService"), import("@/lib/reclassificationOverrides"), import("@/lib/excludedTickers"),
+    import("@/lib/groupScope"), import("@/lib/classTaxonomy"),
+  ]);
+  const wall = spec.wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const distinctIn = (pool: any[]) => (k: string) => [...new Set(pool.map((r: any) => String(r[k] ?? "").trim()).filter(Boolean))].sort();
+  const poolWords = (pool: any[], out: Record<string, unknown>) => {
+    const tax = CT.computeClassTaxonomy(pool);
+    const distinct = distinctIn(pool);
     out.levels = tax.keys.map((k) => ({ key: k, label: tax.label(k) }));
     out.values = Object.fromEntries(((spec.levels ?? []) as string[]).map((k) => [k, distinct(k)]));
     if (spec.geo) { out.nations = distinct("nation"); out.exchanges = distinct("exchange"); }
+    return out;
+  };
+  if (wall.source.kind === "pairs" && wall.source.scope) {
+    const [GU, SR] = await Promise.all([import("@/lib/globalUniverse"), import("@/lib/scopeResolve")]);
+    // The page's own names (pages/Walls getTickers) and useGroupScope's Global list (useGlobalUniverse).
+    const [metas, all] = await Promise.all([DS.getTickers(), GU.loadGlobalRecords()]);
+    const sc = wall.source.scope;
+    const pool = GS.mergeScopePool(sc.source, metas as any[], all.filter((r) => !GU.isDelistedGlobal(r)) as any[]);
+    const st = { ...GS.initialScopeState(), ...GS.savedScopeFields({ ...sc, nations: sc.nations ?? [], exchanges: sc.exchanges ?? [], limit: sc.limit ?? null, manual: sc.manual ?? [], start: "blank" }) };
+    const members = GS.applyScope(pool, { filters: st.filters as any, nations: st.nations, exchanges: st.exchanges, manual: st.manual, limit: st.limit, start: st.start });
+    const { legs, total } = W.wallGroupPairLegs(members);
+    // A leg off the workbook plots prices only, as the editor's note says.
+    const off = new Set(members.filter((m) => !m.inWorkbook).map((m) => (SR.scopeSymbolOf(m) ?? "").toUpperCase()));
+    const tickers = W.resolveWallTickers({ ...wall, source: { ...wall.source, legs } }, [], metas);
+    return poolWords(pool as any[], { tickers, legs, total, priceOnly: legs.filter((t) => off.has(t)) });
   }
+  const rawMetas = (await DS.getTickersRaw()) as any[];
+  await RO.whenOverridesHydrated();
+  const overrides = RO.loadOverrides();
+  const metas = W.wallMetas(rawMetas, overrides);
+  const needsGlobal = W.wallNeedsGlobal(wall);
+  const globalRows = W.wallGlobalRows(needsGlobal ? await W.wallGlobalRecords() : [], rawMetas, overrides);
+  const [excluded, excludedGlobal] = await Promise.all([EX.loadExcludedTickers("workbook"), EX.loadExcludedTickers("global")]);
+  const tickers = W.resolveWallTickers(wall, [], metas, W.wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
+  const priceOnly = new Set(W.wallPriceOnlyMetas(wall, metas, globalRows).map((m) => m.ticker.toUpperCase()));
+  const out: Record<string, unknown> = { tickers, priceOnly: tickers.filter((t) => priceOnly.has(t)) };
+  if (wall.source.kind === "class") poolWords(GS.mergeScopePool(wall.source.scope.source, metas as any[], globalRows) as any[], out);
   return out;
 };
 
@@ -1210,5 +1297,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-pca": pcaRun,
   "research-chart-state": chartState,
   "research-wall-tiles": wallTiles,
+  "research-wall-order": wallOrder,
+  "research-wall-indicators": wallIndicators,
   "research-daily-group": dailyGroupRun,
 };

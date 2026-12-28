@@ -143,6 +143,7 @@ import { closeRatioPair, pairDisplayCandles } from "@/lib/ratioCandles";
 import { useDataRev } from "@/lib/dataRefresh";
 import { ScanChartView } from "@/stock-alerts/viz/scan-chart/ScanChartView";
 import { peekScanChart, clearScanChart, type ScanChartSpec } from "@/stock-alerts/viz/scan-charts";
+import { chartLinkId, scanViewFromSearch, withoutChartLinks } from "@/lib/chartLinks";
 
 const PAIRS_PRESETS: PairsPresetDef[] = [
   {
@@ -725,8 +726,20 @@ export default function Dashboard() {
   // A Scanner result opened from the Stock Alerts Scanner (stock-alerts/viz/scan-charts.ts): its own view sits
   // over Charts, which loads and saves the user's layout underneath as usual. Read in the initializer (StrictMode
   // may run it twice) and cleared once mounted, like the research view.
-  const [scanChart, setScanChart] = useState<ScanChartSpec | null>(() => peekScanChart());
+  // A link can carry one too (lib/chartLinks `?scanview=`), which wins over a hand-off.
+  const [scanChart, setScanChart] = useState<ScanChartSpec | null>(() => scanViewFromSearch(window.location.search) ?? peekScanChart());
   useEffect(() => { clearScanChart(); }, []);
+  // A link to a saved chart (lib/chartLinks `?chart=<id>`): read at first render, so the auto-load below waits for it;
+  // opened once Charts has mounted (the effect beside handleLoadCustomChart). Both links leave the address once read.
+  const [linkChartPending, setLinkChartPending] = useState(() => chartLinkId(window.location.search) != null);
+  const linkChartRef = useRef<{ id: number; until: number } | null>(null);
+  if (linkChartRef.current === null && linkChartPending) linkChartRef.current = { id: chartLinkId(window.location.search)!, until: 0 };
+  useEffect(() => {
+    const next = withoutChartLinks(window.location.href);
+    if (next !== window.location.href) window.history.replaceState(null, "", next);
+  }, []);
+  // handleLoadCustomChart, for the workspace restore above it (declared further down).
+  const loadCustomChartRef = useRef<((id: number) => Promise<boolean>) | null>(null);
   const researchPendingRef = useRef<ResearchViewRequest | null>(researchRequest);
   type ResearchViewState = { label: string; seriesLabel: string; ticker: string; activatedAt: number; range?: string; source?: string; periods?: RegimeBand[] };
   const [researchView, setResearchView] = useState<ResearchViewState | null>(null);
@@ -816,6 +829,10 @@ export default function Dashboard() {
   // after the research view opened is a deliberate workspace load: leave the
   // research view and apply it.
   const restoreChartsFromWorkspace = useCallback((state: any) => {
+    // A saved chart opened by a link stays up: a workspace restore within 15 s of opening it (the start-up load of the
+    // workspace) is applied and the chart opened again over it. One that lands while it loads is applied first anyway.
+    const link = linkChartRef.current;
+    if (link && Date.now() < link.until) setTimeout(() => { void loadCustomChartRef.current?.(link.id); }, 0);
     const rv = researchViewRef.current;
     if (researchPendingRef.current || (rv && Date.now() - rv.activatedAt < 8000)) {
       if (!state) return;
@@ -2169,13 +2186,13 @@ export default function Dashboard() {
   }, [updateCustomChartMut, buildCustomChartSnapshot]);
 
   // Load a saved custom chart by id and make it active
-  const handleLoadCustomChart = useCallback(async (id: number) => {
+  const handleLoadCustomChart = useCallback(async (id: number): Promise<boolean> => {
     let chart: SavedCustomChart | undefined = savedCustomCharts.find((c) => c.id === id);
     try {
       const res = await apiRequest("GET", `/api/custom-charts/${id}`);
       chart = await res.json();
     } catch {}
-    if (!chart) return;
+    if (!chart) return false;
     paneGeneration++;
     autosaveSuppressUntilRef.current = Date.now() + 3500;
     setActiveCustomChartId(id);
@@ -2196,7 +2213,25 @@ export default function Dashboard() {
     } catch (e) {
       console.error("Failed to load custom chart", e);
     }
+    return true;
   }, [savedCustomCharts, refetchSeriesData]);
+  loadCustomChartRef.current = handleLoadCustomChart;
+
+  // A link to a saved chart: opened as the My Charts menu opens one. Charts' mount-time restore has run by now (its
+  // effect is declared above this one); a workspace restore that lands later opens it again (restoreChartsFromWorkspace).
+  useEffect(() => {
+    const link = linkChartRef.current;
+    if (!link) return;
+    void handleLoadCustomChart(link.id).then((opened) => {
+      if (opened) link.until = Date.now() + 15000;
+      else {
+        linkChartRef.current = null;
+        toast({ title: "No saved chart at that link", description: "It may have been deleted. Charts opened as usual.", variant: "destructive" });
+      }
+      setLinkChartPending(false);
+    });
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   // Exit custom-chart mode, returning to the carousel default view
   const handleExitCustomChart = useCallback(() => {
@@ -2412,7 +2447,7 @@ export default function Dashboard() {
     if (activeTicker) autoLoadStartedRef.current = false;
   }, [activeTicker]);
   useEffect(() => {
-    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !pendingRerateRef.current && !pendingPairRef.current && !researchPendingRef.current && !researchViewRef.current && !autoLoadStartedRef.current && !chartsRestoredRef.current) {
+    if (tickerList.length > 0 && !activeTicker && !isLoadingView && !linkChartPending && !pendingRerateRef.current && !pendingPairRef.current && !researchPendingRef.current && !researchViewRef.current && !autoLoadStartedRef.current && !chartsRestoredRef.current) {
       const pending = pendingTickerRef.current;
       // Wait for the exclusion list unless a specific ticker was requested, so the
       // default pick never lands on a retired (excluded) name.
@@ -2427,7 +2462,7 @@ export default function Dashboard() {
         setTimeout(() => { autoLoadStartedRef.current = false; }, 0);
       });
     }
-  }, [tickerList, activeTicker, isLoadingView, loadViewForTicker, firstBrowseTicker, excludedLoaded]);
+  }, [tickerList, activeTicker, isLoadingView, linkChartPending, loadViewForTicker, firstBrowseTicker, excludedLoaded]);
 
   // Handle ticker param arriving after initial load (e.g. navigating from Ranking while already on Charts)
   useEffect(() => {

@@ -13,7 +13,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSavedChart, SAVED_CHART_DEFAULTS, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "../client/src/lib/savedChart";
 import { CHART_CONFIG_DEFAULTS, LAYOUT_DEFAULT, PRICE_METRIC, viewLayout } from "../client/src/lib/chartViewLayout";
-import { applyHandoffIndicators } from "../client/src/lib/handoffApply";
+import { applyHandoffIndicators, handoffTargetPane, seriesByPaneOf } from "../client/src/lib/handoffApply";
+import { conditionIndicators } from "../client/src/stock-alerts/viz/condition-indicators";
 import { HA_SMOOTH_TYPES, type HandoffIndicator } from "../client/src/lib/chartIndicatorHandoff";
 import { getInstances } from "../client/src/lib/indicatorInstances";
 import { getMaLines, MA_KEYS } from "../client/src/lib/maLines";
@@ -156,4 +157,69 @@ test("names compared are added after the rest, as the page's + Add stock adds th
   const dash = read("client/src/pages/Dashboard.tsx");
   for (const line of ["if (comparedOverlays(opts?.mode, srcPaneId)) {", "setPanes((prev) => panesWithCompare(prev, srcPaneId));",
     "setPanes((prev) => [...prev, comparedPane(paneId, sym, stockLabel(sym), srcPane)]);", "setIndicatorsMap((prev) => indicatorsCopied(prev, srcPaneId, paneId));"]) assert.ok(dash.includes(line), line);
+});
+
+test("a metric pane's indicators go where Charts' hand-off puts a run's on that metric, added as it adds them", () => {
+  const ask = { metrics: [PRICE_METRIC, "P/FFO FY2", "Dividend Yield"], expressions: ["rsi(14)"] };
+  const base = buildSavedChart(spec(ask));
+  assert.deepEqual(base.panes, [], "none asked, none built");
+  const built = buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: "Dividend Yield", expressions: ["sma(20)", "bbands(20, 2)", "zscore(20)"] }] }));
+  const { panes, series } = viewLayout("AAA", "AAA", ask.metrics);
+  const target = handoffTargetPane(panes, seriesByPaneOf(panes, series), "AAA", { kind: "metric", metric: "Dividend Yield" })!;
+  assert.equal(target.id, 3, "the yield's own pane");
+  const want = applyHandoffIndicators({}, conditionIndicators(["sma(20)", "bbands(20, 2)", "zscore(20)"]).indicators);
+  assert.deepEqual(built.state.indicatorsMap, { ...base.state.indicatorsMap, 3: want.ind }, "the price's unchanged, the yield's added");
+  assert.deepEqual(built.state.panes, base.state.panes, "no pane added or moved");
+  assert.deepEqual(built.panes, [{ metric: "Dividend Yield", drawn: want.labels, engine: [], omitted: [], valuations: [], onCandlesOnly: [] }]);
+  // Charts draws a registry indicator on a line only when it reads closes alone (ChartPane: worksOnCloseOnly) or the bars
+  // handed to it (ownCandles: the Alert indicator, which the engine refuses when they lack what it reads).
+  const line = buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: "P/FFO FY2", expressions: ["cci(20)", "zscore(20)", "tsi(25, 13)", "valuation(key='p_ffo_fy1')"] }] })).panes[0];
+  assert.deepEqual([line.onCandlesOnly, line.engine, line.valuations], [["cci(20)"], ["tsi(25, 13)"], ["p_ffo_fy1"]]);
+  assert.throws(() => buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: "EV/EBITDA FY2", expressions: ["sma(5)"] }] })), /no pane of the chart plots EV\/EBITDA FY2/);
+  assert.throws(() => buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: PRICE_METRIC, expressions: ["sma(5)"] }] })), /no pane of the chart plots close/, "the price pane's are `expressions`");
+  // ChartArea finds the pane by the same two functions.
+  const area = read("client/src/components/ChartArea.tsx");
+  assert.ok(area.includes("const seriesByPane = useMemo(() => seriesByPaneOf(panes, plottedSeries), [plottedSeries, panes]);"));
+  assert.ok(area.includes("const target = handoffTargetPane(panes, seriesByPane, activeTicker, handoff.series);"));
+  assert.ok(!/const closeTicker = |hasClose\(p\)/.test(area), "no second copy of the rule in the page");
+});
+
+// The links that open Charts on something kept (lib/chartLinks): a saved chart by id, and a scan's view carried whole.
+test("a link opens a saved chart, or a scan's view, and leaves the address once read", async () => {
+  const { chartLink, chartLinkId, encodeScanView, scanViewFromSearch, scanViewLink, withoutChartLinks, SCAN_VIEW_MAX_CHARS } = await import("../client/src/lib/chartLinks");
+  const { scanChartSpec } = await import("../client/src/stock-alerts/viz/scan-charts");
+  assert.equal(chartLink("https://site.example", 12), "https://site.example/?chart=12#/");
+  assert.deepEqual(["?chart=12", "?chart= 12 ", "?x=1&chart=7", "?chart=0", "?chart=-3", "?chart=1.5", "?chart=abc", "?chart=", "", "?chart=1234567890123"].map(chartLinkId),
+    [12, 12, 7, null, null, null, null, null, null, null]);
+  // A scan's view, flat and grouped, a pair's included, comes back as the page built it.
+  const flat = scanChartSpec({ timeframe: "1wk", mixed: false, conditions: ["rsi(14) < 30"], combinationLogic: "AND", groups: [], groupLogic: "AND", lookbackDays: 0 } as never,
+    { ticker: "AAPL", matchDate: null }, { label: "Dips — £ ÷ €", now: 5 });
+  const grouped = scanChartSpec({ timeframe: "1d", mixed: true, conditions: [], combinationLogic: "AND", groups: [{ timeframe: "1d", conditions: ["close > sma(50)"], logic: "AND" }, { timeframe: "1h", conditions: ["rsi(14) < 30"], logic: "OR" }], groupLogic: "OR", lookbackDays: 3 } as never,
+    { ticker: "AAA", ticker2: "BBB", isRatio: true, matchDate: "2025-06-02" }, { now: 5 });
+  for (const spec of [flat, grouped]) {
+    const link = scanViewLink("https://site.example", spec);
+    assert.match(link, /^https:\/\/site\.example\/\?scanview=[A-Za-z0-9_-]+#\/$/, "base64url: nothing in it needs escaping");
+    assert.deepEqual(scanViewFromSearch(new URL(link).search), spec);
+  }
+  assert.deepEqual(grouped.panes.map((p) => p.tf), ["1h", "1d"]);
+  // A link is typed: what isn't a view Charts can open is no view.
+  const enc = (o: unknown) => `?scanview=${encodeScanView(o as never)}`;
+  for (const bad of [
+    "?scanview=", "?scanview=%%%", "?scanview=bm90IGpzb24", enc({ ...flat, v: 2 }), enc({ ...flat, panes: [] }), enc({ ...flat, ticker: "" }),
+    enc({ ...flat, panes: [{ tf: "5m", groups: flat.panes[0].groups }] }), enc({ ...flat, panes: [{ tf: "1d", groups: [{ conditions: [1], logic: "AND" }] }] }),
+    enc({ ...flat, panes: [{ tf: "1d", groups: [{ conditions: ["x > 1"], logic: "XOR" }] }] }), enc({ ...flat, groupLogic: "NOR" }), enc({ ...flat, from: 3 }),
+    `?scanview=${"A".repeat(SCAN_VIEW_MAX_CHARS + 1)}`,
+  ]) assert.equal(scanViewFromSearch(bad), null, bad.slice(0, 40));
+  // Read once: both leave the address, the rest of it kept.
+  assert.equal(withoutChartLinks("https://site.example/?chart=3&tz=Europe%2FLondon#/charts"), "https://site.example/?tz=Europe%2FLondon#/charts");
+  assert.equal(withoutChartLinks("https://site.example/?scanview=abc#/"), "https://site.example/#/");
+  assert.equal(withoutChartLinks("https://site.example/?ticker=AAA#/"), "https://site.example/?ticker=AAA#/");
+  // Charts reads both when it mounts: the linked chart through the My Charts menu's own loader, which the auto-load waits for.
+  const dash = read("client/src/pages/Dashboard.tsx");
+  assert.ok(dash.includes("const [linkChartPending, setLinkChartPending] = useState(() => chartLinkId(window.location.search) != null);"));
+  assert.ok(dash.includes("void handleLoadCustomChart(link.id).then((opened) => {"));
+  assert.ok(dash.includes("!isLoadingView && !linkChartPending && "), "the first name's auto-load waits for the linked chart");
+  assert.ok(dash.includes("if (link && Date.now() < link.until) setTimeout(() => { void loadCustomChartRef.current?.(link.id); }, 0);"), "a workspace restore just after it doesn't put it away");
+  assert.ok(dash.includes("useState<ScanChartSpec | null>(() => scanViewFromSearch(window.location.search) ?? peekScanChart());"));
+  assert.ok(dash.includes("const next = withoutChartLinks(window.location.href);"));
 });
