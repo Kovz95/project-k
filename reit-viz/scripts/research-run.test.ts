@@ -7036,3 +7036,130 @@ test("Combo on projected bars, on pairs and on the names as one basket: the trig
   const page = fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8");
   assert.ok(page.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);') && page.includes("Screen needs a single-ticker scope"));
 });
+
+// ── TVA on pairs and on the names as one basket ──
+test("TVA on pairs and on the names as one basket: the oscillator on that series and its volume, each signal counted again", async () => {
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from), n = dates.length;
+  const priceOf = (t: string) => series[t].slice(from), ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  // A name's volume as the site answers it (the fixture's formula), and a basket's (the site's index carries one a bar).
+  const volOf = (t: string) => series[t].map((v, k) => Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v)))).slice(from), basketVol = () => dates.map(() => 1e6);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1";
+  // The oscillator's crossings of 0, counted here from the engine's line: up is the long side.
+  const flips = (c: number[], v: number[], length: number, smo: number, mult: number) => {
+    const os = doorTva(c, v, length, smo, mult).os as number[], long: number[] = [], short: number[] = [];
+    for (let x = Math.max(length, smo) + 1; x < os.length; x++) {
+      if (!Number.isFinite(os[x - 1]) || !Number.isFinite(os[x])) continue;
+      if (os[x - 1] <= 0 && os[x] > 0) long.push(x); else if (os[x - 1] >= 0 && os[x] < 0) short.push(x);
+    }
+    return { os, long, short };
+  };
+  // Finished weeks (Monday to Sunday): each one's last bar, its close and its summed volume.
+  const weekOf = (d: string) => Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7);
+  const ends: number[] = [];
+  for (let i = 0; i < n; i++) if (i === n - 1 || weekOf(dates[i + 1]) !== weekOf(dates[i])) ends.push(i);
+  if (weekOf(new Date().toISOString().slice(0, 10)) === weekOf(dates[n - 1]) && new Date(`${dates[n - 1]}T00:00:00Z`).getUTCDay() !== 5) ends.pop();
+  const weekly = (c: number[], v: number[]) => ({ closes: ends.map((i) => c[i]), volumes: ends.map((i, k) => v.slice(k ? ends[k - 1] + 1 : 0, i + 1).reduce((p, q) => p + q, 0)) });
+
+  // ── Evaluate.
+  const e = EVALUATE.find((x) => x.key === "tva")!, sc = SCREENS.find((x) => x.key === "tva")!;
+  const evalRun = async (subject: Subject, ask: Record<string, any>, settings: Record<string, any>) => {
+    const s = sc.settings.parse(settings) as Record<string, any>;
+    const c = { frequency: e.defaults.frequency, period: "10y", side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const data = await RESEARCH[e.kind]({ list: subjectMetas(subject)!, datePreset: c.period, settings: e.settings(c as never, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+    return { c, s, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  let counted = 0;
+  const seen: Record<string, number> = {};
+  for (const [ask, settings] of [[{}, {}], [{ side: "short", targetPct: 3 }, { length: 10, smoothing: 3, multiplier: 7 }], [{ minHold: 10 }, { length: 30 }]] as [Record<string, any>, Record<string, any>][]) {
+    const what = JSON.stringify([ask, settings]);
+    // Pairs: the ratio with the first leg's volume, inside the date range, and the ratio's own return.
+    for (const period of ["10y", "5y"]) {
+      const p = await evalRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW", "NOVOL/BBB"), { ...ask, period }, settings);
+      const start = period === "10y" ? 0 : dates.findIndex((d) => d >= (createDateRangeFromPreset(period).start as string));
+      for (const label of ["AAA/BBB", "T1/SOLO"]) {
+        const [a, b] = label.split("/"), x = ratioOf(a, b).slice(start), ds = dates.slice(start), f = flips(x, volOf(a).slice(start), p.s.length, p.s.smoothing, p.s.multiplier);
+        assert.deepEqual([p.row(label).bars, p.row(label).from, p.row(label).to], [x.length, ds[0], ds.at(-1)], `${label} ${period}: the range's bars`);
+        holdRecord(p.row(label), recountRecord(x, ds, p.c.side === "long" ? f.long : f.short, p.c.side, p.c.targetPct, p.c.minHold), `tva on a pair ${period} ${what} ${label}`);
+        counted += p.row(label).signals; seen.pairs = (seen.pairs ?? 0) + p.row(label).signals;
+      }
+      assert.deepEqual([p.row("AAA/NEW").none, p.row("NOVOL/BBB").signals], [true, 0], "a leg with too few days has no record; a first leg without volume has no reading");
+    }
+    // The names as one basket: the index and its volume, on daily bars and on weekly ones scored on the daily closes.
+    const x = indexOf(BASKET), v = basketVol();
+    const b = await evalRun(basketOf(...BASKET), ask, settings), f = flips(x, v, b.s.length, b.s.smoothing, b.s.multiplier);
+    assert.deepEqual([b.rows.map((r) => r.ticker), b.row(basketRow).bars, b.row(basketRow).from], [[basketRow], n, dates[0]]);
+    holdRecord(b.row(basketRow), recountRecord(x, dates, b.c.side === "long" ? f.long : f.short, b.c.side, b.c.targetPct, b.c.minHold), `tva on a basket ${what}`);
+    const bw = await evalRun(basketOf(...BASKET), { ...ask, frequency: "weekly" }, settings), w = weekly(x, v), fw = flips(w.closes, w.volumes, bw.s.length, bw.s.smoothing, bw.s.multiplier);
+    assert.equal(bw.row(basketRow).bars, n, "weekly signals, the daily bars");
+    holdRecord(bw.row(basketRow), recountRecord(x, dates, (bw.c.side === "long" ? fw.long : fw.short).map((k) => ends[k]), bw.c.side, bw.c.targetPct, bw.c.minHold), `tva on a basket, weekly ${what}`);
+    counted += b.row(basketRow).signals + bw.row(basketRow).signals; seen.basket = (seen.basket ?? 0) + b.row(basketRow).signals; seen.weekly = (seen.weekly ?? 0) + bw.row(basketRow).signals;
+  }
+  assert.ok(counted >= 300 && seen.pairs >= 200 && seen.basket >= 30 && seen.weekly >= 6, `${counted} signals counted again: ${JSON.stringify(seen)}`);
+
+  // ── Screen: a pair or the basket fires when the configuration last flipped within the window.
+  const screen = async (subject: Subject, ask: Partial<ScreenAsk>, settings: Record<string, any>) => {
+    const c: ScreenAsk = { frequency: sc.defaults.frequency, period: "10y", firingFilter: "recent", firingBars: sc.defaults.firingBars, ...ask };
+    const spec = JSON.parse(JSON.stringify(sc.spec(c, sc.settings.parse(settings) as never, subjectMetas(subject)!, subject)));
+    return { spec, hits: await ADAPTERS[sc.kind](spec) };
+  };
+  const lastOf = (f: ReturnType<typeof flips>) => { const at = Math.max(f.long.at(-1) ?? -1, f.short.at(-1) ?? -1); return at < 0 ? null : { at, dir: f.long.at(-1) === at ? 1 : -1 }; };
+  let screened = 0;
+  for (const [settings, within, cfg] of [[{}, 60, [20, 5, 5]], [{ length: 10, smoothing: 3, multiplier: 7 }, 25, [10, 3, 7]]] as [Record<string, any>, number, [number, number, number]][]) {
+    const labels = ["AAA/BBB", "T1/SOLO", "BBB/T1", "SOLO/AAA", "AAA/NEW"];
+    const ps = await screen(pairsOf(...labels), { firingBars: within }, settings);
+    const want = labels.slice(0, 4).map((label) => { const [a, b] = label.split("/"); return { label, last: lastOf(flips(ratioOf(a, b), volOf(a), cfg[0], cfg[1], cfg[2])) }; }).filter((w) => w.last && n - 1 - w.last.at <= within);
+    assert.deepEqual(ps.hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.map((w) => `${w.label}|${dates[w.last!.at]}|${w.last!.dir}`).sort(), `tva screen on pairs ${JSON.stringify(settings)}`);
+    assert.deepEqual([ps.spec.settings.runMode, ps.spec.tickerEntries[0], ps.spec.combinedBasketDef], ["pairCombo", { ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }, null]);
+    screened += ps.hits.length;
+    for (const frequency of ["daily", "weekly"]) {
+      const bs = await screen(basketOf(...BASKET), { frequency, firingBars: frequency === "weekly" ? 12 : within }, settings), x = indexOf(BASKET), v = basketVol();
+      const src = frequency === "weekly" ? weekly(x, v) : { closes: x, volumes: v }, last = lastOf(flips(src.closes, src.volumes, cfg[0], cfg[1], cfg[2]));
+      const fires = last && src.closes.length - 1 - last.at <= (frequency === "weekly" ? 12 : within);
+      assert.deepEqual(bs.hits.map((h) => `${h.subject}|${h.date}|${h.direction}`), fires ? [`${basketRow}|${frequency === "weekly" ? dates[ends[last!.at]] : dates[last!.at]}|${last!.dir}`] : [], `tva screen on a basket ${frequency} ${JSON.stringify(settings)}`);
+      assert.deepEqual([bs.spec.settings.runMode, bs.spec.tickerEntries, bs.spec.combinedBasketDef], ["basket", [{ ticker: basketRow, name: basketRow }], { name: "AAA+BBB+T1", tickers: BASKET }]);
+      screened += bs.hits.length;
+    }
+  }
+  assert.ok(screened >= 4, `${screened} pairs and baskets firing`);
+
+  // ── Optimize: the bars read, the reading now, and each kept regime configuration's signals on each side.
+  const op = OPT.find((x) => x.key === "tva")!;
+  const optRun = async (subject: Subject, frequency = "daily") => {
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency, period: "10y", target_return_pct: 5 }, op.settings.parse({ threshold_cross: false }) as never, subject)));
+    return { spec, rows: (await (RESEARCH[op.kind] as (x: any) => Promise<any>)({ ...spec, list: subjectMetas(subject), datePreset: "10y", top: 6 })).rows as any[] };
+  };
+  let configs = 0;
+  const holdSweep = (row: any, c: number[], v: number[], bars: [number, string, string], what: string) => {
+    assert.ok(!row.none && row.configs.length >= 3, `${what}: ${row.why ?? row.configs?.length}`);
+    assert.deepEqual([row.bars, row.from, row.to], bars, `${what}: the bars`);
+    for (const cfg of row.configs) {
+      const f = flips(c, v, cfg.config.length, cfg.config.smo, cfg.config.mult);
+      assert.equal(cfg.config.signalType, "regime");
+      for (const side of cfg.sides) assert.equal(side.signals, (side.side === "long" ? f.long : f.short).length, `${what}: ${cfg.label} ${side.side}`);
+      if (cfg.label === row.now.config) near(row.now.os, +f.os.at(-1)!.toPrecision(6), `${what}: the oscillator now`);
+      configs++;
+    }
+  };
+  const po = await optRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW", "NOVOL/BBB"));
+  assert.deepEqual([po.spec.settings.runMode, "combinedBasket" in po.spec, po.rows.map((r) => [r.ticker, r.why ?? null])], ["pairCombo", false, [["AAA/BBB", null], ["T1/SOLO", null], ["AAA/NEW", "insufficient pair history"], ["NOVOL/BBB", "no leg A volume (NOVOL)"]]]);
+  holdSweep(po.rows[0], ratioOf("AAA", "BBB"), volOf("AAA"), [n, dates[0], dates[n - 1]], "tva sweep on a pair AAA/BBB");
+  holdSweep(po.rows[1], ratioOf("T1", "SOLO"), volOf("T1"), [n, dates[0], dates[n - 1]], "tva sweep on a pair T1/SOLO");
+  const bo = await optRun(basketOf(...BASKET));
+  assert.deepEqual([bo.spec.settings.runMode, bo.spec.combinedBasket, bo.rows.map((r) => r.ticker)], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [basketRow]]);
+  holdSweep(bo.rows[0], indexOf(BASKET), basketVol(), [n, dates[0], dates[n - 1]], "tva sweep on a basket");
+  const bwo = await optRun(basketOf(...BASKET), "weekly"), wk = weekly(indexOf(BASKET), basketVol());
+  holdSweep(bwo.rows[0], wk.closes, wk.volumes, [ends.length, dates[ends[0]], dates[ends.at(-1)!]], "tva sweep on a basket, weekly");
+  assert.ok(configs >= 12, `${configs} configurations counted again`);
+  if (process.env.TALLY) console.log("TALLY", JSON.stringify({ counted, seen, screened, configs }));
+
+  // The registries: pairs and a basket on the three runs; pairs daily, a basket on any of the page's bars.
+  for (const entry of [op, sc, e]) {
+    assert.deepEqual(Object.keys(entry.subjects ?? {}), ["pairs", "basket"]);
+    assert.match(entry.subjects!.pairs!.refuse({ frequency: "weekly" } as never, {}) ?? "", /pairs run on daily bars/);
+    assert.equal(entry.subjects!.basket!.refuse({ frequency: "monthly" } as never, {}), undefined);
+  }
+  // The page: a pair's load is daily whatever the picker says.
+  assert.ok(fs.readFileSync("client/src/lib/tvaEngine.ts", "utf8").includes('const freq = (runMode === "pair" || runMode === "pairCombo") ? "daily" : resampleMode;'));
+});

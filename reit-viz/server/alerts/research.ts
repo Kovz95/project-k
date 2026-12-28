@@ -249,15 +249,17 @@ const slowStoch: ResearchRun = async (spec) => {
 // page's reason. spec: { list: metas, settings: TvaRunSettings without dateRange / variant, enabledSignalTypes,
 // targetReturn, datePreset, top }.
 const tva: ResearchRun = async (spec) => {
-  const [eng, sw, fr, input, pv] = await Promise.all([
-    import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"),
+  const [eng, sw, fr, input, pv, ds] = await Promise.all([
+    import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"), import("@/lib/dataService"),
   ]);
   const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection) };
-  // As the page hands it over for names: empty, and the load fills it with the date axis.
-  const globalDates: string[] = [];
+  // As the page hands it over: the date axis for pairs (a ratio is placed on it); empty for names and a basket,
+  // and the load fills it.
+  const globalDates: string[] = settings.runMode === "pair" || settings.runMode === "pairCombo" ? await ds.getDates() : [];
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const work = await eng.loadTvaWork(meta, settings, { globalDates, combinedBasketDef: null });
+    // `combinedBasket`: the page's Basket on "combined"; a pair is a row with its legs.
+    const work = await eng.loadTvaWork(meta, settings, { globalDates, combinedBasketDef: spec.combinedBasket ?? null });
     if ("skip" in work) return { ticker: meta.ticker, none: true, why: work.skip };
     const { freq, workPrices, workVolumes, dailyPrices, workDates, weeklyResult, weeklyResampled } = work;
     const sweep = await sw.runTvaSweep({ workPrices, workVolumes, dailyPrices, weeklyResult, weeklyResampled, frequency: settings.frequency, freq, enabledSignalTypes: spec.enabledSignalTypes, targetReturn: spec.targetReturn });
@@ -1112,8 +1114,9 @@ const slowStochEvaluate: ResearchRun = async (spec) => {
 const tvaEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/tvaEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.tvaEvaluateRun({
-    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredAllTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.tvaEvaluateRun({
+    ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
+    filteredAllTickers: [], baskets: [],
     inputSelection: input.defaultInputSelection, dateRange, resampleMode: s.resampleMode,
     length: s.length, smo: s.smo, mult: s.mult, threshold: s.threshold, signalType: s.signalType, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
   }));

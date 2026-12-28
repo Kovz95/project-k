@@ -136,7 +136,8 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: TVA_DEFAULTS.frequency, datePreset: TVA_DEFAULTS.datePreset, side: TVA_EVAL_DEFAULTS.side, targetPct: TVA_DEFAULTS.targetReturn * 100, minHold: TVA_EVAL_DEFAULTS.minHold },
     // pages/TVAOptimizer.tsx handleEvaluate (lib/tvaEvaluate tvaEvaluateRun): the Evaluate tab's state.
     settings: (c, s) => ({ resampleMode: tvaResample(c.frequency), signalType: s.signal, length: s.length, smo: s.smoothing, mult: s.multiplier, threshold: s.threshold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
-    notOffered: NOT_OFFERED,
+    subjects: optimizerSubjects(),
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "oscillators", kind: "research-oscillators-evaluate",
