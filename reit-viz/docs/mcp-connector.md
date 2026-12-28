@@ -312,7 +312,15 @@ With `viz:write`:
   - `now` is the page's: its reading on the name's best configuration, with the rate of change over that
     configuration's period (and its slow period on a fast/slow run), in percent.
   - The ROC page's minimum hold opens at 1 bar, MA Cross's at 0: each run takes its own page's.
-  - Not in it: the Grid Search. Hourly bars came with B5 (below).
+  - Hourly bars came with B5 (below).
+  - **The Grid Search** (2026-12-28, B5): `signal: grid` runs the page's Grid Search button in place of one signal
+    type: every signal type at once over `grid_size`'s configurations (the page's Grid size menu: quick 16,
+    standard 150, deep 374, exhaustive 2,881), on the same names, pairs, basket, metric and bars Optimize takes. Its
+    per-name run moved out of the page as it stood (`lib/rocEngine.ts` runRocGridItem, which the page calls with its
+    pool of workers; the sizes are `lib/rocDefaults.ts` rocGridConfigs) and runs in the worker as
+    `research-roc-grid` (an entry's `kindOf`). Each configuration the page keeps (the 50 best with a signal) answers
+    the Long and Short sides its grid table shows: signals, score, reached the target at 1M, 3M and 6M, the 3M average
+    return and profit factor, and the date of each side's last signal. `grid_size` without `signal: grid` is refused.
   - **A metric, projected bars, pairs and a basket** (2026-12-28, B5): on Optimize, Screen, the saved screen and
     Evaluate, by the shared pieces RSI Regime uses (`server/mcp/researchInput.ts`, `researchSubject.ts`,
     `evaluateScope`). The page's own code already ran all four (`runRocItem`, `loadRocWork`, `rocEvaluateRun`): the

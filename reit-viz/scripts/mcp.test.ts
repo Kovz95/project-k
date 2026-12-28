@@ -22,7 +22,7 @@ import { NEW_PIPE, pipeJudgeSpec, withAddedStep, withStepInd, withUse } from "..
 import { SCREENER_TEMPLATES, screenerPresetBody, stockScreenCondition, stockScreenIndicator, stockScreenTemplateConditions } from "../client/src/lib/stockScreenerDefaults";
 import { STARTER_JUDGES } from "../client/src/lib/pairRankPipe";
 import { PAGE_TOOLS, runsByPage } from "../server/mcp/pageTools";
-import { ROC_DEFAULTS, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
+import { ROC_DEFAULTS, ROC_GRID_SIZES, ROC_SIGNAL_TYPES } from "../client/src/lib/rocDefaults";
 import { SLOW_STOCH_DEFAULTS } from "../client/src/lib/slowStochDefaults";
 import { TVA_DEFAULTS } from "../client/src/lib/tvaDefaults";
 import { DUAL_MA_DEFAULT_CFG } from "../client/src/lib/dualMaDefaults";
@@ -7310,7 +7310,7 @@ test("research_optimize, ROC: the ROC optimizer run on names, the page's own set
   ] };
   assert.match((await call({})).error!, /give tickers or a saved list, one of the two/);
   // A page's own settings are held to the page: a choice it doesn't have, and a setting it doesn't have, are refused and never dropped.
-  assert.match((await call({ tickers: ["AAA"], signal: "crossover" })).error!, /roc's settings: signal: .*Its settings are signal, min_hold_bars, basis/s);
+  assert.match((await call({ tickers: ["AAA"], signal: "crossover" })).error!, /roc's settings: signal: .*Its settings are signal, grid_size, min_hold_bars, basis/s);
   assert.match((await call({ tickers: ["AAA"], ma_types: "EMA" })).error!, /roc's settings: no setting "ma_types"/);
   site.tryJobs.length = 0; site.tryPosts.length = 0;
   site.tryOutcome = { ok: true, ms: 2100, data };
@@ -10322,6 +10322,64 @@ test("research tools, hourly bars on MA Slope: Optimize, Evaluate, the Screen an
   await c.close();
 });
 
+test("research tools, ROC's Grid Search: research_optimize's signal grid runs the page's Grid Search, the grid table's sides answered", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const last = () => site.tryPosts.at(-1) as { screenId: string; spec: Record<string, any> };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  const longSide = { side: "long", signals: 12, score: 1.23456, hit: { "1M": 0.5, "3M": 0.583333, "6M": 0.6 }, avg3M: 0.0312, pf3M: 99, last: "2026-12-18" };
+  site.tryData["research-roc-grid"] = {
+    asked: 2, configs: 150,
+    rows: [
+      { ticker: "AAA", grid: true, kept: 2, bars: 2500, from: "2016-12-28", to: "2026-12-24", combos: [
+        { label: "ROC(20) ↕0", config: { signalType: "zero_cross", period: 20 }, best: "long", score: 1.23456, sides: [longSide, { side: "short", signals: 0, score: 0 }] },
+        { label: "ROC F=10/S=50", config: { signalType: "fast_slow_cross", period: 10, slowPeriod: 50 }, best: "short", score: 0.912, sides: [{ ...longSide, signals: 4, score: 0.5, pf3M: 1.8765 }, { ...longSide, side: "short", score: 0.912, last: "2026-11-02" }] },
+      ] },
+      { ticker: "GLOB", none: true },
+    ],
+  };
+  try {
+    // ── The run: the page's Grid Search on its default size, every other setting as Optimize reads it.
+    const out = (await run("research_optimize", { page: "roc", tickers: ["AAA", "GLOB"], settings: { signal: "grid" } })).data;
+    await run("research_optimize", { page: "roc", tickers: ["AAA"], fresh: true });
+    const one = site.tryPosts.at(-1) as { screenId: string; spec: Record<string, any> }, grid = site.tryPosts.at(-2) as { screenId: string; spec: Record<string, any> };
+    assert.deepEqual([grid.screenId, grid.spec.gridSize, one.screenId, "gridSize" in one.spec], ["research-roc-grid", "standard", "research-roc", false]);
+    assert.deepEqual({ ...grid.spec.settings, signalType: null }, { ...one.spec.settings, signalType: null }, "the Grid Search reads the page's state as Optimize does");
+    assert.deepEqual([out.asked.signal, out.asked.grid_size, out.too_little_history], ["grid", "standard", ["GLOB"]]);
+    assert.deepEqual(out.rows, [{
+      ticker: "AAA", bars: 2500, from: "2016-12-28", to: "2026-12-24", configurations_kept: 2,
+      best: [
+        { configuration: "ROC(20) ↕0", best_side: "long", score: 1.23, sides: [
+          { side: "long", signals: 12, score: 1.23, reached_target_pct: { "1M": 50, "3M": 58.3, "6M": 60 }, average_return_3m_pct: 3.12, profit_factor_3m: "no losing signal", last_signal: "2026-12-18" }] },
+        { configuration: "ROC F=10/S=50", best_side: "short", score: 0.912, sides: [
+          { side: "long", signals: 4, score: 0.5, reached_target_pct: { "1M": 50, "3M": 58.3, "6M": 60 }, average_return_3m_pct: 3.12, profit_factor_3m: 1.88, last_signal: "2026-12-18" },
+          { side: "short", signals: 12, score: 0.912, reached_target_pct: { "1M": 50, "3M": 58.3, "6M": 60 }, average_return_3m_pct: 3.12, profit_factor_3m: "no losing signal", last_signal: "2026-11-02" }] },
+      ],
+    }]);
+    // A size, hourly bars, pairs and a basket: the same run on the same subjects Optimize takes.
+    await run("research_optimize", { page: "roc", tickers: ["AAA"], settings: { signal: "grid", grid_size: "quick" }, frequency: "hourly", fresh: true });
+    assert.deepEqual([last().screenId, last().spec.gridSize, last().spec.settings.hourlyRun], ["research-roc-grid", "quick", true]);
+    await run("research_optimize", { page: "roc", pairs: ["AAA/BBB"], settings: { signal: "grid", grid_size: "deep" }, fresh: true });
+    assert.deepEqual([last().screenId, last().spec.gridSize, last().spec.settings.mode, (last().spec as any).list.map((m: any) => m.ticker)], ["research-roc-grid", "deep", "pairCombo", ["AAA/BBB"]]);
+    await run("research_optimize", { page: "roc", tickers: ["AAA", "BBB"], as_basket: true, settings: { signal: "grid" }, fresh: true });
+    assert.deepEqual([last().screenId, last().spec.settings.mode, last().spec.combinedBasket.tickers], ["research-roc-grid", "basket", ["AAA", "BBB"]]);
+    // ── Refused before anything runs: a size without the Grid Search, and the Grid Search on the Screen or Evaluate.
+    const tries = site.tryPosts.length;
+    assert.equal((await run("research_optimize", { page: "roc", tickers: ["AAA"], settings: { grid_size: "deep" } })).error, "roc's settings: grid_size is read by the Grid Search alone (signal: grid)");
+    for (const tool of ["research_screen", "research_evaluate"]) assert.match((await run(tool, { page: "roc", tickers: ["AAA"], settings: { signal: "grid" } })).error ?? "", /signal/, tool);
+    assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+  } finally {
+    delete site.tryData["research-roc-grid"];
+  }
+  await c.close();
+});
+
 test("research tools, TVA widened: pairs and the names as one basket on its four tools, pairs on daily bars", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie, "ticked");
@@ -10829,7 +10887,7 @@ test("research tools, ROC widened: a metric, projected bars, pairs and the names
 
   // research_pages: the setting, the bars and what else each run takes.
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "roc" } })) as { content: { text: string }[] }).content[0].text);
-  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["signal", "min_hold_bars", "basis", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"], "close"]);
+  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["signal", "grid_size", "min_hold_bars", "basis", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"], "close"]);
   for (const verb of ["optimize", "screen", "evaluate"]) {
     assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], verb);
     assert.match(pg[verb].also_takes.pairs, verb === "optimize" ? /; daily bars only, on the price \(no metric\) and its own returns \(no relative basis\)$/ : /; daily bars only, on the price \(no metric\)$/);
@@ -12213,14 +12271,17 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual([...tools.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]).filter((m) => !/Defaults$/.test(m)), ["forwardReturns"], "and the tools read no other client module but the horizons' labels");
   // A run's kind is one the worker has, and no two pages share one.
   assert.deepEqual(OPTIMIZE.map((p) => p.kind).filter((kind) => !RESEARCH[kind]), []);
+  // A page's other run (ROC's Grid Search) is one the worker has too.
+  assert.deepEqual(OPTIMIZE.filter((p) => p.kindOf).map((p) => [p.key, p.kindOf!(p.settings.parse({ signal: "grid" }) as never)]).filter(([, kind]) => !RESEARCH[kind!]), []);
   assert.equal(new Set(OPTIMIZE.map((p) => p.kind)).size, OPTIMIZE.length);
   // One page: what every run is asked (the page's own defaults) and its own settings, each with its default and choices.
   const roc = (await call({ page: "roc" })).data;
   assert.deepEqual([roc.page, roc.name, roc.at, roc.optimize.run_with], ["roc", coverage.research.roc.label, "/roc-optimizer", "research_optimize"]);
   assert.deepEqual(roc.optimize.every_run, { frequency: ROC_DEFAULTS.frequency, period: ROC_DEFAULTS.datePreset, target_return_pct: ROC_DEFAULTS.targetReturn * 100, frequencies: ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"], periods: ["1y", "3y", "5y", "10y", "20y", "all"] });
-  assert.deepEqual(Object.keys(roc.optimize.settings), ["signal", "min_hold_bars", "basis", "metric"]);
+  assert.deepEqual(Object.keys(roc.optimize.settings), ["signal", "grid_size", "min_hold_bars", "basis", "metric"]);
   assert.deepEqual([roc.optimize.settings.signal.default, roc.optimize.settings.signal.choices, roc.optimize.settings.min_hold_bars, roc.optimize.settings.basis.choices],
-    [ROC_DEFAULTS.signalType, [...ROC_SIGNAL_TYPES], { default: ROC_DEFAULTS.minHold, type: "number", what: "bars a signal must stand before the opposite one counts" }, ["absolute", "relative"]]);
+    [ROC_DEFAULTS.signalType, [...ROC_SIGNAL_TYPES, "grid"], { default: ROC_DEFAULTS.minHold, type: "number", what: "bars a signal must stand before the opposite one counts" }, ["absolute", "relative"]]);
+  assert.deepEqual([roc.optimize.settings.grid_size.default, roc.optimize.settings.grid_size.choices], ["standard", [...ROC_GRID_SIZES]]);
   // By the hub's name too; every setting of every page says what it is; a page without a run says so.
   assert.equal((await call({ page: "MA Cross" })).data.page, "macross");
   for (const p of OPTIMIZE) {
@@ -12245,7 +12306,8 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual((await call({ page: "combo" })).data.optimize.every_run.frequencies, ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]);
   assert.match((await call({ page: "tva" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\) and a custom date range/);
   assert.match((await call({ page: "dualma" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\): the page itself has that$/);
-  assert.match((await call({ page: "roc" })).data.optimize.not_offered, /^a weighted or rebalanced basket, weekly or monthly bars on pairs, .* and the Grid Search: the page itself has those$/);
+  assert.match((await call({ page: "roc" })).data.optimize.not_offered, /^a weighted or rebalanced basket, weekly or monthly bars on pairs, .* and a custom date range: the page itself has those$/);
+  assert.doesNotMatch((await call({ page: "roc" })).data.optimize.not_offered, /Grid Search/);
   assert.match((await call({ page: "nonesuch" })).error!, /no Research page "nonesuch"/);
   await c.close();
 });
