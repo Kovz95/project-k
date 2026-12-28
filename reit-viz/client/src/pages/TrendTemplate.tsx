@@ -31,8 +31,8 @@ import { CreateAlertButton } from "@/stock-alerts/viz/create-alert";
 import { trendAlertPrefill } from "@/stock-alerts/viz/trend-prefill";
 import { highestSeries, lowestSeries, smaSeries } from "@/lib/engine/charts";
 import {
-  TREND_FRAMES, TREND_TEMPLATE_DEFAULTS, toFrameBars, criterionHeader, criterionLabel,
-  type CriterionId, type TrendFrame, type TrendTemplateParams,
+  TREND_FRAMES, TREND_TEMPLATE_DEFAULTS, toFrameBars, criterionHeader, criterionLabel, trendTemplateScreenName, trendTemplateScreenSpec, TREND_PARAM_BOUNDS,
+  type CriterionId, type TrendFrame, type TrendTemplateParams, type TrendQuick,
 } from "@/lib/trendTemplate";
 import type { Hint } from "@/lib/hints/types";
 import { fetchGlobalRs, gradeName, gradeMetricName, loadTrendBars, loadTrendMetricBars, rankScopeRs, type TrendRow } from "@/lib/trendTemplateScan";
@@ -47,7 +47,7 @@ const CIDS: CriterionId[] = ["c1", "c2", "c3", "c4", "c5", "c6", "c7", "c8"];
 const SHORT: Record<CriterionId, string> = { c1: "C1", c2: "C2", c3: "C3", c4: "C4", c5: "C5", c6: "C6", c7: "C7", c8: "C8" };
 const MAX_SESSION_ROWS = 1500;
 const RENDER_CAP = 1500;
-type Quick = "any" | "all" | "near" | "six";
+type Quick = TrendQuick;
 
 const crit = (r: TrendRow, id: CriterionId) => r.grade.criteria.find((c) => c.id === id);
 const passTxt = (p: boolean | null | undefined) => (p === true ? "pass" : p === false ? "fail" : "n/a");
@@ -305,7 +305,7 @@ export default function TrendTemplate() {
       </th>
     );
   };
-  const numIn = (k: keyof TrendTemplateParams, label: string, min: number, max: number, suffix: string, title: string) => (
+  const numIn = (k: keyof TrendTemplateParams, label: string, suffix: string, title: string, [min, max] = TREND_PARAM_BOUNDS[k]) => (
     <label className="flex items-center gap-1 text-[11px] text-muted-foreground" title={title}>
       {label}
       <input type="number" min={min} max={max} value={params[k]} onChange={(e) => { const v = Number(e.target.value); if (Number.isFinite(v)) setParam(k, Math.min(max, Math.max(min, v))); }}
@@ -332,14 +332,14 @@ export default function TrendTemplate() {
             ))}
           </div>
           <span className="text-[10px] text-muted-foreground font-mono">MAs {spec.fast}/{spec.mid}/{spec.slow} · 52w = {spec.year} bars</span>
-          {numIn("aboveLowPct", "≥", 0, 300, "% above 52w low", "C6: minimum % above the 52-week low (book: 30)")}
-          {numIn("withinHighPct", "within", 1, 90, "% of 52w high", "C7: maximum % below the 52-week high (book: 25)")}
-          {numIn("rsMin", "RS ≥", 1, 99, "", "C8: minimum RS rating (book: 70; ideal 80–90+)")}
+          {numIn("aboveLowPct", "≥", "% above 52w low", "C6: minimum % above the 52-week low (book: 30)")}
+          {numIn("withinHighPct", "within", "% of 52w high", "C7: maximum % below the 52-week high (book: 25)")}
+          {numIn("rsMin", "RS ≥", "", "C8: minimum RS rating (book: 70; ideal 80–90+)")}
           <span className="flex items-center gap-1 text-[10px] text-muted-foreground" data-testid="tt-metric-wrap">
             <Hinted id="tt-metric" span hint={{ does: "What the criteria grade: price (default, all 8) or a workbook metric's own trend, e.g. an estimate uptrend on FFO FY2.", read: "On a metric, C1–C7 use its MAs, slope and 52-week range, and a pass means 7 of 7. C8 relative strength is a price-relative concept, so it isn't graded.", note: "Quarterly / monthly series and series that reach zero or below are skipped. Alerts stay on price. Changing it clears the table." }}><span>Graded on</span></Hinted>
             <MetricChangeControl metric={metric} onChange={(v) => onMetricChange(v.metric)} testIdPrefix="tt-metric" hideChange disabled={running} />
           </span>
-          {numIn("slopeMonths", "slow MA up", 1, 12, "mo", "C3: months the slow MA must have been rising (book: at least 1, ideally 4–5)")}
+          {numIn("slopeMonths", "slow MA up", "mo", "C3: months the slow MA must have been rising (book: at least 1, ideally 4–5)")}
           <span className="ml-auto flex items-center gap-1.5">
             {running ? (
               <button onClick={() => { cancelRef.current = true; }} className="h-7 px-2.5 rounded border border-border text-xs flex items-center gap-1" data-testid="tt-stop"><Square className="w-3 h-3" /> Stop</button>
@@ -350,16 +350,8 @@ export default function TrendTemplate() {
             <AlertMeButton
               screenId="trend-template"
               route="/trend-template"
-              defaultName={`Trend Template · ${TREND_FRAMES[frame].label} · ${quick === "near" || quick === "six" ? "7+ of 8" : "all 8"}`}
-              getSpec={() => {
-                if (metricSel) return { error: "Alerts grade price (all 8 criteria). Set Graded on back to Price to save one." };
-                if (!targets.length) return { error: "Nothing in scope: pick a group, add names or choose a basket." };
-                const mode = quick === "near" || quick === "six" ? "near" : "all";
-                return {
-                  spec: { targets: targets.map((t) => ({ ticker: t.ticker, name: t.name })), frame, params, mode },
-                  summary: `Every night: grade ${targets.length.toLocaleString()} name${targets.length === 1 ? "" : "s"} on ${TREND_FRAMES[frame].label.toLowerCase()} bars and report each one that newly passes ${mode === "near" ? "at least 7 of the 8" : "all 8"} Trend Template criteria (RS from the global nightly table).`,
-                };
-              }}
+              defaultName={trendTemplateScreenName(frame, quick)}
+              getSpec={() => trendTemplateScreenSpec(targets, frame, params, quick, metricSel)}
               getConfig={() => { const { rows: _r, skipped: _s, ...cfg } = serializeState() as any; return cfg; }}
               testIdPrefix="tt-alert"
             />

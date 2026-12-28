@@ -297,7 +297,7 @@ keeps B5 and PCA.
 Under way (2026-12-28): `page_screen` tries a page's own nightly screen and `save_page_screen` saves it, one entry a
 page in `server/mcp/pageScreens.ts`; the spec is the page's own builder, run in the screens' worker where it reads
 what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking, Fundamental prints, Heatmap conviction,
-Re-rate and Residence, Ratings and Short Interest.
+Re-rate and Residence, Ratings, Short Interest, Trend Template, the Setups Screener, Analogs, HARSI deciles, Pair Rank, the Pair Screener, Correlation's Dislocations, Performance's Regimes and Earnings reaction.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -986,7 +986,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 244 covered, 12 partly, 16 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 253 covered, 3 partly, 16 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1075,7 +1075,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Ratios: every pair of a group on a metric | ✅ `run_page`, `page_runs`, `pairs_screen`, `metric_pair` |
 |  | The Setups log: start one, read it, run it now | ✅ `setups_log`, `log_setup`, `run_now` |
 |  | Change or delete a Setups log | ✅ `set_setups_log`, `delete_saved` |
-|  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`pair-rank`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Rank Matrix** `/rank-matrix` | Every rank of a group side by side, and where they disagree, with the page's Validate | ✅ `run_page`, `page_runs` |
 |  | The Pairs tab: the pair rankings side by side, with the tab's Validate | ✅ `run_page`, `page_runs` |
 |  | Save a snapshot | – the page has no such press: it saves one by itself after each finished run (one a day for each group and settings), and a connector run is a try, which stores nothing |
@@ -1131,13 +1131,13 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Quick pairs, templates, Open in Charts | view only |
 | **Pair Screener** `/pair-screener` | Every pair of a group: stretch, correlation, cointegration, half-life | ✅ `pairs_screen` |
 |  | Save a pair screen preset | ☐ A2 |
-|  | Its nightly screen (`pair-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`pair-screener`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ✅ `run_page`, `page_runs` |
 |  | Pairwise: rolling correlation, beta, lag, across timeframes | ✅ `run_page`, `page_runs` |
 |  | Regression: how much one metric moves for a move in another, on a name or pooled over a group | ✅ `run_page`, `page_runs` |
 |  | Drivers: which macro series or lists move with a name or a list's close | ✅ `run_page`, `page_runs` |
 |  | Dislocation scan: pairs that have come apart | ✅ `run_page`, `page_runs` |
-|  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Save a matrix list (its series, by name), or update or delete one | ✅ `save_matrix_list`, `delete_saved` |
 |  | Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one | ✅ `save_pair_template`, `delete_saved` |
 |  | Save a scan preset | ☐ A2 |
@@ -1154,14 +1154,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A seasonal window's path, and the out-of-sample check ("Does it stay the course?") | ✅ `seasonality` |
 |  | How names did in each state of rates, the curve, inflation or credit | ✅ `macro_regimes` |
 |  | Two regimes crossed, the walk-forward check, the sensitivity grid | ✅ `macro_regimes` |
-|  | Its nightly screen (`macro-regime-flip`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`macro-regime-flip`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Its nightly screen (`seasonal-upcoming`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Event Lab › Earnings calendar** `/earnings-calendar` | Who reports when | ✅ `earnings_calendar` |
 | **Event Lab › Earnings reaction, Guidance walk, Fundamental drivers** `/earnings-reaction` `/guidance-walk` `/fundamental-drivers` | Past reports, surprises and the moves around them | ✅ `earnings_history`, `event_returns` |
 |  | Reported and estimated fundamentals, with revisions | ✅ `fundamentals`, `estimate_revisions`, `dividends` |
 |  | Guidance walk as the page lays it out: print by print, and each fiscal year's table | ✅ `run_page`, `page_runs`, `fundamentals` |
 |  | The drivers regression as the page lays it out | ✅ `run_page`, `page_runs`, `fundamentals` |
-|  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed each time a set of conditions fired, for a name, a pair, a group or a set of pairs | ✅ `run_page`, `page_runs`, `condition_history`, `cohort_backtest` |
 |  | Today's move in sigmas across names, with the live session | ✅ `run_page`, `page_runs` |
@@ -1221,7 +1221,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 |  | Shootout between configurations | ☐ B5 |
 | **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
-|  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **RSI Regime** `/rsi-regime` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
@@ -1243,7 +1243,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
-|  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | The pullback setup on a name or a pair | ✅ `harsi_setup` |
 |  | A metric as the input series, pairs and the names as one basket (the last two on daily bars, as the page offers them), on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 |  | Hourly bars | ☐ B5 |
@@ -1319,14 +1319,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | Page | What a person does there | Through the connector |
 |---|---|---|
 | **Setups Screener** `/setups` `/setups-screener` | Names whose setup today looks like a chosen one | ✅ `run_page`, `page_runs` |
-|  | Its nightly screen (`setups-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`setups-screener`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ✅ `run_page`, `page_runs` |
 | **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Save an MTF setup on its Templates bar | ☐ A2 |
 |  | Bookmark a name | ✕ off: kept in the browser alone (localStorage), so nothing on the server can read or write it |
 | **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ✅ `run_page`, `page_runs` |
-|  | Its nightly screen (`analogs`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`analogs`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 
 ### Walls
 

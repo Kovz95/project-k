@@ -66,7 +66,7 @@ import { pipeJudgesFor, isLegPipeMetric, resolvePipeSpecs, sourceLabel, STARTER_
 import { loadLegPipeCloses } from "@/lib/pairRankPipeLoad";
 import {
   PAIR_RANK_DEFAULTS, judgeExtras, presetPatch, presetSpecs, pairingOf, scopeOf, confMinOf, basisModeOf, combineOf, ladderOf, freqOf, canRunOf,
-  priceGateOf, runCfgOf, addedJudge, skippedOf, type GroupLevel, type PairRankConfig,
+  priceGateOf, runCfgOf, addedJudge, skippedOf, pairRankScreenName, pairRankScreenSpec, type GroupLevel, type PairRankConfig,
 } from "@/lib/pairRankSettings";
 import { compositeEntry, compositePatch, withComposite, withoutComposite, type SavedComposite } from "@/lib/pairRankComposites";
 import {
@@ -1762,26 +1762,8 @@ export default function PairRank({ initialTab }: { initialTab?: Tab } = {}) {
             screenId="pair-rank"
             route="/pair-rank"
             presetKey="reit-viz:pair-rank:presets"
-            defaultName={`Pair Rank · ${presetLabel} · ${legs.length} names`}
-            getSpec={() => {
-              if (!canRun) return { error: within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope." };
-              const runCfg = runCfgOf(cfg, within);
-              const judgeLabel = effLadder ? `${ladderLabel(effLadder)} ${effLadder.rule} ladder${ladderPresetLabel(effLadder) ? ` (${ladderPresetLabel(effLadder)})` : ""} on ${presetLabel}` : presetLabel;
-              if (within && scope.partition) {
-                // Groups resolved now (like legs), so the nightly run never depends on live classification data.
-                const groups = scope.partition.groups.map((g) => ({ label: g.label, legs: g.idx.map((i) => legs[i]) }));
-                const edge = 5;
-                return {
-                  spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg, pairing, groups },
-                  summary: `Every night: re-rank these ${legs.length} names within their ${groupCount} ${pairingLevelLabel} ${groupCount === 1 ? "group" : "groups"} with ${judgeLabel} and report names that enter the top or bottom of their group (up to ${edge} a side, ⌊n/3⌋ for small groups).`,
-                };
-              }
-              const edge = Math.min(5, Math.floor(legs.length / 3));
-              return {
-                spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg },
-                summary: `Every night: re-rank these ${legs.length} names with ${judgeLabel} and report names that enter the top ${edge} or bottom ${edge}.`,
-              };
-            }}
+            defaultName={pairRankScreenName(presetLabel, legs.length)}
+            getSpec={() => pairRankScreenSpec({ cfg, within, canRun, levelLabel: pairingLevelLabel, scope, specs: activeSpecs, presetLabel, pairing })}
             getConfig={() => ({ cfg, legEdits, colFilters: cf.filters, callsColFilters: cfCalls.filters })}
             testIdPrefix="prk-alert"
           />

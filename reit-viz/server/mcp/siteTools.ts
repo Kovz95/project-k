@@ -53,7 +53,8 @@ import { parsePairTicker } from "@/lib/pairSymbol";
 import { chartLink, encodeScanView, scanViewLink, SCAN_VIEW_MAX_CHARS } from "@/lib/chartLinks";
 import { paneConditions, scanChartSpec, SCAN_CHART_TF_ENUM, SCAN_CHART_TF_NAME } from "@/stock-alerts/viz/scan-charts";
 import { ratioCandlesAt } from "@/lib/ratioCandles";
-import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
+import { REGIME_FIELDS, regimeSpecOf, type RegimeAsk } from "./settingDoc";
+import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, specLabel, stateNames, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
 import { courseCounts } from "@/lib/courseColumns";
 import { courseStats, seasonalYearStats, summarizeSeasonalPaths, type SeasonalPaths } from "@shared/seasonalScan";
 import type { CourseCell, CourseStat } from "@shared/seasonalCourse";
@@ -1778,21 +1779,6 @@ export function siteReadTools(k: Kit): void {
     return { series, ...(unknown.length ? { unknown_ids: unknown, hint: "call without ids for the catalog" } : {}) };
   }));
 
-  const REGIME_KEYS = REGIME_PRESETS.map((p) => p.key) as [string, ...string[]];
-  const REGIME_DRIVERS = Object.keys(DRIVERS) as [string, ...string[]];
-  type RegimeAsk = {
-    preset?: string; driver?: string; mode?: "direction" | "level" | "percentile"; transform?: "yoy" | "ann3m" | "ann6m"; lookback_days?: number; band?: number; hi?: number; lo?: number;
-    pct_years?: number; pct_hi?: number; pct_lo?: number; confirm_days?: number;
-  };
-  /** The page's own spec: a preset's, or the driver's defaults (shared/macroRegimes normalizeSpec), with what was given on top. */
-  function regimeSpecOf(a: RegimeAsk): RegimeSpec {
-    const from = a.preset ? REGIME_PRESETS.find((p) => p.key === a.preset)!.spec : normalizeRegimeSpec({ driver: a.driver as DriverId, mode: a.mode });
-    const given = Object.fromEntries(Object.entries({
-      mode: a.mode, transform: a.transform, lookbackDays: a.lookback_days, band: a.band, hi: a.hi, lo: a.lo, pctYears: a.pct_years, pctHi: a.pct_hi, pctLo: a.pct_lo, confirmDays: a.confirm_days,
-    }).filter(([, v]) => v !== undefined));
-    return normalizeRegimeSpec({ ...from, ...given });
-  }
-
   /** Regimes' Validate panel: the rank walked forward (POST /api/performance/regimes/validate, the page's body), with its
    *  verdict and table by the panel's rules (lib/regimeChecks). */
   async function regimeValidate(spec: RegimeSpec, spec2: RegimeSpec | null, names: string[], years: number, basis: "abs" | "rel", ctx: Ctx) {
@@ -1847,18 +1833,10 @@ export function siteReadTools(k: Kit): void {
       "`cross` and `view` give the page's Cross, Validate and Sensitivity.",
     ].join(" "),
     inputSchema: {
-      preset: z.enum(REGIME_KEYS).optional(), driver: z.enum(REGIME_DRIVERS).optional(), mode: z.enum(["direction", "level", "percentile"]).optional(),
-      transform: z.enum(["yoy", "ann3m", "ann6m"]).optional(), lookback_days: z.number().int().min(5).max(730).optional(), band: z.number().min(0).optional(),
-      hi: z.number().optional(), lo: z.number().optional(), pct_years: z.number().int().min(0).max(30).optional(), pct_hi: z.number().min(1).max(99).optional(), pct_lo: z.number().min(1).max(99).optional(),
-      confirm_days: z.number().int().min(0).max(120).optional(),
+      ...REGIME_FIELDS,
       tickers: z.array(z.string()).max(1000).optional(), list: z.string().max(120).optional(), basis: z.enum(["abs", "rel"]).default("abs"),
       after: z.string().max(60).optional(), top: z.number().int().min(1).max(500).default(60),
-      cross: z.object({
-        preset: z.enum(REGIME_KEYS).optional(), driver: z.enum(REGIME_DRIVERS).optional(), mode: z.enum(["direction", "level", "percentile"]).optional(),
-        transform: z.enum(["yoy", "ann3m", "ann6m"]).optional(), lookback_days: z.number().int().min(5).max(730).optional(), band: z.number().min(0).optional(),
-        hi: z.number().optional(), lo: z.number().optional(), pct_years: z.number().int().min(0).max(30).optional(), pct_hi: z.number().min(1).max(99).optional(), pct_lo: z.number().min(1).max(99).optional(),
-        confirm_days: z.number().int().min(0).max(120).optional(),
-      }).optional().describe("Regime B, given as the first is: the rows read every pair of states, as the page's Cross does, sorted by today's spell at +1M, with no gap or luck"),
+      cross: z.object(REGIME_FIELDS).optional().describe("Regime B, given as the first is: the rows read every pair of states, as the page's Cross does, sorted by today's spell at +1M, with no gap or luck"),
       view: z.enum(["states", "validate", "sensitivity"]).default("states").describe("validate: the rank of today's state walked forward month-end to month-end over `years`, with its verdict and, per horizon, the rank correlation, its t, the top-minus-bottom-fifth spread and what time-shifted regimes give by chance (10 names at least). sensitivity (no cross): the first-minus-second gap as the regime's two main settings move, for the names' median or one `ticker`, each cell with its spells and settings"),
       years: z.number().int().refine((y) => [0, 5, 8, 10].includes(y), "years is 5, 8, 10, or 0 for all history (the page's choices)").default(10).describe("validate: the years walked (0 = all history)"),
       ticker: z.string().max(40).optional().describe("sensitivity: one name's grid instead of the median of the names"),

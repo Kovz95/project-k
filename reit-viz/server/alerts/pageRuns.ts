@@ -31,8 +31,8 @@ export interface PairRankAsk {
 
 // ── Pair Rank (/pair-rank): the page's settings worked out by lib/pairRankSettings as the page works them out, from
 // what was asked over the page's defaults, with the workbook's classification (and its reclassifications) for the
-// within-group scope. Both runs below start here.
-async function pairRankSetup(spec: Record<string, any>) {
+// within-group scope. Both runs below start here, and so does its nightly screen (./pageScreenSpecs.ts).
+export async function pairRankSetup(spec: Record<string, any>) {
   const [S, A, R, pipe, { computeClassTaxonomy }, { classifiedMetas }] = await Promise.all([
     import("@/lib/pairRankSettings"), import("@/lib/pairRankAlert"), import("@/lib/pairRank"), import("@/lib/pairRankPipe"), import("@/lib/classTaxonomy"), import("./adapters"),
   ]);
@@ -344,8 +344,10 @@ const correlationDislocation: ResearchRun = async (spec) => {
 // spec: { ticker, pairB, freq, asOf, bench, conditions: [{ measure, params, mode, width, lo, hi, direction }],
 // regime: { series, mode, months, level } | null (null = off; absent = the page's), outcome, outcomeChange }.
 const ANALOG_MODES = ["near", "nearPct", "percentile", "decile", "range", "exact"];
-const analogs: ResearchRun = async (spec) => {
-  const [C, M, { runAnalogs }] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogMeasures"), import("@/lib/analogEngine")]);
+/** What Analogs reads of a run's subject and conditions, each as the page's controls take it (a condition at the
+ *  measure's defaults, fitted to the bars). The page's run and its nightly screen (./pageScreenSpecs.ts) read them here. */
+export async function analogsAsked(spec: Record<string, any>) {
+  const [C, M] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogMeasures")]);
   const freq: "daily" | "weekly" | "monthly" = spec.freq ?? "daily";
   if (!["daily", "weekly", "monthly"].includes(freq)) throw new Error(`no bar size "${freq}": daily, weekly or monthly`);
   const D = C.defaultAnalogConfig();
@@ -370,6 +372,12 @@ const analogs: ResearchRun = async (spec) => {
       return C.fitTf({ ...base, params: { ...base.params, ...(c.params ?? {}) }, mode, width: Number.isFinite(c.width) ? c.width : m.width, lo: c.lo ?? null, hi: c.hi ?? null, direction: c.direction ?? "any" }, freq);
     })
     : D.conditions.map((c) => C.fitTf(c, freq));
+  return { ticker, pairB, freq, conditions };
+}
+
+const analogs: ResearchRun = async (spec) => {
+  const [C, M, { runAnalogs }] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogMeasures"), import("@/lib/analogEngine")]);
+  const { ticker, pairB, freq, conditions } = await analogsAsked(spec);
   const cfg = { ticker, pairB, freq, asOf: String(spec.asOf ?? ""), bench: String(spec.bench ?? "").trim().toUpperCase(), conditions, outcome: spec.outcome, outcomeChange: spec.outcomeChange };
   const regime = spec.regime === null ? { ...C.DEFAULT_REGIME, series: "" } : { ...C.DEFAULT_REGIME, ...(spec.regime ?? {}) };
   const series = await C.loadAnalogBars(cfg);
@@ -530,11 +538,12 @@ const similarSetups: ResearchRun = async (spec) => {
 // name's search, or the consensus across presets), the composite at the horizon, the page's table order and top lists.
 // spec: { tickers, features, algo, n, exclusion, dtwWindow, kernelH, regimeK, bars, asOf, horizon, consensus, presets,
 // top }; anything left out is the page's default.
-const setupsScreen: ResearchRun = async (spec) => {
-  const [E, SD, A, MF] = await Promise.all([import("@/lib/setupsScreenEngine"), import("@/lib/setupsScreenDefaults"), import("@/lib/similarSetupsAlgorithms"), import("@/lib/similarMetricFeatures")]);
+/** What the Setups Screener reads of a run's settings, each as the page's controls take it (its features, algorithm,
+ *  choices, bars, horizon and consensus presets). The table's run and its nightly screen (./pageScreenSpecs.ts) read
+ *  them here. */
+export async function setupsAsked(spec: Record<string, any>) {
+  const [SD, A, MF] = await Promise.all([import("@/lib/setupsScreenDefaults"), import("@/lib/similarSetupsAlgorithms"), import("@/lib/similarMetricFeatures")]);
   const D = SD.SETUPS_SCREEN_DEFAULTS, C = SD.SETUPS_SCREEN_CHOICES;
-  const tickers: string[] = Array.isArray(spec.tickers) ? [...new Set<string>(spec.tickers.map(upper).filter(Boolean))] : [];
-  if (!tickers.length) throw new Error("Universe is empty");
   const known = new Set([...A.featureKeys, ...Object.keys(A.timeFeatureMeta)]);
   const enabled = Array.isArray(spec.features) && spec.features.length ? new Set<string>(spec.features.map(String)) : SD.defaultSetupsFeatures();
   const unknown = [...enabled].filter((k) => !known.has(k) && !MF.parseMetricFeatureKey(k));
@@ -554,12 +563,20 @@ const setupsScreen: ResearchRun = async (spec) => {
   const presets = Array.isArray(spec.presets) && spec.presets.length ? new Set<string>(spec.presets.map(String)) : SD.defaultSetupsConsensusPresets();
   const badPreset = [...presets].filter((x) => !(x in A.featurePresets));
   if (badPreset.length) throw new Error(`no preset ${badPreset.map((x) => `"${x}"`).join(", ")}: the page's are ${Object.keys(A.featurePresets).join(", ")}`);
-  const presetsMap = consensus ? SD.setupsPresetsMap(presets) : {};
-  const run = {
-    tickers, consensusMode: consensus, enabled, presetsMap, algo, exclusion: pick("exclusion", spec.exclusion, D.exclusion, C.exclusion),
+  return {
+    enabled, algo, bars: bars as "daily" | "weekly", horizon, consensus, presets, exclusion: pick("exclusion", spec.exclusion, D.exclusion, C.exclusion),
     algoParams: { n: pick("n", spec.n, D.n, C.n), dtwWindow: pick("dtwWindow", spec.dtwWindow, D.dtwWindow, C.dtwWindow), kernelH: pick("kernelH", spec.kernelH, D.kernelH, C.kernelH), regimeK: pick("regimeK", spec.regimeK, D.regimeK, C.regimeK) },
-    asOf: spec.asOf ? String(spec.asOf) : undefined, bars: bars as "daily" | "weekly",
   };
+}
+
+const setupsScreen: ResearchRun = async (spec) => {
+  const [E, SD, A] = await Promise.all([import("@/lib/setupsScreenEngine"), import("@/lib/setupsScreenDefaults"), import("@/lib/similarSetupsAlgorithms")]);
+  const D = SD.SETUPS_SCREEN_DEFAULTS;
+  const tickers: string[] = Array.isArray(spec.tickers) ? [...new Set<string>(spec.tickers.map(upper).filter(Boolean))] : [];
+  if (!tickers.length) throw new Error("Universe is empty");
+  const { enabled, algo, bars, horizon, consensus, presets, exclusion, algoParams } = await setupsAsked(spec);
+  const presetsMap = consensus ? SD.setupsPresetsMap(presets) : {};
+  const run = { tickers, consensusMode: consensus, enabled, presetsMap, algo, exclusion, algoParams, asOf: spec.asOf ? String(spec.asOf) : undefined, bars };
   const results = E.withComposite(await E.runSetupsScreen(run, await E.loadSetupsBench()), horizon as import("@/lib/setupsScreenEngine").Horizon, consensus);
   // The page's table as it opens: by composite, highest first, a name without one after, then the names not searched.
   const sorted = E.sortSetupsRows(results, D.sortCol, D.sortDir, horizon as import("@/lib/setupsScreenEngine").Horizon);
