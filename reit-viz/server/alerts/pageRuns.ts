@@ -31,8 +31,8 @@ export interface PairRankAsk {
 
 // ── Pair Rank (/pair-rank): the page's settings worked out by lib/pairRankSettings as the page works them out, from
 // what was asked over the page's defaults, with the workbook's classification (and its reclassifications) for the
-// within-group scope. Both runs below start here.
-async function pairRankSetup(spec: Record<string, any>) {
+// within-group scope. Both runs below start here, and so does its nightly screen (./pageScreenSpecs.ts).
+export async function pairRankSetup(spec: Record<string, any>) {
   const [S, A, R, pipe, { computeClassTaxonomy }, { classifiedMetas }] = await Promise.all([
     import("@/lib/pairRankSettings"), import("@/lib/pairRankAlert"), import("@/lib/pairRank"), import("@/lib/pairRankPipe"), import("@/lib/classTaxonomy"), import("./adapters"),
   ]);

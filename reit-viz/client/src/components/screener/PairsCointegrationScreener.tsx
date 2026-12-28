@@ -39,6 +39,7 @@ import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
 import { ColumnFilterBar, ColumnFilterButton } from "@/components/ColumnFilter";
 import { pairScreenerColumns, emptyClassFiltersLocal, MIN_HISTORY, MIN_WEEKLY, BATCH_SIZE, SPREAD_Z_WINDOW, KEEP_ALL_PAIRS, adfTest, computeOlsResiduals, computeRatioResiduals, computeOlsResidualsSingle, computeZScore, runBacktest, screenPair, pairPassesFilters, type PairResult, type ClassFilters } from "@/lib/pairsScreenerEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { PAIR_SCREENER_BOUNDS as PSB, PAIR_SCREENER_DEFAULTS as PSD, pairScreenerScreenName, pairScreenerScreenSpec } from "@/lib/pairScreenerAlert";
 import { runCointScreen } from "@/lib/pairsCointRun";
 import { SAVE_ROWS } from "@/lib/pairsScreenerMath";
 import { scopeLabel } from "@/lib/groupScope";
@@ -59,7 +60,7 @@ export function PairsCointegrationScreener() {
   const { metas } = useGlobalUniverse();
   const universePin = useUniversePin();
 
-  const [model, setModel] = useState<"ols" | "ratio">("ols");
+  const [model, setModel] = useState<"ols" | "ratio">(PSD.model);
   const [scope, setScope] = useState<"universe" | "pairCombo">("universe");
   const [classFilters, setClassFilters] = useState<ClassFilters>(emptyClassFiltersLocal);
   const [classSearch, setClassSearch] = useState("");
@@ -67,19 +68,19 @@ export function PairsCointegrationScreener() {
   const [source, setSource] = useState<"workbook" | "global">("workbook");
   const { metas: globalMetas } = useGlobalUniverse();
 
-  const [olsResidWindow, setOlsResidWindow] = useState(52);
-  const [betaLookback, setBetaLookback] = useState(52);
-  const [verifyDays, setVerifyDays] = useState(1500);
-  const [pMax, setPMax] = useState(0.1);
-  const [hlMin, setHlMin] = useState(5);
-  const [hlMax, setHlMax] = useState(60);
-  const [absZMin, setAbsZMin] = useState(1.5);
-  const [stableOnly, setStableOnly] = useState(false);
-  const [minWinRate, setMinWinRate] = useState(0.55);
-  const [btResidMode, setBtResidMode] = useState<"rolling" | "insample">("rolling");
-  const [btRollingWindow, setBtRollingWindow] = useState(252);
+  const [olsResidWindow, setOlsResidWindow] = useState(PSD.olsResidWindow);
+  const [betaLookback, setBetaLookback] = useState(PSD.betaLookback);
+  const [verifyDays, setVerifyDays] = useState(PSD.verifyDays);
+  const [pMax, setPMax] = useState(PSD.pMax);
+  const [hlMin, setHlMin] = useState(PSD.hlMin);
+  const [hlMax, setHlMax] = useState(PSD.hlMax);
+  const [absZMin, setAbsZMin] = useState(PSD.absZMin);
+  const [stableOnly, setStableOnly] = useState(PSD.stableOnly);
+  const [minWinRate, setMinWinRate] = useState(PSD.minWinRate);
+  const [btResidMode, setBtResidMode] = useState<"rolling" | "insample">(PSD.btResidMode);
+  const [btRollingWindow, setBtRollingWindow] = useState(PSD.btRollingWindow);
   // Daily or weekly bars (frequency plan F3 low): the day settings convert to weeks.
-  const [bars, setBars] = useState<"daily" | "weekly">("daily");
+  const [bars, setBars] = useState<"daily" | "weekly">(PSD.bars);
 
   // "As of": screen on the bars up to this date (what the screen would have
   // shown that day); "View" then opens /pairs with the ratio chart's trendlines
@@ -398,19 +399,8 @@ export function PairsCointegrationScreener() {
             screenId="pair-screener"
             route="/pair-screener"
             presetKey="reit-viz:pair-screener:presets"
-            defaultName={`Pair Screener · ${model.toUpperCase()} · ${tickerList.length} names`}
-            getSpec={() => {
-              if (tickerList.length < 2) return { error: "Need at least 2 names in scope." };
-              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-              return {
-                spec: {
-                  tickers: tickerList,
-                  settings: { betaLookback, olsResidWindow, verifyDays, model, absZMin, btResidMode, btRollingWindow, ...(bars === "weekly" ? { bars } : {}) },
-                  filters: { pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate },
-                },
-                summary: `Every night: test the ${totalPairs} pairs and report pairs that newly pass the screen (p ≤ ${pMax}, half-life ${hlMin}–${hlMax}, |z| ≥ ${absZMin}). A large group stops on its time budget, says how far it got, and carries on the next night.`,
-              };
-            }}
+            defaultName={pairScreenerScreenName(model, tickerList.length)}
+            getSpec={() => pairScreenerScreenSpec(tickerList, asOf, { model, olsResidWindow, betaLookback, verifyDays, pMax, hlMin, hlMax, absZMin, stableOnly, minWinRate, btResidMode, btRollingWindow, bars })}
             getConfig={() => { const { allResults: _r, ...cfg } = getWorkspaceState() as any; return cfg; }}
             testIdPrefix="pairscreener-alert"
           />
@@ -468,17 +458,17 @@ export function PairsCointegrationScreener() {
             ))}
           </div>
         </div>
-        <NumericField label="OLS Resid Window" value={olsResidWindow} onChange={setOlsResidWindow} min={20} max={520} testId="screener-ols-window" />
-        <NumericField label="Beta Lookback" value={betaLookback} onChange={setBetaLookback} min={20} max={520} testId="screener-beta-lookback" />
-        <NumericField label="Verify Window (d)" value={verifyDays} onChange={setVerifyDays} min={252} max={4000} testId="screener-verifydays" />
+        <NumericField label="OLS Resid Window" value={olsResidWindow} onChange={setOlsResidWindow} min={PSB.olsResidWindow[0]} max={PSB.olsResidWindow[1]} testId="screener-ols-window" />
+        <NumericField label="Beta Lookback" value={betaLookback} onChange={setBetaLookback} min={PSB.betaLookback[0]} max={PSB.betaLookback[1]} testId="screener-beta-lookback" />
+        <NumericField label="Verify Window (d)" value={verifyDays} onChange={setVerifyDays} min={PSB.verifyDays[0]} max={PSB.verifyDays[1]} testId="screener-verifydays" />
 
         <div className="h-7 w-px bg-border mx-1" />
         <div className="flex items-center gap-1 text-muted-foreground"><ChevronDown className="w-3 h-3" />Tradeable composite filters:</div>
 
-        <NumericField label="Coint p ≤" value={pMax} onChange={setPMax} step={0.01} min={0.01} max={0.5} testId="screener-pmax" />
-        <NumericField label="Half-Life min (d)" value={hlMin} onChange={setHlMin} min={1} max={500} testId="screener-hlmin" />
-        <NumericField label="Half-Life max (d)" value={hlMax} onChange={setHlMax} min={1} max={500} testId="screener-hlmax" />
-        <NumericField label="|Z| ≥" value={absZMin} onChange={setAbsZMin} step={0.1} min={0} max={5} testId="screener-absz" />
+        <NumericField label="Coint p ≤" value={pMax} onChange={setPMax} step={0.01} min={PSB.pMax[0]} max={PSB.pMax[1]} testId="screener-pmax" />
+        <NumericField label="Half-Life min (d)" value={hlMin} onChange={setHlMin} min={PSB.hlMin[0]} max={PSB.hlMin[1]} testId="screener-hlmin" />
+        <NumericField label="Half-Life max (d)" value={hlMax} onChange={setHlMax} min={PSB.hlMax[0]} max={PSB.hlMax[1]} testId="screener-hlmax" />
+        <NumericField label="|Z| ≥" value={absZMin} onChange={setAbsZMin} step={0.1} min={PSB.absZMin[0]} max={PSB.absZMin[1]} testId="screener-absz" />
 
         <div className="h-7 w-px bg-border mx-1" />
 
@@ -486,7 +476,7 @@ export function PairsCointegrationScreener() {
           <Tooltip>
             <TooltipTrigger asChild>
               <div>
-                <NumericField label="Min Win %" value={Math.round(minWinRate * 100)} onChange={v => setMinWinRate(Math.max(0, Math.min(100, v)) / 100)} step={1} min={0} max={100} testId="screener-min-winrate" />
+                <NumericField label="Min Win %" value={Math.round(minWinRate * 100)} onChange={v => setMinWinRate(Math.max(PSB.minWinRatePct[0], Math.min(PSB.minWinRatePct[1], v)) / 100)} step={1} min={PSB.minWinRatePct[0]} max={PSB.minWinRatePct[1]} testId="screener-min-winrate" />
               </div>
             </TooltipTrigger>
             <TooltipContent side="bottom" className="max-w-xs text-xs leading-relaxed">
@@ -525,8 +515,8 @@ export function PairsCointegrationScreener() {
                   <option value="insample">Full-sample (in-sample)</option>
                 </select>
                 {btResidMode === "rolling" && (
-                  <input type="number" min={60} max={1500} step={20} value={btRollingWindow}
-                    onChange={e => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= 60 && v <= 1500) setBtRollingWindow(v); }}
+                  <input type="number" min={PSB.btRollingWindow[0]} max={PSB.btRollingWindow[1]} step={20} value={btRollingWindow}
+                    onChange={e => { const v = parseInt(e.target.value, 10); if (Number.isFinite(v) && v >= PSB.btRollingWindow[0] && v <= PSB.btRollingWindow[1]) setBtRollingWindow(v); }}
                     className="h-7 w-16 px-2 text-xs bg-background border border-border rounded"
                     data-testid="screener-bt-rolling-window" title="Rolling β window (bars)" />
                 )}

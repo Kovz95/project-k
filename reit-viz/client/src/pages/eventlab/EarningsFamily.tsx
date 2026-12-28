@@ -55,6 +55,10 @@ import {
   type SurpriseBasis, type SurpriseConfig, type MeasureCfg,
   type LoadedPrints, type PrintEvent, type MatchFilter, type RunUpBars, type Verdict,
 } from "@/lib/earningsReaction";
+import {
+  EARNINGS_DEFAULTS, HORIZON_CHOICES, POOLS, POOL_LABEL, SURPRISES, SURPRISE_BASES, SURPRISE_BASIS_LABEL, YEARS_CHOICES, earningsReactionScreenName, earningsReactionScreenSpec,
+  pairSubjects, surpriseCfgOf, surpriseSignLabel, withSurpriseBasis, type EarningsSettings, type Pool, type Surprise,
+} from "@/lib/earningsReactionDefaults";
 import "@/lib/hints/earningsReaction"; // registers the earnings-measure-* hints
 import { Hinted } from "@/components/Hinted";
 import MetricChangeControl from "@/components/MetricChangeControl";
@@ -68,10 +72,9 @@ import { onDataCleared } from "@/lib/dataCaches";
 const EARN_FS_CTX: FsCtx = { counted: "matched prints with this horizon available", from: "the reaction close" };
 
 type View = "playbook" | "screen";
-type Pool = "off" | "subsector" | "sector" | "scope";
-type Surprise = "any" | "beat" | "miss";
-
-const HORIZON_CHOICES = [5, 7, 10, 14, 20, 30, 60];
+// The settings, their defaults and menus, a pair set's subjects and the Screen's alert: lib/earningsReactionDefaults.
+type Settings = EarningsSettings;
+const DEFAULTS = EARNINGS_DEFAULTS;
 const pct = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : `${v >= 0 ? "+" : ""}${v.toFixed(d)}%`);
 const num = (v: number | null | undefined, d = 2) => (v == null || !Number.isFinite(v) ? "—" : v.toFixed(d));
 const hit = (p: number | null | undefined) => (p == null || !Number.isFinite(p) ? "—" : `${(p * 100).toFixed(0)}%`);
@@ -81,34 +84,6 @@ const etToday = () => new Intl.DateTimeFormat("en-CA", { timeZone: "America/New_
 const selectCls = "bg-background border border-border rounded px-1.5 py-1 text-xs";
 const inputCls = "bg-background border border-border rounded px-1.5 py-1 text-xs w-16";
 const lbl = "text-[9px] uppercase text-muted-foreground tracking-wider";
-
-interface Settings {
-  band: number;
-  years: number;
-  primaryH: number;
-  minN: number;
-  runUpOn: boolean; runUpBars: RunUpBars; runUpLo: number; runUpHi: number;
-  driftOn: boolean; driftBars: number; driftLo: number; driftHi: number;
-  surprise: Surprise;
-  /** Surprise basis: Street FY1 revision on the workbook consensus (metric + bars) or FMP's GAAP EPS beat. */
-  surpriseBasis: SurpriseBasis; surpriseMetric: string; surpriseBars: number;
-  /** With a surprise sign: only prints with |surprise| ≥ this many %. */
-  surpriseMin: number;
-  pool: Pool;
-  lastDays: number;
-  upcoming: boolean;
-  asOf: string;
-  /** Pair screen: rows on leg A's prints, or on either leg's (reporter always on top). */
-  pairPrints: "a" | "either";
-}
-const DEFAULTS: Settings = {
-  band: 2, years: 0, primaryH: 14, minN: 10,
-  runUpOn: false, runUpBars: 10, runUpLo: 3, runUpHi: 100,
-  driftOn: false, driftBars: 5, driftLo: -100, driftHi: -2,
-  surprise: "any", surpriseBasis: DEFAULT_SURPRISE.basis, surpriseMetric: DEFAULT_SURPRISE.metric, surpriseBars: DEFAULT_SURPRISE.bars, surpriseMin: 0,
-  pool: "off", lastDays: 5, upcoming: false, asOf: "", pairPrints: "a",
-};
-const surpriseCfgOf = (s: Settings): SurpriseConfig => ({ basis: s.surpriseBasis, metric: s.surpriseMetric, bars: s.surpriseBars });
 
 function buildFilter(s: Settings, reactionRet: number, excludeDate: string | null, requireHorizon: number): MatchFilter {
   return {
@@ -271,15 +246,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
   }, [earnPairs, pairSet.legs]);
   const subjects = useMemo<Array<LoadSubject & { name?: string; subsector?: string }>>(() => {
     if (!pairMode) return scoped as any[];
-    const legSet = new Set(pairSet.legs);
-    const out: Array<LoadSubject & { name: string; subsector: string }> = [];
-    for (const p of earnPairs) {
-      const ab = splitPairKey(p, legSet);
-      if (!ab) continue;
-      out.push({ ticker: p, legA: ab[0], legB: ab[1], name: "Pair ratio", subsector: "Pair" });
-      if (settings.pairPrints === "either") out.push({ ticker: `${ab[1]}/${ab[0]}`, legA: ab[1], legB: ab[0], name: "Pair ratio", subsector: "Pair" });
-    }
-    return out;
+    return pairSubjects(earnPairs, pairSet.legs, settings.pairPrints) as Array<LoadSubject & { name: string; subsector: string }>;
   }, [pairMode, scoped, earnPairs, pairSet.legs, settings.pairPrints]);
 
   // ── Playbook state ──
@@ -695,9 +662,9 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
           />
         </div>
         <div className="flex flex-col"><span className={lbl}>Years</span>
-          <select className={selectCls} value={settings.years} onChange={(e) => set("years", Number(e.target.value))} data-testid="earnings-years"><option value={0}>All</option><option value={3}>3</option><option value={5}>5</option><option value={10}>10</option></select></div>
+          <select className={selectCls} value={settings.years} onChange={(e) => set("years", Number(e.target.value))} data-testid="earnings-years">{YEARS_CHOICES.map((y) => <option key={y} value={y}>{y || "All"}</option>)}</select></div>
         <div className="flex flex-col"><span className={lbl} title="Pool matched prints from peers when the name's own count is thin (Playbook: always pooled when on; Screen: pooled when n < min)">Pool peers</span>
-          <select className={selectCls} value={poolBlocked ? "off" : settings.pool} disabled={poolBlocked} title={poolBlocked ? "Peers of a pair ratio are not defined, so pooling is off." : undefined} onChange={(e) => set("pool", e.target.value as Pool)} data-testid="earnings-pool"><option value="off">Off</option><option value="subsector">Sub-sector</option><option value="sector">Sector</option><option value="scope">Whole scope</option></select></div>
+          <select className={selectCls} value={poolBlocked ? "off" : settings.pool} disabled={poolBlocked} title={poolBlocked ? "Peers of a pair ratio are not defined, so pooling is off." : undefined} onChange={(e) => set("pool", e.target.value as Pool)} data-testid="earnings-pool">{POOLS.map((o) => <option key={o} value={o}>{POOL_LABEL[o]}</option>)}</select></div>
         <div className="flex flex-col"><span className={lbl}>Min n</span>
           <input type="number" min={3} className={inputCls} value={settings.minN} onChange={(e) => set("minN", Math.max(3, Number(e.target.value) || 10))} data-testid="earnings-minn" /></div>
         <div className="flex flex-col"><span className={lbl} title={settings.surpriseBasis === "revision"
@@ -706,8 +673,8 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
               ? "Surprise = the quarter's REPORTED value from the uploaded fundamentals (the metric's concept, mapped per company in Data Management) vs the Street the bar before the print: the next-quarter consensus when the workbook carries one (EPS / Revenue / EBITDA); else, on the Q4 print, the reported fiscal year vs the FY consensus; else the same quarter a year earlier (a YoY stand-in — the cell's tooltip says which)."
               : "Surprise = FMP's GAAP EPS actual vs. estimate (a weak REIT signal)."}>Surprise</span>
           <span className="flex items-center gap-1">
-            <select className={selectCls} value={settings.surpriseBasis} onChange={(e) => { const b = e.target.value as SurpriseBasis; setSettings((s) => ({ ...s, surpriseBasis: b, surpriseMetric: b === "reported" && !REPORTED_SURPRISE_METRICS.some((m) => m.key === s.surpriseMetric) ? "auto" : s.surpriseMetric })); }} data-testid="earnings-surprise-basis" title="Where the surprise comes from">
-              <option value="revision">Street revision (workbook consensus)</option><option value="reported">Reported actual vs Street (uploaded fundamentals)</option><option value="fmp">EPS beat (FMP GAAP)</option></select>
+            <select className={selectCls} value={settings.surpriseBasis} onChange={(e) => { const b = e.target.value as SurpriseBasis; setSettings((s) => withSurpriseBasis(s, b)); }} data-testid="earnings-surprise-basis" title="Where the surprise comes from">
+              {SURPRISE_BASES.map((o) => <option key={o} value={o}>{SURPRISE_BASIS_LABEL[o]}</option>)}</select>
             {settings.surpriseBasis !== "fmp" && (
               <select className={selectCls} value={settings.surpriseMetric} onChange={(e) => set("surpriseMetric", e.target.value)} data-testid="earnings-surprise-metric" title={settings.surpriseBasis === "reported" ? "Reported metric (its concept in the uploaded fundamentals)" : "Consensus metric"}>
                 {(settings.surpriseBasis === "reported" ? REPORTED_SURPRISE_METRICS : SURPRISE_METRICS).map((m) => <option key={m.key} value={m.key}>{m.label}</option>)}</select>
@@ -717,7 +684,7 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                 {SURPRISE_BARS.map((b) => <option key={b} value={b}>+{b}d</option>)}</select>
             )}
             <select className={selectCls} value={settings.surprise} onChange={(e) => set("surprise", e.target.value as Surprise)} data-testid="earnings-surprise" title="Only prints with this surprise sign (Any = no surprise filter)">
-              <option value="any">Any sign</option><option value="beat">{settings.surpriseBasis === "revision" ? "Raised" : "Beat"}</option><option value="miss">{settings.surpriseBasis === "revision" ? "Cut" : "Miss"}</option></select>
+              {SURPRISES.map((o) => <option key={o} value={o}>{surpriseSignLabel(o, settings.surpriseBasis)}</option>)}</select>
             {settings.surprise !== "any" && <><span className="text-[10px] text-muted-foreground">≥</span><input type="number" step={0.5} min={0} className={inputCls} value={settings.surpriseMin} onChange={(e) => set("surpriseMin", Math.max(0, Number(e.target.value) || 0))} title="Minimum |surprise| %" data-testid="earnings-surprise-min" /><span className="text-[10px] text-muted-foreground">%</span></>}
           </span></div>
         <label className="flex items-end gap-1 text-[11px]"><input type="checkbox" checked={settings.runUpOn} onChange={(e) => set("runUpOn", e.target.checked)} data-testid="earnings-runup-on" />
@@ -925,16 +892,8 @@ export default function EarningsFamily({ initialTicker }: { initialTicker?: stri
                 screenId="earnings-reaction"
                 route="/earnings-reaction"
                 presetKey="reit-viz:earnings-reaction:presets"
-                defaultName={`Earnings reaction · ${subjects.length} ${pairMode ? "pairs" : "names"} · ${settings.primaryH}d`}
-                getSpec={() => {
-                  if (!subjects.length) return { error: "Nothing in scope — pick a universe or basket first." };
-                  if (settings.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-                  if (!pairMode && !mView.isPrice) return { error: "The nightly alert posts Follow / Fade verdicts, which are price-only — set Measure back to Price to create it." };
-                  return {
-                    spec: { tickers: subjects.map((t) => t.ticker), pairs: pairMode, groups: Object.fromEntries(subjects.map((t) => [t.ticker, String((t as any).subsector ?? (t as any).sector ?? "")])), band: settings.band, years: settings.years, primaryH: settings.primaryH, minN: settings.minN, pool: pairMode ? "off" : settings.pool, lastDays: settings.lastDays, surprise: settings.surprise, surpriseMin: settings.surpriseMin, surpriseCfg: sCfg, runUp: settings.runUpOn ? { bars: settings.runUpBars, lo: settings.runUpLo, hi: settings.runUpHi } : null },
-                    summary: `Every night: for the ${subjects.length} ${pairMode ? "pairs whose top leg" : "names that"} reported in the last ${settings.lastDays} trading days, match past prints within ±${settings.band} pp of the reaction${settings.surprise !== "any" ? ` with a ${settings.surprise === "beat" ? "positive" : "negative"} ${sLabel}${settings.surpriseMin > 0 ? ` of ≥ ${settings.surpriseMin}%` : ""}` : ""} and post the ones whose ${settings.primaryH}-day history says Follow or Fade (n ≥ ${settings.minN}).`,
-                  };
-                }}
+                defaultName={earningsReactionScreenName(subjects.length, pairMode, settings.primaryH)}
+                getSpec={() => earningsReactionScreenSpec(subjects, pairMode, settings, mView.isPrice)}
                 getConfig={presetConfig}
                 testIdPrefix="earnings-alert"
               />

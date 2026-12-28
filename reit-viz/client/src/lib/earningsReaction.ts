@@ -27,6 +27,7 @@ import { clientSeriesChangeSpec } from "@/lib/metricChangeClient";
 import { fetchEarningsHistory, reportedPrints, todayIso, type EarningsHistoryRow } from "@/lib/reportedEarnings";
 import { onDataCleared } from "@/lib/dataCaches";
 import { maxStaleLag } from "@shared/derivedMetrics";
+import { EARNINGS_HORIZONS, SURPRISE_METRICS, DEFAULT_SURPRISE, RUNUP_WINDOWS, surpriseMetricDef, type SurpriseBasis, type ReportedSurpriseKind, type SurpriseMetricDef, type SurpriseConfig, type RunUpBars } from "@/lib/earningsReactionDefaults";
 
 // ── Measure (docs/metric-expansion-partial-plan.md P1) ───────────────────────
 // What the forward stats and the post-print path measure: price (default, every
@@ -45,74 +46,9 @@ export interface MeasureCfg { metric: string; mode?: ChangeMode; pts?: ReadonlyA
 /** Cache key fragment: "" on price, so price keys are unchanged. */
 export const measureKey = (m?: MeasureCfg | null): string => (!m || isPriceMetric(m.metric) ? "" : `${m.metric}|${m.mode ?? ""}`);
 
-export const EARNINGS_HORIZONS = [1, 3, 5, 7, 10, 14, 20, 30, 60] as const;
-
-// ── Surprise ─────────────────────────────────────────────────────────────────
-// The Bloomberg / FactSet workbooks carry CONSENSUS (FY1 / FY2 for many
-// metrics) but no reported quarterly actuals, so the workbook-based surprise
-// is the Street's revision across the print: the FY1 consensus for the chosen
-// metric `bars` trading days after the reaction bar vs. the bar before it,
-// chain-linked across the fiscal-year roll (a Q4 print rolls FY1 to the next
-// year the same day — the comparison is always the same fiscal year, so the
-// FY1→FY2 growth spread never reads as a "raise"). "fmp" keeps FMP's GAAP EPS
-// actual-vs-estimate beat as the basis. "reported" (plan Phase D / P3) is the
-// TRUE surprise from the uploaded fundamentals: the quarter's reported value
-// (the metric's concept, resolved per company through the concept map) vs
-// the Street the bar before the print — the next-quarter consensus when the
-// workbook carries one (EPS / Sales / EBITDA), else, on the Q4 print, the
-// reported FISCAL YEAR vs the FY consensus the bar before, else the same
-// quarter a year earlier (a YoY stand-in; `surpriseKind` says which).
-export type SurpriseBasis = "revision" | "fmp" | "reported";
-export type ReportedSurpriseKind = "nq" | "fy" | "yoy";
-export const REPORTED_SURPRISE_KIND_LABEL: Record<ReportedSurpriseKind, string> = {
-  nq: "vs next-quarter consensus", fy: "FY actual vs FY consensus", yoy: "vs same quarter last year",
-};
-export const SURPRISE_BARS = [1, 3, 5, 10] as const;
-export interface SurpriseMetricDef {
-  key: string; label: string; fy1: string; fy2: string;
-  /** reported basis: the concept of the uploaded fundamentals ("auto" = FFO/share when mapped, else EPS) */
-  concept?: string;
-  /** reported basis: the workbook's next-quarter consensus series, when one exists */
-  nq?: string;
-  /** reported basis: the workbook's FY0 series (the just-ended year after the roll) */
-  fy0?: string;
-}
-/** Every consensus pair the workbooks carry (a name without the series → null surprise). */
-export const SURPRISE_METRICS: SurpriseMetricDef[] = [
-  { key: "auto", label: "Company default (FFO for REITs, else EPS)", fy1: "EPS FY1 (Default)", fy2: "EPS (Default)", concept: "auto" },
-  { key: "FFO", label: "FFO / share", fy1: "FFO FY1", fy2: "FFO FY2", concept: "ffo_ps", fy0: "FFO FY0" },
-  { key: "AFFO", label: "AFFO / share", fy1: "AFFO FY1", fy2: "AFFO FY2", concept: "affo_ps", fy0: "AFFO FY0" },
-  { key: "EPS", label: "EPS", fy1: "EPS FY1", fy2: "EPS FY2", concept: "eps", nq: "EPS (consensus NQ)", fy0: "EPS FY0" },
-  { key: "EPRA", label: "EPRA EPS", fy1: "EPRA Earnings per share (consensus FY1)", fy2: "EPRA Earnings per share (consensus FY2)" },
-  { key: "Sales", label: "Revenue", fy1: "Sales FY1", fy2: "Sales FY2", concept: "revenue", nq: "Sales (consensus NQ)", fy0: "Sales (FY0)" },
-  { key: "EBITDA", label: "EBITDA", fy1: "EBITDA FY1", fy2: "EBITDA FY2", concept: "ebitda", nq: "EBITDA (consensus NQ)", fy0: "EBITDA (FY0)" },
-  { key: "OpInc", label: "Operating income", fy1: "Operating Income (consensus FY1)", fy2: "Operating Income (consensus FY2)" },
-  { key: "FCF", label: "Free cash flow", fy1: "Free cash flow (consensus FY1)", fy2: "Free cash flow (consensus FY2)" },
-  { key: "DPS", label: "Dividend / share", fy1: "Dividend per share (consensus FY1)", fy2: "Dividend per share (consensus FY2)", concept: "dps" },
-  { key: "NAV", label: "NAV / share", fy1: "NAV per share (consensus FY1)", fy2: "NAV per share (consensus FY2)" },
-  { key: "BV", label: "Book value", fy1: "Book value (consensus FY1)", fy2: "Book value (consensus FY2)" },
-];
-/** The metrics the reported basis can read (those with a fundamentals concept). */
-export const REPORTED_SURPRISE_METRICS = SURPRISE_METRICS.filter((m) => !!m.concept);
-export interface SurpriseConfig { basis: SurpriseBasis; metric: string; bars: number }
-export const DEFAULT_SURPRISE: SurpriseConfig = { basis: "revision", metric: "FFO", bars: 3 };
-export const surpriseMetricDef = (key: string): SurpriseMetricDef | undefined => SURPRISE_METRICS.find((m) => m.key === key);
-/** Cache / spec key of a surprise config. */
-export const surpriseKey = (c?: SurpriseConfig | null): string => {
-  const s = { ...DEFAULT_SURPRISE, ...(c ?? {}) };
-  return s.basis === "fmp" ? "fmp" : s.basis === "reported" ? `rep|${s.metric}` : `rev|${s.metric}|${s.bars}`;
-};
-/** Short label for table headers / alert text. */
-export function surpriseLabel(c?: SurpriseConfig | null): string {
-  const s = { ...DEFAULT_SURPRISE, ...(c ?? {}) };
-  if (s.basis === "fmp") return "EPS beat (FMP)";
-  const d = surpriseMetricDef(s.metric);
-  const name = d ? (d.key === "auto" ? "Default" : d.label) : s.metric;
-  if (s.basis === "reported") return `Reported ${name} vs Street`;
-  return `${name} FY1 revision +${s.bars}d`;
-}
-export const RUNUP_WINDOWS = [5, 10, 20] as const;
-export type RunUpBars = (typeof RUNUP_WINDOWS)[number];
+// The horizons, the surprise bases and the run-up windows are the page's choices: lib/earningsReactionDefaults (pure,
+// so the connector reads them on the server's own thread), re-exported here.
+export * from "@/lib/earningsReactionDefaults";
 export type ReportTiming = "bmo" | "amc" | "unknown";
 
 // The FMP history row + its fetcher live in the light reportedEarnings module

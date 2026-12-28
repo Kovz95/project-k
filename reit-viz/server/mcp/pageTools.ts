@@ -8,10 +8,13 @@
 // its run in the screens' worker (server/alerts/pageRuns.ts PAGE_RUNS) and shapes the answer. The run itself is
 // never written here: it is the page's code, run in the worker through a try, one at a time, nothing stored.
 import { z } from "zod";
-import { ANALOG_CONDITION, choiceOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, CLASS_LEVELS, DISLOC_SETTINGS, choiceOf, settingOf } from "./settingDoc";
+import {
+  PAIR_FREQS, PAIR_RANK_CAUTION, PAIR_RANK_INPUTS, PAIR_RANK_LADDER, pairRankCfg, pairRankChecks, pairRankLadderChecks, withLadder, type PairRankArgs,
+} from "./pairRankAsk";
 import { PAGE_SCREENS, screenListed, screenShown } from "./pageScreens";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
-import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
+import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
 import { SIMILAR_SETUPS_CHOICES as SS_CHOICES, SIMILAR_SETUPS_DEFAULTS as SS } from "@/lib/similarSetupsDefaults";
 import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } from "@/lib/setupsScreenDefaults";
 import { algoKeys, defaultFeatures as SS_FEATURES, featureKeys, featurePresets, timeFeatureMeta } from "@/lib/similarSetupsAlgorithms";
@@ -50,7 +53,7 @@ import { SI_SOURCES } from "@shared/shortInterestSources";
 import { GLOBAL_DEFAULTS, REPORTED_WITHIN_DAYS } from "@/lib/globalUniverseChoices";
 import { GLOBAL_COLS } from "@/lib/universeColumns";
 import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
-import { pairComposite, tryKit, type Kit } from "./siteTools";
+import { tryKit, type Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
 /** The Patterns panel's settings as it opens (lib/patternChoices). */
@@ -82,48 +85,21 @@ function page<S extends z.ZodRawShape>(t: Omit<PageTool, "settings" | "go"> & { 
 
 const running = (t: Row) => ({ running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call run_page again with the same arguments to read it (or start_job, which waits)" });
 
-// ── Pair Rank (/pair-rank) ──
-const PRESET_IDS = JUDGE_PRESETS.map((p) => p.id) as [string, ...string[]];
-const FREQS = ["hourly", "daily", "weekly", "monthly"] as const;
-const LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;
-const PAIR_RANK_CAUTION = "A ranking of how each pair's chart stands, judged as asked: the site has not shown that any judge predicts returns.";
+// ── Pair Rank (/pair-rank): its settings are ./pairRankAsk.ts, which its nightly screen reads too ──
+const FREQS = PAIR_FREQS;
+const LEVELS = CLASS_LEVELS;
 
 /** What Pair Rank's two runs take alike: the names, how pairs are judged, the bars and the scope. */
-const PAIR_INPUTS = {
-  tickers: z.array(z.string()).max(1000).optional(), list: z.string().max(120).optional(),
-  preset: z.enum(PRESET_IDS).optional(),
-  judges: z.array(z.object({
-    id: z.string().min(1).max(40), weight: z.number().min(0).max(10).optional(), sign: z.union([z.literal(1), z.literal(-1)]).optional(),
-    params: z.record(z.number()).optional(),
-  }).strict()).min(1).max(12).optional(),
-  composite: z.string().min(1).max(120).optional().describe("a composite saved on Pair Rank (save_pair_composite), by name or id: its judges and how they combine"),
-  basis: z.string().min(1).max(60).optional(), frequency: z.enum(FREQS).optional(),
-  within: z.enum(LEVELS).optional(), min_group: z.number().int().min(2).max(50).optional(),
-  aggregation: z.enum(["mean", "copeland", "bt"]).optional(), min_bars: z.number().int().min(20).max(5000).optional(),
-};
-interface PairArgs {
-  tickers?: string[]; list?: string; preset?: string; judges?: Array<{ id: string; weight?: number; sign?: 1 | -1; params?: Record<string, number> }>; composite?: string;
-  basis?: string; frequency?: (typeof FREQS)[number]; within?: (typeof LEVELS)[number]; min_group?: number; aggregation?: "mean" | "copeland" | "bt"; min_bars?: number;
-}
+const PAIR_INPUTS = { tickers: z.array(z.string()).max(1000).optional(), list: z.string().max(120).optional(), ...PAIR_RANK_INPUTS };
+type PairArgs = PairRankArgs & { tickers?: string[]; list?: string };
 /** The names asked for, the settings in the page's own names (server/alerts/pageRuns.ts PairRankAsk), and what to echo. */
 async function pairAsk(k: Kit, a: PairArgs, ctx: Ctx, least: number) {
   if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
-  if ([a.preset, a.judges, a.composite].filter(Boolean).length > 1) throw new Error("give a preset, judges or a composite, one of them");
-  if (a.min_group && !a.within) throw new Error("min_group goes with within");
+  pairRankChecks(a);
   const names = k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 100, ctx);
   if (names.length < least) throw new Error(least === 5 ? "Need at least 5 legs to validate." : "Pair Rank needs at least 3 names");
-  // pages/PairRank.tsx: the page's settings (lib/pairRankSettings), its defaults where nothing was asked; a saved
-  // composite as the page's Load sets it.
-  const composite = a.composite ? await pairComposite(k, a.composite) : null;
-  const cfg = {
-    ...(a.preset ? { presetId: a.preset } : {}), ...(a.judges ? { judges: a.judges } : {}),
-    ...(composite ? { composite: { specs: composite.specs, ...(composite.combine ? { combine: composite.combine } : {}) } } : {}),
-    ...(a.basis ? { basis: a.basis } : {}), ...(a.frequency ? { freq: a.frequency } : {}), ...(a.aggregation ? { aggregation: a.aggregation } : {}),
-    ...(a.min_bars ? { minBars: a.min_bars } : {}),
-    ...(a.within ? { within: { level: a.within, minGroup: a.min_group ?? 2 } } : {}),
-  };
-  const asked = { names: names.length, ...(a.preset ? { preset: a.preset } : {}), ...(a.judges ? { judges: a.judges.length } : {}), ...(composite ? { composite: composite.name } : {}), ...(a.within ? { within: a.within } : {}) };
-  return { names, cfg, asked };
+  const { cfg, asked } = await pairRankCfg(k, a);
+  return { names, cfg, asked: { names: names.length, ...asked } };
 }
 const VALIDATE_CAUTION = "A walk-forward over past rebalance dates: each date's ranking from the bars up to it, held to the returns that followed. "
   + "The page lights |t| ≥ 2. Many judges and settings can be tried, so one that held before is one result among many: the site has not shown that any judge predicts returns.";
@@ -189,16 +165,13 @@ export const PAGE_TOOLS: PageTool[] = [
       "`consistency`: 1 = no cycles (A over B over C over A). Names under `min_bars` bars are listed, not ranked; a name off the workbook has prices only and no group.",
     ].join(" "),
     settings: {
-      ...PAIR_INPUTS,
-      ladder: z.array(z.enum(FREQS)).min(2).max(4).optional(), ladder_rule: z.enum(["ladder", "confluence", "stack"]).optional(),
-      include_forming: z.boolean().optional(), calls: z.number().int().min(0).max(50).default(10),
+      ...PAIR_INPUTS, ...PAIR_RANK_LADDER, calls: z.number().int().min(0).max(50).default(10),
     },
     async go(a, { k, tryRun, ctx, fresh }) {
-      if (a.ladder && a.frequency) throw new Error("a ladder reads its own bar sizes: give frequency or ladder, one of the two");
-      if (a.ladder_rule && !a.ladder) throw new Error("ladder_rule goes with a ladder");
+      pairRankLadderChecks(a);
       // The page's own minimum: 3 names, or one group of 2 when within groups.
       const { names, cfg: base, asked } = await pairAsk(k, a, ctx, a.within ? 2 : 3);
-      const cfg = { ...base, ...(a.include_forming ? { partial: true } : {}), ...(a.ladder ? { ladder: { rungs: a.ladder, rule: a.ladder_rule ?? "ladder" } } : {}) };
+      const cfg = withLadder(base, a);
       const t = await tryRun("research-pair-rank", { legs: names, cfg, calls: a.calls }, fresh, ctx);
       if (t.status === "running") return { asked, ...running(t) };
       const r = t.data as Row;
@@ -341,9 +314,8 @@ export const PAGE_TOOLS: PageTool[] = [
     ].join(" "),
     settings: {
       tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional(),
-      mode: z.enum(DISLOC_MODES as [string, ...string[]]).optional(), window: z.number().int().min(20).max(500).optional(),
-      z: z.number().min(0.5).max(10).optional(), anchor: z.number().min(0.1).max(10).optional(), min_baseline: z.number().min(0).max(0.9).optional(),
-      base: z.enum(["daily", "weekly"]).optional(), top: z.number().int().min(1).max(100).default(25),
+      mode: DISLOC_SETTINGS.mode.optional(), window: DISLOC_SETTINGS.window.optional(), z: DISLOC_SETTINGS.z.optional(), anchor: DISLOC_SETTINGS.anchor.optional(),
+      min_baseline: DISLOC_SETTINGS.min_baseline.optional(), base: DISLOC_SETTINGS.base.optional(), top: z.number().int().min(1).max(100).default(25),
     },
     async go(a, { k, tryRun, ctx, fresh }) {
       if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");

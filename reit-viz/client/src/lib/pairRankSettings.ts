@@ -7,7 +7,7 @@ import { catalogJudges } from "@/lib/pairRankCatalog";
 import { pipeJudgesFor } from "@/lib/pairRankPipe";
 import type { PairRankRunCfg } from "@/lib/pairRankAlert";
 import {
-  DEFAULT_COMBINE, DEFAULT_LADDER, DEFAULT_PAIRING, JUDGE_PRESETS, getJudge, getPreset, partitionLegs, sortRungs, WITHIN_CONF_MIN,
+  DEFAULT_COMBINE, DEFAULT_LADDER, DEFAULT_PAIRING, JUDGE_PRESETS, getJudge, getPreset, partitionLegs, sortRungs, WITHIN_CONF_MIN, ladderLabel, ladderPresetLabel,
   type Aggregation, type BasisMode, type CombineCfg, type Frequency, type JudgeDef, type JudgeSpec, type LadderCfg, type Pairing, type Partition,
 } from "@/lib/pairRank";
 
@@ -144,5 +144,38 @@ export function runCfgOf(cfg: PairRankConfig, within: boolean): PairRankRunCfg {
   return {
     aggregation: cfg.aggregation, tau: cfg.tau, confMin: confMinOf(cfg, within), freq: freqOf(cfg, ladder), basis: cfg.basis, basisMode: basisModeOf(cfg),
     minBars: cfg.minBars, combine: combineOf(cfg), ...(ladder ? { ladder } : {}), ...(cfg.partial ? { partial: true } : {}),
+  };
+}
+
+/** The page's "Alert me" (pages/PairRank.tsx): its name for the nightly screen. */
+export const pairRankScreenName = (presetLabel: string, legs: number): string => `Pair Rank · ${presetLabel} · ${legs} names`;
+
+/** The page's "Alert me" (pages/PairRank.tsx), moved here as it stood: the nightly re-rank of the names in scope with
+ *  the run's judges and settings, and what it reports (names entering the top or bottom). The connector's screen
+ *  (server/alerts/pageScreenSpecs.ts) calls it on the same pieces the page's run reads. */
+export function pairRankScreenSpec(a: {
+  cfg: PairRankConfig; within: boolean; canRun: boolean; levelLabel: string; scope: { legs: string[]; partition: Partition | null };
+  specs: JudgeSpec[]; presetLabel: string; pairing: Pairing;
+}): { error: string } | { spec: Record<string, unknown>; summary: string } {
+  const { cfg, within, canRun, levelLabel: pairingLevelLabel, scope, specs: activeSpecs, presetLabel, pairing } = a;
+  const legs = scope.legs;
+  const effLadder = ladderOf(cfg);
+  const groupCount = scope.partition?.groups.length ?? 0;
+  if (!canRun) return { error: within ? `No ${pairingLevelLabel} group has enough names.` : "Need at least 3 legs in scope." };
+  const runCfg = runCfgOf(cfg, within);
+  const judgeLabel = effLadder ? `${ladderLabel(effLadder)} ${effLadder.rule} ladder${ladderPresetLabel(effLadder) ? ` (${ladderPresetLabel(effLadder)})` : ""} on ${presetLabel}` : presetLabel;
+  if (within && scope.partition) {
+    // Groups resolved now (like legs), so the nightly run never depends on live classification data.
+    const groups = scope.partition.groups.map((g) => ({ label: g.label, legs: g.idx.map((i) => legs[i]) }));
+    const edge = 5;
+    return {
+      spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg, pairing, groups },
+      summary: `Every night: re-rank these ${legs.length} names within their ${groupCount} ${pairingLevelLabel} ${groupCount === 1 ? "group" : "groups"} with ${judgeLabel} and report names that enter the top or bottom of their group (up to ${edge} a side, ⌊n/3⌋ for small groups).`,
+    };
+  }
+  const edge = Math.min(5, Math.floor(legs.length / 3));
+  return {
+    spec: { legs, specs: activeSpecs, presetLabel, edge, cfg: runCfg },
+    summary: `Every night: re-rank these ${legs.length} names with ${judgeLabel} and report names that enter the top ${edge} or bottom ${edge}.`,
   };
 }
