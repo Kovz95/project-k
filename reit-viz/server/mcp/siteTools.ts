@@ -40,12 +40,18 @@ import { getMaLines, MA_KEYS } from "@/lib/maLines";
 import { PRICE_METRIC } from "@/lib/chartViewLayout";
 import { BUILT_IN_VIEW_LABELS, chartViewToSave } from "@/lib/chartViews";
 import { savedWorkspaces, workspaceShown, type WorkspaceRow } from "./workspaces";
-import { wallKind } from "./wallTools";
+import { groupArgOf, groupLevelsAsked, groupWordsRead, wallKind, type GroupPool, type WallGroupAsk } from "./wallTools";
+import { deserializeClassFilters, serializeClassFilters } from "@/lib/classFilterCore";
+import { DAILY_METHODS, GROUP_LEVEL_LABEL, MAX_NAMES, MIN_NAMES, judgingOf, type DailyGroup, type DailyJudging, type DailySetupSpec, type GroupLevel } from "@/lib/dailyRank";
+import type { GroupMember } from "@/lib/dailyGroup";
+import { builtDailyGroup, dailyBasketNames, dailyGroupFit, dailyGroupLabel, dailyInGroups } from "@/lib/dailySetupChecks";
 import { pairTemplateKind } from "./corrTemplates";
 import { universalScreenKind } from "./universalScreens";
 import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
 import type { BuiltSavedChart } from "@/lib/savedChart";
 import { parsePairTicker } from "@/lib/pairSymbol";
+import { chartLink, encodeScanView, scanViewLink, SCAN_VIEW_MAX_CHARS } from "@/lib/chartLinks";
+import { paneConditions, scanChartSpec, SCAN_CHART_TF_ENUM, SCAN_CHART_TF_NAME } from "@/stock-alerts/viz/scan-charts";
 import { ratioCandlesAt } from "@/lib/ratioCandles";
 import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
 import { courseCounts } from "@/lib/courseColumns";
@@ -2559,7 +2565,74 @@ export function siteReadTools(k: Kit): void {
     const all = (need(await api.get("/api/custom-charts"), "the saved charts") ?? []) as SavedChartRow[];
     const t = a.ticker ? upper(a.ticker) : "", q = (a.search ?? "").trim().toLowerCase();
     const rows = all.map(savedChartSummary).filter((c) => (!t || String(c.ticker ?? "").toUpperCase() === t) && (!q || String(c.name).toLowerCase().includes(q)));
-    return { saved_charts: all.length, ...(rows.length < all.length ? { matching: rows.length } : {}), charts: rows.slice(0, a.limit), where: "Charts, the My Charts menu" };
+    // Each with its link (lib/chartLinks `?chart=<id>`), which Charts opens as its My Charts menu opens one.
+    const linked = rows.slice(0, a.limit).map((c) => ({ ...c, ...(d.origin && typeof c.id === "number" ? { open_it: chartLink(d.origin, c.id) } : {}) }));
+    return { saved_charts: all.length, ...(rows.length < all.length ? { matching: rows.length } : {}), charts: linked, where: "Charts, the My Charts menu" };
+  }));
+
+  // A scan's own view on Charts (stock-alerts/viz/scan-charts), as a link: the view the Scanner's chart icon opens on a
+  // result, built by the page's own scanChartSpec and carried whole in the link (lib/chartLinks `?scanview=`), which
+  // Charts opens over its layout. Nothing is stored. Each chart is read once as the view reads it
+  // (scanner-actions.getIndicatorSeries), so a test or a name the engine can't read is refused here, not on the page.
+  tool("scan_view_link", {
+    title: "A link to a scan's view on Charts",
+    description: [
+      "A link that opens a scan's own view on Charts for one name or a pair (A/B, A ÷ B): what the Scanner's chart icon opens on a result, one chart per timeframe the scan reads, on the alert engine's bars, with each test's answer on every bar. Nothing is saved: the link carries the view, and Back goes to the Scanner.",
+      "The scan is `conditions` (engine tests, as screen takes them) joined by `logic` on `timeframe`, or `groups` of { timeframe, conditions, logic } joined by `group_logic`. `match_date` (YYYY-MM-DD) is the bar a look-back scan matched on, `lookback_bars` its look-back, `label` its name.",
+      "Each chart is read once as the view reads it: a test the engine can't read, or a name it has no bars for, is refused.",
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().min(1).max(40),
+      conditions: z.array(z.string().min(1).max(300)).max(30).optional(),
+      logic: z.enum(["AND", "OR"]).default("AND"),
+      timeframe: TF.default("daily"),
+      groups: z.array(z.object({ timeframe: TF, conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND") }).strict()).min(1).max(4).optional(),
+      group_logic: z.enum(["AND", "OR"]).default("AND"),
+      lookback_bars: z.number().int().min(0).max(250).default(0),
+      match_date: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/).optional(),
+      label: z.string().max(80).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "A link to a scan's view on Charts" },
+  }, (async (a: {
+    ticker: string; conditions?: string[]; logic: "AND" | "OR"; timeframe: keyof typeof SCAN_TF; groups?: { timeframe: keyof typeof SCAN_TF; conditions: string[]; logic: "AND" | "OR" }[];
+    group_logic: "AND" | "OR"; lookback_bars: number; match_date?: string; label?: string;
+  }, ctx: Ctx) => {
+    if (!a.conditions?.length === !a.groups?.length) throw new Error("give `conditions` (one timeframe) or `groups` (several), one of the two");
+    if (!d.origin) throw new Error("the site's address isn't known on this connection, so no link can be made");
+    const pair = a.ticker.includes("/") ? parsePairTicker(a.ticker) : null;
+    if (a.ticker.includes("/") && !pair) throw new Error(`"${a.ticker}" isn't a pair as A/B`);
+    if (pair && (pair.a.startsWith("BASKET:") || pair.b.startsWith("BASKET:"))) throw new Error("a basket leg isn't taken here: the Scanner's pairs are two names");
+    const legs = pair ? [pair.a, pair.b] : [upper(a.ticker.trim())];
+    if (pair && pair.a === pair.b) throw new Error(`${pair.a}/${pair.b} is one name over itself`);
+    // The Scanner's results are the alert price database's symbols, which the view reads.
+    const { symbol } = await alertSymbols(api, legs, ctx);
+    const missing = legs.filter((t) => !symbol.has(t));
+    if (missing.length) throw new Error(`not in the alert price database: ${missing.join(", ")}`);
+    // The scan as the Scanner's question holds one (viz/scan-alerts ScanQuestion), then the page's own view of it.
+    const q = {
+      timeframe: SCAN_TF[a.timeframe], mixed: !!a.groups, conditions: a.conditions ?? [], combinationLogic: a.logic,
+      groups: (a.groups ?? []).map((g) => ({ timeframe: SCAN_TF[g.timeframe], conditions: g.conditions, logic: g.logic })),
+      groupLogic: a.group_logic, lookbackDays: a.lookback_bars,
+    };
+    const spec = scanChartSpec(q as unknown as Parameters<typeof scanChartSpec>[0], {
+      ticker: symbol.get(legs[0])!, ...(pair ? { ticker2: symbol.get(legs[1])!, isRatio: true } : {}), matchDate: a.match_date ?? null,
+    }, { label: a.label ?? null });
+    const param = encodeScanView(spec);
+    if (param.length > SCAN_VIEW_MAX_CHARS) throw new Error(`the view is too long for a link (${param.length} characters, at most ${SCAN_VIEW_MAX_CHARS}): fewer or shorter tests`);
+    const charts: Record<string, unknown>[] = [];
+    for (const p of spec.panes) {
+      const tf = SCAN_CHART_TF_NAME[p.tf];
+      const r = await sa<{ error?: string; bars?: { time: string | null }[] }>(api, "scanner-actions", "getIndicatorSeries",
+        [{ ticker: spec.ticker, ...(spec.ticker2 ? { ticker2: spec.ticker2 } : {}), timeframe: SCAN_CHART_TF_ENUM[p.tf], conditions: paneConditions(p), maxBars: 300 }], ctx);
+      if (r.error) throw new Error(`${tf}: ${r.error}`);
+      if (!r.bars?.length) throw new Error(`${tf}: no price history for ${spec.name}`);
+      charts.push({ timeframe: tf.toLowerCase(), tests: paneConditions(p), newest_bar: r.bars[r.bars.length - 1].time?.slice(0, p.tf === "1h" ? 16 : 10) ?? null });
+    }
+    return {
+      open_it: scanViewLink(d.origin, spec), name: spec.name, ...(spec.label ? { label: spec.label } : {}), charts,
+      ...(spec.panes.length > 1 ? { group_logic: spec.groupLogic } : {}), ...(spec.matchDate ? { matched_on: spec.matchDate } : {}),
+      saved: "nothing: the link carries the view",
+    };
   }));
 
   tool("tags", {
@@ -3400,40 +3473,70 @@ export function siteWriteTools(k: Kit): void {
   tool("save_daily_ranks_list", {
     title: "Save a Daily Ranks list",
     description: [
-      "Save a Daily Ranks list, or change one (`list` names it): a group of names the site ranks 1…N every trading night by comparing every pair. `group`: workbook, book:all, book:long, book:short, or basket:<saved list> (make a fixed set of names a saved list first).",
-      "`judging` is how a pair is decided: trend (ride relative strength), breakout, reversion (fade the extreme), valhist (cheap against its own history), cheap (the lower P/FFO), revisions (estimates rising), strengthrev (strength and estimates), balanced (strength, value and estimates) or harsi (the HARSI pullback). The valuation and estimate ones rank workbook names only.",
-      "Or `composite`: a composite of judges saved on Pair Rank (save_pair_composite), by name or id; the list keeps its own copy of the judges, as the page's editor does. "
+      "Save a Daily Ranks list, or change one (`list` names it): a group of names the site ranks 1…N every trading night by comparing every pair. `group`: workbook, book:all, book:long, book:short or basket:<saved list>; or `built_group`, the page's Build a group (as save_wall's `group`, from the workbook unless `from` is global). It is held to the editor's counts.",
+      "`judging`: trend (ride relative strength), breakout, reversion (fade the extreme), valhist (cheap against its own history), cheap (the lower P/FFO), revisions (estimates rising), strengthrev (strength and estimates), balanced (strength, value and estimates) or harsi (the HARSI pullback). The valuation and estimate ones rank workbook names only.",
+      "Or `composite`: one saved on Pair Rank (save_pair_composite), by name or id; the list keeps its own copy of its judges. "
         + "`within` compares a name only with others of its own sector or sub-industry. A new list is ranked at once (minutes); changing an existing one's group, judging, `within` or averaging starts a new history for it. " + NOT_A_FORECAST,
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), list: z.string().max(80).optional().describe("The existing list to change; left out, a new one is made."),
-      group: z.string().max(160).optional(), judging: z.enum(DAILY_JUDGINGS).optional(), composite: z.string().min(1).max(120).optional(),
+      group: z.string().max(160).optional(), built_group: groupArgOf("workbook").optional(), judging: z.enum(DAILY_JUDGINGS).optional(), composite: z.string().min(1).max(120).optional(),
       within: z.enum([...DAILY_WITHIN, "everyone"]).optional(),
       average_days: z.union([z.literal(1), z.literal(5)]).optional().describe("Sessions the pair verdicts are averaged over: 5 (the site's default) or 1."), on: z.boolean().optional(),
     },
     annotations: { ...CHANGES, title: "Save a Daily Ranks list" },
-  }, (async (a: { name: string; list?: string; group?: string; judging?: (typeof DAILY_JUDGINGS)[number]; composite?: string; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }) => {
+  }, (async (a: { name: string; list?: string; group?: string; built_group?: WallGroupAsk; judging?: (typeof DAILY_JUDGINGS)[number]; composite?: string; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }, ctx: Ctx) => {
     type Setup = { id: number; name: string; enabled: boolean; spec: Record<string, any> };
     if (a.judging && a.composite) throw new Error("give judging or composite, one of the two");
+    if (a.group?.trim() && a.built_group) throw new Error("give group or built_group, one of the two");
     const setups: Setup[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
     const old = a.list?.trim() ? setups.find((s) => same(s.name, a.list!)) : undefined;
     if (a.list?.trim() && !old) throw new Error(`no Daily Ranks list "${a.list}" (there are: ${listed(setups)})`);
-    if (!old && (!a.group?.trim() || !(a.judging || a.composite))) throw new Error("a new list needs its `group` and its `judging` (or a `composite`)");
+    if (!old && (!(a.group?.trim() || a.built_group) || !(a.judging || a.composite))) throw new Error("a new list needs its `group` (or a `built_group`) and its `judging` (or a `composite`)");
     // components/dailyRanks/SetupEditor: a composite saved on Pair Rank, copied into the list's judging.
     const composite = a.composite ? findComposite(offeredComposites(need(await api.get(COMPOSITES_PATH), "Pair Rank's composites")?.value), a.composite) : null;
-    let group: Record<string, unknown> | undefined, groupLabel: string | undefined;
+    let group: DailyGroup | undefined, groupLabel: string | undefined;
+    // The editor's group name (lib/dailySetupChecks dailyGroupLabel), with the basket names as its menu holds them.
+    const labelOf = async (g: DailyGroup) => dailyGroupLabel(g, dailyBasketNames(g.kind === "basket" ? need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [] : []), (old?.spec as DailySetupSpec | undefined) ?? null);
     if (a.group?.trim()) {
       const g = a.group.trim(), book = /^book:(all|long|short)$/.exec(g), basket = /^basket:(.+)$/i.exec(g);
-      if (g === "workbook") { group = { kind: "workbook" }; groupLabel = "Whole workbook"; }
-      else if (book) { group = { kind: "book", side: book[1] }; groupLabel = book[1] === "all" ? "Long/Short Book" : `Long/Short Book: ${book[1]}s`; }
+      if (g === "workbook") group = { kind: "workbook" };
+      else if (book) group = { kind: "book", side: book[1] as "all" | "long" | "short" };
       else if (basket) {
         const lists: { id: string; name: string }[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
         const l = lists.find((x) => x.id === basket[1].trim() || same(x.name, basket[1]));
         if (!l) throw new Error(`no saved list "${basket[1].trim()}" (there are: ${listed(lists)}): save_list makes one`);
         group = { kind: "basket", id: l.id };
-        groupLabel = l.name;
       } else throw new Error("group is one of: workbook, book:all, book:long, book:short, basket:<saved list>");
     }
+    // The editor's Build: the group control's state as a filter group (lib/dailySetupChecks builtDailyGroup), each word
+    // held to what the group's pool holds (the nightly job's own resolver reads it, research-daily-group).
+    const groupRun = async (g: DailyGroup, levels: string[] = [], geo = false): Promise<(GroupPool & { members: GroupMember[] }) | null> => {
+      // Read fresh: a list's members or a classification can change within the data day.
+      const run = await tryRun("research-daily-group", { group: g, levels, geo }, true, ctx);
+      return run.status === "running" ? null : (run.data as GroupPool & { members: GroupMember[] });
+    };
+    const BUSY_NOTE = { saved: false, running: true, note: "the site is busy with another run: call save_daily_ranks_list again with the same arguments" };
+    let preview: { members: GroupMember[] } | null = null;
+    if (a.built_group) {
+      const b = a.built_group, levels = groupLevelsAsked(b);
+      const manual = [...new Set((b.names ?? []).map((t) => upper(t.trim())))];
+      if (!levels.length && !b.countries && !b.exchanges && !manual.length) throw new Error("a built group needs values at a level, countries, exchanges or names: the page's Build starts empty");
+      const bad = manual.filter((t) => !okTicker(t));
+      if (bad.length) throw new Error(`not tickers: ${bad.join(", ")}`);
+      const built = (lv: [string, string[]][], nations: string[], exchanges: string[]) => builtDailyGroup({
+        source: b.from, filters: serializeClassFilters(deserializeClassFilters(Object.fromEntries(lv))), nations, exchanges, manual, limit: b.largest ?? null,
+      });
+      const asked = built(levels, [...new Set((b.countries ?? []).map((x) => x.trim()))], [...new Set((b.exchanges ?? []).map((x) => x.trim()))]);
+      const first = await groupRun(asked, levels.map(([k2]) => k2), !!(b.countries || b.exchanges));
+      if (!first) return BUSY_NOTE;
+      const ask = asked as Extract<DailyGroup, { kind: "filter" }>;
+      const words = groupWordsRead(levels, ask.nations ?? [], ask.exchanges ?? [], first, b.from === "global" ? "Global Universe" : "workbook");
+      group = built(words.levels, words.nations, words.exchanges);
+      preview = JSON.stringify(group) === JSON.stringify(asked) ? first : await groupRun(group);
+      if (!preview) return BUSY_NOTE;
+    }
+    if (group) groupLabel = await labelOf(group);
     // The spec whole, as the page's editor sends it; the route makes the judging from its id (normalizeSetupSpec)
     // and keeps the saved sizing settings. Left out when only the name or the switch changes.
     const respec = !!(group || a.judging || composite || a.within || a.average_days);
@@ -3443,11 +3546,28 @@ export function siteWriteTools(k: Kit): void {
       within: a.within ? (a.within === "everyone" ? null : a.within) : old?.spec.within ?? null,
       smooth: a.average_days ?? old?.spec.smooth ?? 5,
     } : undefined;
+    // The editor's Save is held to its preview's counts (lib/dailySetupChecks): the group's members read with the nightly
+    // job's own resolver, at least MIN_NAMES of them (in "within" groups of that many), at most the judging's limit.
+    let fit: ReturnType<typeof dailyGroupFit> | null = null, inGroups: ReturnType<typeof dailyInGroups> = null;
+    if (spec) {
+      preview ??= await groupRun(spec.group as DailyGroup);
+      if (!preview) return BUSY_NOTE;
+      // A way of judging by its id (as this tool sends it) is the page's method, as the server reads it (normalizeSetupSpec).
+      const method = DAILY_METHODS.find((m) => m.id === (spec.judging as { id: string }).id);
+      const judging = method ? judgingOf(method) : (spec.judging as DailyJudging);
+      const within = (spec.within ?? "") as GroupLevel | "";
+      inGroups = dailyInGroups(preview.members, within, preview.members.length);
+      fit = dailyGroupFit(preview.members, within, judging, true, inGroups);
+      const inG = inGroups ? `, ${inGroups.names} of them in ${GROUP_LEVEL_LABEL[within as GroupLevel]} groups of ${MIN_NAMES} or more` : "";
+      if (fit.tooFew) throw new Error(`the group has ${fit.n} names${inG}: a list needs at least ${MIN_NAMES}, so nothing was saved`);
+      if (fit.tooMany) throw new Error(`the group has ${fit.n.toLocaleString("en-US")} names: the limit is ${fit.limit.toLocaleString("en-US")}${fit.limit < MAX_NAMES ? ` for ${judging.label}, which reads every pair's own chart` : ""}; narrow it or give largest (the page's Top N), so nothing was saved`);
+    }
     const r = need(await api.post(old ? `/api/daily-ranks/setups/${old.id}` : "/api/daily-ranks/setups", { name: a.name.trim(), ...(spec ? { spec } : {}), ...(a.on === undefined ? {} : { enabled: a.on }) }), "saving the list");
     const s = r.setup as Setup & { hash?: string };
     const restarted = !!old && respec && (old as Setup & { hash?: string }).hash !== s.hash;
     return {
       saved: true, id: s.id, name: s.name, on: s.enabled, group: s.spec.groupLabel || s.spec.group?.kind, judging: s.spec.judging?.label ?? s.spec.judging?.id, within: s.spec.within ?? "everyone", average_days: s.spec.smooth,
+      ...(fit ? { names: fit.n, pairs: fit.pairs, ...(inGroups ? { within_groups: inGroups.groups } : {}), ...(fit.outside > 0 && fit.readsWorkbook ? { note: `${fit.outside} outside your workbook have no multiples or estimates, so this way of judging can't rank them` } : {}) } : {}),
       ...(old ? { changed: true, ...(restarted ? { history: "a new history starts: the old lists are kept under the old settings" } : {}) } : { ranking: "started now; daily_ranks reads it in a few minutes" }),
       running_now: r.state?.running ?? null,
     };
@@ -4006,9 +4126,9 @@ export function siteWriteTools(k: Kit): void {
   tool("save_chart", {
     title: "Save a chart",
     description: [
-      "Build a chart and save it to Charts' My Charts menu, under its ticker, laid out as the page lays one out; nothing open changes. `ticker` is one name, or a pair as A/B (A ÷ B); search_symbols has the spellings. `timeframe` is the bar size.",
-      "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them (sma(200), rsi(14), bbands(20, 2); list_indicators has them all), with _weekly or _monthly at the end for those bars. Each is Charts' own indicator where the two agree, else the engine's line (`engine_lines`); one the engine can't compute here is refused, and nothing is saved.",
-      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes`: a pane for each stored series of a workbook name (list_metrics), under the price; on a pair A's ÷ B's (A − B for a rate or a yield), so both need it. `compare` adds names as Charts' + Add stock does: `below`, in a price pane of its own (`copy_indicators` copies the price's), or `overlay` on the price, which then reads as Compare %. A chart of that name is kept unless `replace: true`: only when the person asked to replace it.",
+      "Build a chart and save it to Charts' My Charts menu, under its ticker, laid out as the page lays one out; nothing open changes. `ticker` is one name, or a pair as A/B (A ÷ B). `timeframe` is the bar size.",
+      "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them (sma(200), rsi(14); list_indicators has them), with _weekly or _monthly at the end for those bars. Each is Charts' own indicator where the two agree, else the engine's line (`engine_lines`); one the engine can't compute here is refused, and nothing is saved.",
+      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes`: a pane for each stored series of a workbook name (list_metrics), under the price; on a pair A's ÷ B's (A − B for a rate or a yield), so both need it. `pane_indicators` ({ pane, indicators }) draws calls on one, each checked on its line (no highs, lows or volume). `compare` adds names as Charts' + Add stock does: `below`, in a price pane of its own (`copy_indicators` copies the price's), or `overlay` on the price, which then reads as Compare %. A chart of that name is kept unless `replace: true`: only when the person asked to replace it.",
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), ticker: z.string().min(1).max(40),
@@ -4018,13 +4138,15 @@ export function siteWriteTools(k: Kit): void {
       vwap: z.boolean().default(false), fibonacci: z.boolean().default(false), trendlines: z.boolean().default(false),
       panes: z.array(z.string().min(1).max(80)).max(6).default([]), volume: z.boolean().default(SAVED_CHART_DEFAULTS.showVolume), log_scale: z.boolean().default(SAVED_CHART_DEFAULTS.log),
       compare: z.array(z.object({ ticker: z.string().min(1).max(40), mode: z.enum(["below", "overlay"]).default("below"), copy_indicators: z.boolean().default(false) }).strict()).max(4).default([]),
+      pane_indicators: z.array(z.object({ pane: z.string().min(1).max(80), indicators: z.array(z.string().min(1).max(200)).min(1).max(8) }).strict()).max(6).default([]),
       replace: z.boolean().default(false),
     },
     annotations: { ...CHANGES, title: "Save a chart" },
   }, (async (a: {
     name: string; ticker: string; timeframe: SavedChartSpec["frequency"]; chart_type: SavedChartSpec["chartType"]; indicators: string[];
     heikin_ashi: boolean | { smooth: (typeof SAVED_CHART_HA_SMOOTH)[number]; period: number }; vwap: boolean; fibonacci: boolean; trendlines: boolean;
-    panes: string[]; volume: boolean; log_scale: boolean; compare: { ticker: string; mode: "below" | "overlay"; copy_indicators: boolean }[]; replace: boolean;
+    panes: string[]; volume: boolean; log_scale: boolean; compare: { ticker: string; mode: "below" | "overlay"; copy_indicators: boolean }[];
+    pane_indicators: { pane: string; indicators: string[] }[]; replace: boolean;
   }, ctx: Ctx) => {
     const name = a.name.trim();
     if (!name) throw new Error("the chart needs a name");
@@ -4071,6 +4193,38 @@ export function siteWriteTools(k: Kit): void {
       catch (e) { throw new Error(`the engine can't compute "${expression}" on ${t}: ${(e as Error).message}`); }
     }
 
+    // Indicators on a metric pane, as Charts' hand-off puts a research run's on the metric it ran on. The pane is a line,
+    // one value a bar and no highs, lows, opens or volume, so each is checked on that line as the Alert indicator
+    // computes one there: the engine refuses what reads what the line hasn't, rather than making it up.
+    const paneAsks: NonNullable<SavedChartSpec["paneIndicators"]> = [];
+    if (a.pane_indicators.length) {
+      if (pair) throw new Error("`pane_indicators` are for one name's chart: Charts' hand-off puts none on a pair's panes");
+      const line = async (m: string): Promise<Bars> => {
+        const s2 = (await k.trailing(api, m, 17 * 252))[t];
+        const pts = (s2?.dates ?? []).map((day, i) => ({ day, v: s2!.values[i] })).filter((x) => Number.isFinite(x.v));
+        if (!pts.length) throw new Error(`${t} has no ${m} values to draw an indicator on`);
+        const vs = pts.map((x) => x.v);
+        return { dates: pts.map((x) => x.day), open: vs, high: vs, low: vs, close: vs };
+      };
+      for (const pi of a.pane_indicators) {
+        const m = pi.pane.trim();
+        if (m === PRICE_METRIC) throw new Error("the price pane's indicators are `indicators`: `pane_indicators` are for the metric panes in `panes`");
+        if (!extra.includes(m)) throw new Error(`\`pane_indicators\`: the chart has no pane of "${m}": name it in \`panes\` too`);
+        if (paneAsks.some((x) => x.metric === m)) throw new Error(`"${m}" is in \`pane_indicators\` twice: give its indicators together`);
+        const exprs = [...new Set(pi.indicators.map((e) => e.trim()).filter(Boolean))];
+        if (!d.series) throw new Error("the indicator engine isn't running on the server, so the indicators can't be checked: nothing was saved");
+        const bars = await line(m);
+        for (const expression of exprs) {
+          if (/[<>]|[=!]=/.test(expression.replace(/'[^']*'|"[^"]*"/g, ""))) throw new Error(`"${expression}" is a test, not an indicator: give the call alone (sma(200), not close > sma(200))`);
+          const { call, bars: on } = onBars(expression);
+          if (on && BAR_ORDER.indexOf(on) <= BAR_ORDER.indexOf(a.timeframe)) throw new Error(`"${expression}": ${on} bars aren't coarser than the chart's ${a.timeframe} bars, so drop the _${on}`);
+          try { await d.series(call, bars, "candles"); }
+          catch (e) { throw new Error(`the engine can't compute "${expression}" on ${t}'s ${m}, a line of one value a bar (no highs, lows, opens or volume): ${(e as Error).message}`); }
+        }
+        paneAsks.push({ metric: m, expressions: exprs });
+      }
+    }
+
     // Names compared, as Charts' "+ Add stock" adds them (lib/comparedLayout): one name each, once, not the chart's
     // own, with prices at the chart's bar size; one below that copies the indicators has them checked on its own bars.
     const compared: NonNullable<SavedChartSpec["compared"]> = [];
@@ -4104,13 +4258,17 @@ export function siteWriteTools(k: Kit): void {
     const spec: SavedChartSpec = {
       ...SAVED_CHART_DEFAULTS, ticker: t, metrics: [PRICE_METRIC, ...extra], frequency: a.timeframe, chartType: a.chart_type, showVolume: a.volume, log: a.log_scale, expressions,
       switches: { ...(a.heikin_ashi ? { heikinAshi: a.heikin_ashi } : {}), ...(a.vwap ? { vwap: true as const } : {}), ...(a.fibonacci ? { fibLevels: true as const } : {}), ...(a.trendlines ? { autoTrendlines: true as const } : {}) },
-      ...(compared.length ? { compared } : {}),
+      ...(compared.length ? { compared } : {}), ...(paneAsks.length ? { paneIndicators: paneAsks } : {}),
     };
     const run = await tryRun("research-chart-state", spec, false, ctx);
     if (run.status === "running") return { saved: false, running: true, note: "the site is busy with another run: call save_chart again with the same arguments" };
     const built = run.data as BuiltSavedChart | undefined;
     if (!built?.state?.panes?.length) throw new Error("the site built no chart: nothing was saved");
     if (built.valuations.length) throw new Error(`a valuation is a pane, not a line on the price: name its series in \`panes\` (list_metrics) and leave it out of \`indicators\` (${built.valuations.join(", ")})`);
+    for (const p of built.panes ?? []) {
+      if (p.valuations.length) throw new Error(`a valuation is a pane of its own, not a line on the ${p.metric} pane: name its series in \`panes\` (${p.valuations.join(", ")})`);
+      if (p.onCandlesOnly.length) throw new Error(`Charts draws ${p.onCandlesOnly.map((e) => `"${e}"`).join(", ")} on candles only, and the ${p.metric} pane is a line: it would draw nothing there, so nothing was saved`);
+    }
 
     // Charts' own save: a new chart, or its "update" for the one being replaced.
     const stored = need(twin ? await api.post(`/api/custom-charts/${twin.id}/update`, { state: built.state }) : await api.post("/api/custom-charts", { name, state: built.state }), "saving the chart") as { id?: number; name?: string };
@@ -4119,7 +4277,12 @@ export function siteWriteTools(k: Kit): void {
       panes: spec.metrics.map((m) => (m === PRICE_METRIC ? "price" : m)), on_the_price: built.drawn,
       ...(built.engine.length ? { engine_lines: built.engine } : {}), ...(built.omitted.length ? { not_drawn: built.omitted } : {}),
       ...(compared.length ? { compared: compared.map((c) => ({ ticker: c.ticker, mode: c.mode, ...(c.copyIndicators ? { indicators: "copied" } : {}) })) } : {}),
-      open_it: `Charts, the My Charts menu: it is listed under ${t}`, saved_charts: have.length + (twin ? 0 : 1),
+      ...((built.panes ?? []).length ? { on_panes: Object.fromEntries((built.panes ?? []).map((p) => [p.metric, {
+        drawn: p.drawn, ...(p.engine.length ? { engine_lines: p.engine } : {}), ...(p.omitted.length ? { not_drawn: p.omitted } : {}),
+      }])) } : {}),
+      // Its link (lib/chartLinks `?chart=<id>`) opens it as the My Charts menu does.
+      open_it: d.origin && typeof (stored?.id ?? twin?.id) === "number" ? chartLink(d.origin, (stored?.id ?? twin?.id)!) : `Charts, the My Charts menu: it is listed under ${t}`,
+      listed: `Charts, the My Charts menu, under ${t}`, saved_charts: have.length + (twin ? 0 : 1),
     };
   }), true);
 

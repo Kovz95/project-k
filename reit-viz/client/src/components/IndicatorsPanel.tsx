@@ -1,5 +1,6 @@
 import { useExpandedSync } from "@/lib/usePersistedExpanded";
 import { useState, useEffect, useMemo, useRef, type ReactNode } from "react";
+import { cloneIndicators } from "@/lib/indicatorClone";
 
 import { ResizableSidebar } from "@/components/ResizableSidebar";
 import { X, TrendingUp, Copy, ChevronsDownUp, ChevronsUpDown, ChevronDown, Palette, RotateCcw, Plus, Layers, Eye, EyeOff } from "lucide-react";
@@ -207,13 +208,8 @@ export function IndicatorSetsSection({
   );
 }
 
-/** Deep-clone an indicator config so panes never end up sharing nested
- *  sub-objects (maLines / instances / registry). JSON round-trip is fine here:
- *  configs are plain data, and undefined-valued keys dropping out is
- *  equivalent to "off". Hosts must use this per pane inside apply-to-all. */
-export function cloneIndicators(ind: ActiveIndicators): ActiveIndicators {
-  return JSON.parse(JSON.stringify(ind));
-}
+// cloneIndicators lives in lib/indicatorClone (no React), which a wall's edits (lib/wallCardEdits) read too.
+export { cloneIndicators };
 
 /** Minimal pane descriptor the panel needs. Structurally compatible with the
  *  Charts tab's PaneInfo (numeric ids) and with string-keyed hosts (Pairs
