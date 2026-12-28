@@ -48,7 +48,7 @@ export async function readSubject<C>(k: Lends, a: SubjectArgs, page: string, tak
   if (a.pairs?.length) {
     if (a.list || a.tickers?.length) throw new Error("pairs go alone: no tickers or list with them");
     if (a.as_basket) throw new Error("as_basket goes with tickers or a list: a pair is one series already");
-    if (!taken?.pairs) throw new Error(`${page} doesn't take pairs here: names each on their own (pairs run on ${takers.pairs.join(", ") || "no page yet"})`);
+    if (!taken?.pairs) throw new Error(`${page} doesn't take pairs here: names each on their own${taken?.basket ? ", or the names as one basket" : ""} (pairs run on ${takers.pairs.join(", ") || "no page yet"})`);
     const seen = new Set<string>(), pairs: Pair[] = [];
     for (const text of a.pairs) {
       // Each leg is a ticker as any other argument takes one; a pair is two different ones.
@@ -64,7 +64,7 @@ export async function readSubject<C>(k: Lends, a: SubjectArgs, page: string, tak
   if (!!a.list === !!a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
   const given = a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!;
   if (!a.as_basket) return { subject: { kind: "names" }, names: k.tickersOf(given, max, ctx) };
-  if (!taken?.basket) throw new Error(`${page} doesn't take the names as one basket here: names each on their own (a basket runs on ${takers.basket.join(", ") || "no page yet"})`);
+  if (!taken?.basket) throw new Error(`${page} doesn't take the names as one basket here: names each on their own${taken?.pairs ? ", or pairs" : ""} (a basket runs on ${takers.basket.join(", ") || "no page yet"})`);
   const names = k.tickersOf(given, BASKET_NAMES);
   if (names.length < 2) throw new Error("a basket needs two names at least");
   return { subject: { kind: "basket", def: { name: names.join("+"), tickers: names } }, names };

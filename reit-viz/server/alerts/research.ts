@@ -285,19 +285,40 @@ const tva: ResearchRun = async (spec) => {
 // "Now" is the page's Screen reading of the best configuration (dualMaScreenRow on loadDualMaSeries): its open
 // position and last entry. It is given only where that reading's backtest is the grid search's own.
 const dualMa: ResearchRun = async (spec) => {
-  const [eng, sw, input] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries")]);
+  const [eng, sw, input, pr, bo] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries"), import("@/lib/yahooPairsRatio"), import("@/lib/basketOhlc")]);
   const gridCfg = (sw.GRID_CONFIGS as Record<string, any>)[spec.gridSize];
   if (!gridCfg) throw new Error(`no Dual MA grid "${spec.gridSize}"`);
-  const settings = { ...spec.settings, dateRange: input.createDateRange(), inputSelection: input.defaultInputSelection };
+  // `metric`: the page's Input Series on a workbook metric (the averages on the metric, the trades on the price);
+  // `combinedBasket`: its Basket on "combined"; a pair is a row with its legs. A pair and a basket run on the price.
+  const basketObj = spec.combinedBasket ?? null;
+  const settings = { ...spec.settings, dateRange: input.createDateRange(), inputSelection: spec.metric ? { kind: "workbook", metric: spec.metric } : input.defaultInputSelection };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
-  const bpy = sw.barsPerYearFor(settings.frequency);
   const same = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
+  // The bars a row's reading is taken on: a name's by the page's Screen loader; a pair's the ratio on every day both
+  // legs have (daily bars, as the run reads it); a basket's the site's index on the run's bars. The reading is
+  // answered only where it reproduces the sweep's own best statistics (`agrees`), so a series that isn't the
+  // run's gives none.
+  const seriesOf = async (meta: any): Promise<{ prices: number[]; dates: string[]; tradePrices?: number[] } | null> => {
+    if (meta.pairA && meta.pairB) {
+      const ratio = await pr.getYahooPairsRatio(meta.pairA, meta.pairB);
+      return ratio && ratio.prices.length >= 50 ? { prices: ratio.prices, dates: ratio.dates } : null;
+    }
+    if (basketObj) {
+      const ohlc = await bo.getBasketOhlc(basketObj, settings.dateRange);
+      if (!ohlc) return null;
+      if (settings.frequency !== "weekly" && settings.frequency !== "monthly") return { prices: ohlc.closes, dates: ohlc.dates };
+      const rs = input.resampleWeekly({ dates: ohlc.dates, closes: ohlc.closes, adjCloses: ohlc.closes }, settings.frequency);
+      return { prices: rs.closes, dates: rs.dates };
+    }
+    return eng.loadDualMaSeries(meta.ticker, settings);
+  };
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const slot = await eng.runDualMaItem(meta, settings, { dates: [], basketObj: null, gridCfg, sweep: (p, cfg, k, b, trade) => sw.runDualMaSweep(p, cfg, k, b, trade) });
+    const slot = await eng.runDualMaItem(meta, settings, { dates: [], basketObj, gridCfg, sweep: (p, cfg, k, b, trade) => sw.runDualMaSweep(p, cfg, k, b, trade) });
     if (!slot) return { ticker: meta.ticker, none: true };
-    const series = await eng.loadDualMaSeries(meta.ticker, settings);
+    const series = await seriesOf(meta).catch(() => null);
     const best = slot.topK[0];
-    const read = series ? eng.dualMaScreenRow(series, best.params, bpy) : null;
+    // A pair's bars are daily whatever the frequency says (the page's run reads them so).
+    const read = series ? eng.dualMaScreenRow(series, best.params, sw.barsPerYearFor(meta.pairA && meta.pairB ? "daily" : settings.frequency)) : null;
     const agrees = !!read && same(read.stats.sharpe, best.stats.sharpe) && read.stats.nTrades === best.stats.nTrades && same(read.stats.totalReturn, best.stats.totalReturn);
     return {
       ticker: slot.ticker, grid: sw.countGridCombos(gridCfg), kept: slot.topK.length,
@@ -1230,9 +1251,12 @@ const dualMaEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/dualMaEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings, dateRange = (input as any).createDateRange();
   const rows = await boundedMap(spec.list as any[], async (meta) => {
+    // `combinedBasket`: the page's Basket on "combined" (its Evaluate has no pair); `inputMetric`: its Input Series.
+    const basket: string[] | null = Array.isArray(spec.combinedBasket?.tickers) ? spec.combinedBasket.tickers : null;
     const out = await ev.dualMaEvaluateRun({
-      mode: "single", evalTicker: "", selectedTicker: meta.ticker, filteredTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
-      inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency,
+      ...(basket ? { mode: "basket", selectedTicker: "", basketTickers: basket, basketMode: "combined" } : { mode: "single", selectedTicker: meta.ticker, basketTickers: [], basketMode: "separate" }),
+      evalTicker: "", filteredTickers: [], baskets: [],
+      inputSelection: s.inputMetric && !basket ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency,
       biasMAType: s.biasMAType, biasLen: s.biasLen, triggerMAType: s.triggerMAType, triggerLen: s.triggerLen, slopeMethod: s.slopeMethod, slopeLookback: s.slopeLookback, slopeMinPct: s.slopeMinPct, allowShort: s.allowShort,
     }).catch(() => null);
     if (!out) return { ticker: meta.ticker, none: true };

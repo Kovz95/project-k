@@ -360,13 +360,21 @@ export const OPTIMIZE: OptimizePage[] = [
     noPeriod: "the page has no date range: it reads every bar since 2000",
     noTarget: "it is a trade backtest: nothing is read against a target return",
     caution: "the best of a grid on one name's own past, picked after the fact: its Sharpe is the search's best, not what to expect, and it counts no costs",
-    settings: z.object({ grid: z.enum(DUAL_MA_GRID_SIZES).default(DUAL_MA_DEFAULT_CFG.gridSize as "quick") }).strict(),
-    doc: { grid: "quick, standard or deep: how many average types, lengths and slope readings are searched" },
+    settings: z.object({ grid: z.enum(DUAL_MA_GRID_SIZES).default(DUAL_MA_DEFAULT_CFG.gridSize as "quick"), ...METRIC_SHAPE }).strict(),
+    doc: { grid: "quick, standard or deep: how many average types, lengths and slope readings are searched", ...METRIC_DOC },
     classified: false,
+    // Pairs on daily bars (the page offers them no other), the combined basket on any of the page's three.
+    subjects: optimizerSubjects(),
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and fifty bars of it (list_metrics has the names)` : "no name asked for has fifty bars of prices, or none of its configurations traded"),
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log): the page itself has that",
     // pages/DualMAOptimizer.tsx handleRun's `runSettings` (lib/dualMaEngine DualMaOptimizeSettings), here the page's
-    // defaults (lib/dualMaDefaults) with what was asked. No pair, no combined basket and no metric input here.
-    spec: (c, s) => ({ settings: { mode: "basket", pairTickerA: "", pairTickerB: "", frequency: c.frequency, topK: DUAL_MA_DEFAULT_CFG.topK }, gridSize: s.grid }),
-    asked: (s) => ({ grid: s.grid }),
+    // defaults (lib/dualMaDefaults) with what was asked. Pairs are its Pair Combo rows, a basket its Basket on
+    // "combined", a metric its Input Series (the averages on the metric, the trades on the price).
+    spec: (c, s, subject = { kind: "names" }) => ({
+      settings: { mode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", frequency: c.frequency, topK: DUAL_MA_DEFAULT_CFG.topK }, gridSize: s.grid,
+      ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
+    }),
+    asked: (s) => ({ grid: s.grid, ...metricAsked(s) }),
     row: (r) => ({
       // The page's own count of its grid; a configuration whose trigger isn't shorter than its bias isn't traded.
       grid_size: r.grid,

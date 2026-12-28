@@ -764,6 +764,7 @@ export const SCREENS: ScreenPage[] = [
       slope_lookback: z.number().int().min(1).max(120).default(DUAL_MA_DEFAULT_CFG.slopeLookback),
       slope_min_pct: z.number().min(0).max(20).default(DUAL_MA_DEFAULT_CFG.slopeMinPct * 100),
       allow_short: z.boolean().default(DUAL_MA_DEFAULT_CFG.allowShort),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
       bias_type: "the bias average's type",
@@ -774,22 +775,27 @@ export const SCREENS: ScreenPage[] = [
       slope_lookback: "bars the slope is read over",
       slope_min_pct: "the least slope that counts, in percent; diff_pct only",
       allow_short: "also enter shorts",
+      ...METRIC_DOC,
     },
     classified: false,
     // lib/dualMaSweep: a configuration whose trigger isn't shorter than its bias isn't traded.
     refuse: (s) => (s.trigger_length >= s.bias_length ? "trigger_length has to be under bias_length" : undefined),
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "dualma", "metric", metricOf(s)!); return {}; },
+    reopen: (s) => (metricOf(s) ? { inputSelection: inputOf(s) } : {}),
     label: (s) => paramsLabel(dualMaCfgOf(s)),
     // pages/DualMAOptimizer.tsx "Alert me" getSpec (lib/dualMaDefaults dualMaScreenSpec): the page's state, here
-    // its defaults with what was asked. The page's "within" is the tool's "recent".
+    // its defaults with what was asked. The page's "within" is the tool's "recent". On a metric the averages read
+    // the metric and the trades the price (the page's Input Series).
     spec: (c, s, tickers) => dualMaScreenSpec({
       list: tickers.map((t) => ({ ticker: t.ticker, name: t.name })), params: dualMaCfgOf(s), label: paramsLabel(dualMaCfgOf(s)),
-      inputSelection: defaultInputSelection, frequency: c.frequency, firingFilter: c.firingFilter === "today" ? "today" : "within", firingBars: c.firingBars,
+      inputSelection: inputOf(s), frequency: c.frequency, metric: metricOf(s), firingFilter: c.firingFilter === "today" ? "today" : "within", firingBars: c.firingBars,
     }),
     asked: (s) => ({
       bias_type: s.bias_type, bias_length: s.bias_length, trigger_type: s.trigger_type, trigger_length: s.trigger_length, slope: s.slope, slope_lookback: s.slope_lookback,
-      ...(s.slope === "diff_pct" ? { slope_min_pct: s.slope_min_pct } : {}), allow_short: s.allow_short,
+      ...(s.slope === "diff_pct" ? { slope_min_pct: s.slope_min_pct } : {}), allow_short: s.allow_short, ...metricAsked(s),
     }),
-    notOffered: "pairs, a combined basket and a metric as the input series: the page itself runs those",
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log): the page itself runs that. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "range", kind: "range-bands",

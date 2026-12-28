@@ -676,7 +676,7 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     by a page whose entry lists them in `frequencies` (MA Cross, RSI Regime, ROC, Oscillators, Z-Score, Momentum and Combo so far). Pairs and the names as one basket are
     arguments of the four tools themselves (`pairs: ["A/B"]`, or `as_basket` with names), read once in
     `server/mcp/researchSubject.ts`; a page takes them where its entry says so (`subjects`, MA Cross, RSI
-    Regime, ROC, Oscillators, Slow Stochastic, HARSI and TVA so far: the page's Pair Combo rows on daily bars, and its
+    Regime, ROC, Oscillators, Slow Stochastic, HARSI, TVA and Dual MA so far: the page's Pair Combo rows on daily bars, and its
     Basket on "combined", the site's own equal-weighted index; Oscillators' Evaluate takes pairs alone, as the
     page's has no combined basket, and its pair rows are spelled the page's way where the page spells them,
     `oscPairRows`; Slow Stochastic and HARSI offer the combined basket daily bars alone, `basketDaily`, and take a

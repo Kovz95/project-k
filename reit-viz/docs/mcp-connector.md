@@ -332,6 +332,13 @@ With `viz:write`:
       now cuts the ratio by `pairInRange`, as ROC and Oscillators do. Under a year of days in the range is skipped
       as a name is (Z-Score's Evaluate keeps its own floor of fifty days, on the days it reads). Combo already
       clipped a pair by its range.
+    - **Dual MA** (2026-12-28) takes a metric on the four tools (the averages read the metric, the trades the
+      price), pairs and the names as one basket on Optimize, and a basket on Evaluate. The page's Evaluate has no
+      pair and its Screen needs single names, so those tools say so. The page has no date range, so a pair and a
+      basket run on every bar, as a name does. The Optimize row's bars and its reading now (position, last
+      entry) are read on the row's own series (a pair's ratio, the basket's index on the run's bars), and the
+      reading is answered only where it reproduces the sweep's own best statistics. A refusal of pairs or a
+      basket now names what the page does take.
     - **TVA** (2026-12-28) takes pairs and the names as one basket on the four tools. A pair is the page's Pair
       Combo row: the ratio with the first leg's volume, on daily bars (the load reads a pair so whatever bars are
       picked), and the run hands the load the date axis as the page does. A basket is its Basket on "combined",
