@@ -110,3 +110,32 @@ export function dislocParams(f: { mode: ScanMode; window: string; zTh: string; a
     ...(effBase === "weekly" ? { baseTf: "weekly" as const } : {}),
   };
 }
+
+/** The Dislocations tab's "Alert me" (pages/Correlation.tsx), moved here as it stood: its name for the nightly screen. */
+export const dislocScreenName = (mode: ScanMode, scope: "universe" | "basket", names: number): string =>
+  `Dislocations · ${mode} · ${scope === "basket" ? "basket" : "universe"} (${names})`;
+/** The Dislocations tab's "Alert me": the tab's scan of the names in scope every night, the top 50 reported as they
+ *  enter it; past 8,000 pairs or with a name off the workbook, the group run (isGroupDislocRun). `historyLabel` is
+ *  lib/dislocGroupScan's groupHistoryLabel. The connector's nightly screen (server/mcp/pageScreens.ts) calls it too. */
+export function dislocScreenSpec(
+  scopeMeta: Array<{ ticker: string; inWorkbook: boolean; subindustry?: string }>,
+  f: { mode: ScanMode; window: string; zTh: string; anchorTh: string; minBase: string; base: "daily" | "weekly" },
+  historyLabel: string,
+): { error: string } | { spec: Record<string, unknown>; summary: string } {
+  const scopeTickers = scopeMeta.map((m) => m.ticker);
+  const groupRun = isGroupDislocRun(scopeTickers.length, scopeMeta.some((m) => !m.inWorkbook));
+  const mode = f.mode;
+  if (scopeTickers.length < 2) return { error: "Need at least 2 tickers in scope." };
+  return {
+    spec: {
+      // A group run has no Web Workers at night: the alert walks the same
+      // legs and kernel, within its time budget.
+      ...(groupRun
+        ? { names: scopeMeta.map((m) => ({ label: m.ticker, inWorkbook: m.inWorkbook, subindustry: m.subindustry })) }
+        : { tickers: scopeTickers, tickerMeta: scopeMeta.map((m) => ({ ticker: m.ticker, subindustry: m.subindustry })) }),
+      // The saved spec's keys in their old order: window … mode, top, then the base.
+      ...(({ baseTf, ...p }) => ({ ...p, top: 50, ...(baseTf ? { baseTf } : {}) }))(dislocParams(f)),
+    },
+    summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.${groupRun ? ` Daily closes over the ${historyLabel}. A very large group stops on its time budget, says how far it got, and carries on the next night.` : ""}`,
+  };
+}

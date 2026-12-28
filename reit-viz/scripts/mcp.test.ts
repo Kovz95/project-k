@@ -11017,7 +11017,7 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
 
   // page_runs lists them, and each one's settings read off its schema.
   const listed = (await run("page_runs", {})).data;
-  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener"]);
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction"]);
   const rk = (await run("page_runs", { screen: "ranking" })).data;
   assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
     ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);
@@ -11108,11 +11108,125 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
   assert.match((await run("page_screen", { screen: "val_rerate", settings: { lookback: "4Y" } })).error!, /val_rerate's settings: lookback/);
   assert.match((await run("page_screen", { screen: "trend_template", settings: { rs_min: 100 } })).error!, /trend_template's settings: rs_min/, "the page's input's bounds");
   assert.match((await run("page_screen", { screen: "setups_screener", settings: { neighbors: 7 } })).error!, /setups_screener's settings: neighbors/, "the page's choices");
+  // Analogs: one name (or a pair), no names list; the page's spec built in the worker.
+  const ab = { ...built, spec: { tickers: ["AAA"], bands: [], setup: "RSI(10)" }, name: "Analogs · AAA/BBB · 1 conditions", config: { ticker: "AAA", pairB: "BBB" } };
+  site.tryData["research-screen-analogs"] = ab;
+  site.tryPosts.length = 0;
+  assert.match((await run("page_screen", { screen: "analogs", tickers: ["AAA"], settings: { ticker: "AAA" } })).error!, /analogs takes no names: it reads one name \(ticker\)/);
+  const an = await run("page_screen", { screen: "analogs", settings: { ticker: "aaa", pair_with: "bbb", frequency: "weekly", conditions: [{ measure: "rsi", params: { period: 10 } }] } });
+  assert.equal(an.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-analogs", spec: { ticker: "AAA", pairB: "BBB", freq: "weekly", conditions: [{ measure: "rsi", params: { period: 10 } }], tickers: [] }, fresh: false });
+  await run("save_page_screen", { screen: "analogs", settings: { ticker: "AAA", pair_with: "BBB" } });
+  const sa = site.screens.at(-1) as Saved;
+  assert.deepEqual([sa.screenId, sa.route, sa.presetKey, sa.config, sa.name], ["analogs", "/analogs", "reit-viz:analogs:presets", ab.config, ab.name]);
+  delete site.tryData["research-screen-analogs"];
+  // HARSI deciles: the grid cell's spec is the page's module's, built here, then tried on the nightly kind.
+  site.tryPosts.length = 0;
+  const hd = await run("page_screen", { screen: "harsi_deciles", tickers: ["aaa", "BBB"], settings: { mode: "fixed", row: 10, col: 1, axes: "md" } });
+  assert.equal(hd.error, null);
+  assert.deepEqual(site.tryPosts, [{ screenId: "harsi-deciles", spec: { tickers: ["AAA", "BBB"], mode: "fixed", cells: [{ w: 9, d: 0 }], fireOn: "entered", weeklyMode: "completed", axes: "md" }, fresh: false }], "lib/harsiDecilesAlert's spec");
+  assert.equal(hd.data.name, "HARSI deciles · RSI levels · M×D 90–100 × 0–10 · entered");
+  await run("save_page_screen", { screen: "harsi_deciles", tickers: ["AAA", "BBB"], settings: { row: 3, col: 3, weekly_mode: "live" } });
+  const sh = site.screens.at(-1) as Saved;
+  assert.deepEqual([sh.screenId, sh.route, sh.presetKey, (sh.config as Record<string, unknown>).weeklyMode, (sh.config as Record<string, unknown>).axes, (sh.spec as Record<string, unknown>).weeklyMode], ["harsi-deciles", "/harsi-optimizer", null, "live", "wd", "live"]);
+  assert.match((await run("page_screen", { screen: "harsi_deciles", tickers: ["AAA"], settings: { row: 11, col: 1 } })).error!, /harsi_deciles's settings: row/);
+  assert.match((await run("page_screen", { screen: "harsi_deciles", settings: { row: 1, col: 1 } })).error!, /harsi_deciles runs on names: give tickers or a saved list/);
+  // Pair Rank: run_page's pair_rank settings read the same way (./pairRankAsk), the page's spec built in the worker.
+  const pb = { ...built, spec: { legs: ["AAA", "BBB", "CCC"], edge: 1 }, name: "Pair Rank · Mean reversion · 3 names", config: { cfg: { presetId: "reversion" } } };
+  site.tryData["research-screen-pair-rank"] = pb;
+  site.tryPosts.length = 0;
+  const pr = await run("page_screen", { screen: "pair_rank", tickers: ["aaa", "bbb", "ccc"], settings: { preset: "reversion", frequency: "weekly", within: "industry", min_group: 3 } });
+  assert.equal(pr.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-pair-rank", spec: { cfg: { presetId: "reversion", freq: "weekly", within: { level: "industry", minGroup: 3 } }, tickers: ["AAA", "BBB", "CCC"] }, fresh: false });
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "pair_rank", tickers: ["AAA", "BBB", "CCC"], settings: { ladder: ["daily", "weekly"], include_forming: true } });
+  assert.deepEqual((site.tryPosts[0] as Record<string, any>).spec.cfg, { partial: true, ladder: { rungs: ["daily", "weekly"], rule: "ladder" } }, "the ladder and the forming bar as the run puts them");
+  await run("save_page_screen", { screen: "pair_rank", tickers: ["AAA", "BBB", "CCC"], settings: { preset: "reversion" } });
+  const sr = site.screens.at(-1) as Saved;
+  assert.deepEqual([sr.screenId, sr.route, sr.presetKey, sr.config, sr.name], ["pair-rank", "/pair-rank", "reit-viz:pair-rank:presets", pb.config, pb.name]);
+  delete site.tryData["research-screen-pair-rank"];
+  assert.match((await run("page_screen", { screen: "pair_rank", tickers: ["AAA", "BBB", "CCC"], settings: { preset: "trend", judges: [{ id: "mom" }] } })).error!, /give a preset, judges or a composite, one of them/);
+  assert.match((await run("page_screen", { screen: "pair_rank", tickers: ["AAA", "BBB", "CCC"], settings: { ladder: ["daily", "weekly"], frequency: "daily" } })).error!, /a ladder reads its own bar sizes/);
+  assert.match((await run("page_screen", { screen: "pair_rank", tickers: Array.from({ length: 101 }, (_, i) => `T${i}`) })).error!, /101 names: Pair Rank's screen takes 100 at most/);
+  // The Pair Screener: its "Alert me" built here by lib/pairScreenerAlert, then tried on the nightly kind.
+  site.tryPosts.length = 0;
+  const ps = await run("page_screen", { screen: "pair_screener", tickers: ["aaa", "BBB", "ccc"], settings: { model: "ratio", bars: "weekly", min_win_pct: 60 } });
+  assert.equal(ps.error, null);
+  assert.deepEqual(site.tryPosts, [{ screenId: "pair-screener", spec: {
+    tickers: ["AAA", "BBB", "CCC"],
+    settings: { betaLookback: 52, olsResidWindow: 52, verifyDays: 1500, model: "ratio", absZMin: 1.5, btResidMode: "rolling", btRollingWindow: 252, bars: "weekly" },
+    filters: { pMax: 0.1, hlMin: 5, hlMax: 60, absZMin: 1.5, stableOnly: false, minWinRate: 0.6 },
+  }, fresh: false }], "the page's defaults under what was asked");
+  assert.equal(ps.data.name, "Pair Screener · RATIO · 3 names");
+  await run("save_page_screen", { screen: "pair_screener", tickers: ["AAA", "BBB"] });
+  const sp = site.screens.at(-1) as Saved;
+  assert.deepEqual([sp.screenId, sp.route, sp.presetKey], ["pair-screener", "/pair-screener", "reit-viz:pair-screener:presets"]);
+  const pc = sp.config as Record<string, unknown>;
+  assert.deepEqual([pc.model, pc.minWinRate, pc.bars, pc.asOf, pc.universePin], ["ols", 0.55, "daily", "", { name: "Nightly screen", tickers: ["AAA", "BBB"], savedAt: "", mode: "exact" }], "the page's restore keys, pinned to the names");
+  assert.match((await run("page_screen", { screen: "pair_screener", tickers: ["AAA"] })).error!, /the page wouldn't save this screen: Need at least 2 names in scope\./);
+  assert.match((await run("page_screen", { screen: "pair_screener", tickers: ["AAA", "BBB"], settings: { p_max: 0.6 } })).error!, /pair_screener's settings: p_max/);
+  // Correlation's Dislocations: each name's workbook row and subindustry, then the tab's spec built in the worker.
+  site.tryData["research-screen-corr-dislocation"] = { ...built, spec: { tickers: ["AAA", "GLOB"] }, name: "Dislocations · breakdown · universe (2)", config: { mode: "breakdown", manual: ["AAA", "GLOB"] } };
+  site.tryPosts.length = 0;
+  const dz = await run("page_screen", { screen: "corr_dislocation", tickers: ["aaa", "GLOB"], settings: { mode: "breakdown", base: "weekly", z: 2 } });
+  assert.equal(dz.error, null);
+  const dspec = (site.tryPosts[0] as Record<string, any>).spec as Record<string, any>;
+  assert.deepEqual([(site.tryPosts[0] as Record<string, any>).screenId, dspec.mode, dspec.window, dspec.zTh, dspec.anchorTh, dspec.minBase, dspec.base], ["research-screen-corr-dislocation", "breakdown", 60, 2, 0.75, 0.3, "weekly"], "the tab's defaults under what was asked");
+  assert.deepEqual(dspec.names.map((m: Record<string, any>) => [m.ticker, m.inWorkbook, typeof m.subindustry]), [["AAA", true, "string"], ["GLOB", false, "undefined"]], "as dislocation_scan reads them");
+  await run("save_page_screen", { screen: "corr_dislocation", tickers: ["AAA", "GLOB"] });
+  const sd = site.screens.at(-1) as Saved;
+  assert.deepEqual([sd.screenId, sd.route, sd.presetKey, (sd.config as Record<string, any>).manual], ["corr-dislocation", "/correlation", "page:disloc", ["AAA", "GLOB"]]);
+  delete site.tryData["research-screen-corr-dislocation"];
+  assert.match((await run("page_screen", { screen: "corr_dislocation", tickers: ["AAA"], settings: { window: 10 } })).error!, /corr_dislocation's settings: window/);
+  // Regimes: the regime as macro_regimes reads it (settingDoc regimeSpecOf), built in the worker on the outcome metric.
+  const { regimeSpecOf } = await import("../server/mcp/settingDoc");
+  const { REGIME_PRESETS } = await import("@shared/macroRegimes");
+  site.tryData["research-screen-macro-regime-flip"] = { ...built, spec: { spec: {}, spec2: null, basis: "rel" }, name: "Regime flip · x", config: { regimes: {} } };
+  site.tryPosts.length = 0;
+  const rf = await run("page_screen", { screen: "regime_flip", settings: { preset: REGIME_PRESETS[0].key, cross: { preset: REGIME_PRESETS[1].key }, outcome: "P/FFO FY2", bars: "weekly" } });
+  assert.equal(rf.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-macro-regime-flip", spec: {
+    spec: regimeSpecOf({ preset: REGIME_PRESETS[0].key }), spec2: regimeSpecOf({ preset: REGIME_PRESETS[1].key }), preset: REGIME_PRESETS[0].key, basis: "rel", metric: "P/FFO FY2", bar: "weekly", tickers: [],
+  }, fresh: false }, "the page's preset and its default basis, the cross, the metric and the bars");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "regime_flip", settings: { preset: REGIME_PRESETS[0].key, band: 40 } });
+  const rfs = (site.tryPosts[0] as Record<string, any>).spec;
+  assert.deepEqual([rfs.preset, rfs.spec.band, rfs.spec2], [null, 40, null], "an edited preset is no longer the preset, as on the page");
+  await run("save_page_screen", { screen: "regime_flip", settings: { driver: REGIME_PRESETS[0].spec.driver } });
+  const sf = site.screens.at(-1) as Saved;
+  assert.deepEqual([sf.screenId, sf.route, sf.presetKey], ["macro-regime-flip", "/performance", "page:macro-regime-flip"]);
+  delete site.tryData["research-screen-macro-regime-flip"];
+  assert.match((await run("page_screen", { screen: "regime_flip", tickers: ["AAA"], settings: { preset: REGIME_PRESETS[0].key } })).error!, /regime_flip takes no names: it ranks every workbook name/);
+  assert.match((await run("page_screen", { screen: "regime_flip", settings: {} })).error!, /give the regime: a preset or a driver/);
+  assert.match((await run("page_screen", { screen: "regime_flip", settings: { preset: REGIME_PRESETS[0].key, change: "pct" } })).error!, /change is for an outcome metric/);
+  // Earnings reaction: the page's settings under what was asked, names or a pair set, built in the worker.
+  site.tryData["research-screen-earnings-reaction"] = { ...built, spec: { tickers: ["AAA"] }, name: "Earnings reaction · 1 names · 14d", config: { settings: {} } };
+  site.tryPosts.length = 0;
+  const er = await run("page_screen", { screen: "earnings_reaction", tickers: ["aaa", "BBB"], settings: { band: 3, horizon: 20, surprise: "beat", surprise_basis: "reported", surprise_metric: "Sales", run_up: { lo: 5 } } });
+  assert.equal(er.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-earnings-reaction", spec: { settings: {
+    band: 3, years: 0, primaryH: 20, minN: 10, pool: "off", lastDays: 5, pairPrints: "a", surprise: "beat", surpriseBasis: "reported", surpriseMetric: "Sales", surpriseBars: 3, surpriseMin: 0,
+    runUpOn: true, runUpBars: 10, runUpLo: 5, runUpHi: 100,
+  }, tickers: ["AAA", "BBB"] }, fresh: false }, "the page's defaults under what was asked");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "earnings_reaction", settings: { surprise_basis: "reported" } });
+  assert.equal((site.tryPosts[0] as Record<string, any>).spec.settings.surpriseMetric, "FFO", "the page's default metric, which the reported basis reads");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "earnings_reaction", settings: { pairs: ["aaa/bbb"], pair_prints: "either" } });
+  assert.deepEqual([(site.tryPosts[0] as Record<string, any>).spec.pairs, (site.tryPosts[0] as Record<string, any>).spec.tickers], [["AAA/BBB"], []]);
+  await run("save_page_screen", { screen: "earnings_reaction", tickers: ["AAA"] });
+  const se = site.screens.at(-1) as Saved;
+  assert.deepEqual([se.screenId, se.route, se.presetKey], ["earnings-reaction", "/earnings-reaction", "reit-viz:earnings-reaction:presets"]);
+  delete site.tryData["research-screen-earnings-reaction"];
+  assert.match((await run("page_screen", { screen: "earnings_reaction", tickers: ["AAA"], settings: { pairs: ["AAA/BBB"] } })).error!, /give names or pairs, one of the two/);
+  assert.match((await run("page_screen", { screen: "earnings_reaction", settings: { pair_prints: "either" } })).error!, /pair_prints goes with pairs/);
+  assert.match((await run("page_screen", { screen: "earnings_reaction", settings: { surprise_basis: "reported", surprise_metric: "NAV" } })).error!, /the reported basis reads auto, FFO/);
+  assert.match((await run("page_screen", { screen: "earnings_reaction", settings: { horizon: 15 } })).error!, /horizon is one of 5, 7, 10, 14, 20, 30, 60/);
   site.tryGate = new Promise<void>((r) => { open = r; });
   site.tryData["research-screen-ranking"] = { ...built, name: "Ranking · slow" };
   const pending = run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"], avg_days: 5 } });
   const waiting = (await pending).data;
-  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 8]);
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 15]);
   open(); site.tryGate = null;
   await tryRuns.busy();
   site.screens = site.screens.slice(0, before);

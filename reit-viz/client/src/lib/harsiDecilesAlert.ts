@@ -5,8 +5,8 @@
 // (server/alerts/adapters.ts) replays lib/harsiDeciles harsiCellSeries per name
 // every night and fires where today's cell is one of the chosen cells.
 //
-// Kept React-free and engine-free (type-only import), so the page can import
-// it cheaply and the alert worker can import the pure evaluator.
+// Kept React-free and engine-free (its one link to lib/harsiDeciles is types only), so the page loads it
+// cheaply and the alert worker and the connector (server/mcp/pageScreens.ts) can use it.
 import type { DecileAxes, HarsiCellSeries } from "@/lib/harsiDeciles";
 import { isPriceMetric } from "@shared/metricChange";
 
@@ -88,6 +88,16 @@ export function harsiDecilesAlertLabel(cfg: HarsiDecilesAlertConfig): string {
   const cellText = cells.length <= 3 ? cells.join(", ") : `${cells.slice(0, 2).join(", ")} +${cells.length - 2} cells`;
   return `HARSI deciles · ${cfg.mode === "own" ? "own history" : "RSI levels"} · ${AXES_TXT[parseDecileAxes(cfg.axes)].label} ${cellText} · ${cfg.fireOn === "in" ? "in cell" : "entered"}${cfg.weeklyMode === "live" ? " · live week" : ""}${cfg.metric ? ` · on ${cfg.metric}` : ""}`;
 }
+
+/** The grid's cell "Alert me" (components/harsi/HarsiDecilesView), moved here as it stood: a name of the run ENTERS this
+ *  cell, on the axes, weekly value and signal metric the cells were found on (own-history and fixed deciles only:
+ *  vs-peers deciles depend on the whole group, so they can't be checked per name). */
+export const harsiCellAlertCfg = (tickers: string[], sel: { mode: HarsiAlertMode; w: number; d: number }, weeklyMode: "completed" | "live", axes: DecileAxes, metric: string) => ({
+  tickers,
+  mode: sel.mode, cells: [{ w: sel.w, d: sel.d }], fireOn: "entered" as const, weeklyMode,
+  ...(axes !== "wd" ? { axes } : {}), // the cells were found on these axes
+  ...(metric ? { metric } : {}), // the cells were found on this metric
+});
 
 /** What AlertMeButton's getSpec() returns: the spec the adapter replays + a summary line. */
 export function buildHarsiDecilesAlertSpec(cfg: Partial<HarsiDecilesAlertConfig>): { spec: HarsiDecilesAlertConfig; summary: string } | { error: string } {

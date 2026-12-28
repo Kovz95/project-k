@@ -8,7 +8,8 @@
 // page's nightly kind (./tryRun.ts). The ids start "research-", so none can be saved as a screen.
 import type { ResearchRun } from "./research";
 import type { ColumnFilterState, FilterColumn } from "@/lib/columnFilters";
-import { rankingAsked, setupsAsked, vrrAsked } from "./pageRuns";
+import { analogsAsked, pairRankSetup, rankingAsked, setupsAsked, vrrAsked } from "./pageRuns";
+import { exactPinOf } from "@/lib/templateUniverse";
 
 const upper = (t: unknown) => String(t ?? "").trim().toUpperCase();
 /** The names asked for, once each, in the site's spelling (none: the page's whole scope). */
@@ -28,7 +29,7 @@ const leftOut = (asked: string[], kept: string[]) => {
   return asked.length ? { left_out: asked.filter((t) => !k.has(t)) } : {};
 };
 /** A template's exact list (lib/universePin), for a page that reopens on exactly the names asked. */
-const pinOf = (names: string[]) => ({ name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" as const });
+const pinOf = exactPinOf;
 
 /** Column filters asked for, by a column's key or its label (either case), as the table's own filter boxes set them
  *  (lib/columnFilters withFilter: the display-units stamp included): each one must be a filter the column reads. */
@@ -56,8 +57,9 @@ async function filtersAsked<T>(columns: FilterColumn<T>[], asked: unknown): Prom
 /** What every run answers: the spec and the screen's name as the page's "Alert me" makes them, the page's state to
  *  reopen with (null: its "Alert me" passes none), the settings as read, and the names asked for that the page holds
  *  no row for. A screen the page would refuse to save answers `refused` with the page's own words. */
+/** `names`: how many names it runs on (none for a screen that takes none, which reads every name its page holds). */
 export type ScreenBuilt =
-  | { spec: Record<string, unknown>; summary: string; name: string; config: Record<string, unknown> | null; asked: Record<string, unknown>; names: number; left_out?: string[] }
+  | { spec: Record<string, unknown>; summary: string; name: string; config: Record<string, unknown> | null; asked: Record<string, unknown>; names?: number; left_out?: string[] }
   | { refused: string };
 
 // ── Ranking › Table (/ranking): the names the page ranks (a value for one metric or more, among the names given; none
@@ -171,8 +173,9 @@ const siScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
 
 // ── Trend Template (/trend-template): the workbook's names in scope (none given = all of them), graded on price; the
 // page's "Alert me" on them (lib/trendTemplate trendTemplateScreenSpec), each name as the page's scope lists it
-// (lib/boundedRun scopeTargets). Reopens on those names typed into the page's scope (none given: every workbook name),
-// with the frame, the thresholds (held to the page's inputs' bounds) and the quick view.
+// (lib/boundedRun scopeTargets), the thresholds held to the page's inputs' bounds. Its state is the page's keys (those
+// names typed into its scope, none given: every workbook name; the frame, thresholds and quick view), which the page,
+// saving its screens with no preset kind, doesn't apply when one is opened.
 const trendTemplateScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   const [T, B, S, W] = await Promise.all([import("@/lib/trendTemplate"), import("@/lib/boundedRun"), import("@/lib/scanScopeDefaults"), import("@/lib/fetchWorkbookTickers")]);
   const frame = String(spec.frame ?? "daily") as import("@/lib/trendTemplate").TrendFrame;
@@ -234,6 +237,118 @@ const setupsScreenScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   };
 };
 
+// ── Analogs (/analogs): one name, or a pair's ratio, and its conditions, read as the page's run reads them
+// (./pageRuns analogsAsked); today's readings on the page's bars (lib/analogsRun loadAnalogBars, loadAnalogExtra,
+// lib/analogEngine readToday, as the page reads them), then the page's "Alert me" (lib/analogsRun analogsScreenSpec):
+// each band fixed where today's readings set it. Reopens on the name, the bars and the conditions.
+const analogsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [C, E, M] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogEngine"), import("@/lib/analogMeasures")]);
+  const { ticker, pairB, freq, conditions } = await analogsAsked(spec);
+  const cfg = { ticker, pairB, freq, asOf: "", bench: "", conditions };
+  const series = await C.loadAnalogBars(cfg);
+  if (series.error) throw new Error(series.error);
+  if (!series.bars.length) throw new Error(`no ${freq} bars for ${pairB ? `${ticker}/${pairB}` : ticker}`);
+  const extra = await C.loadAnalogExtra(conditions, ticker, series.bars.map((b) => String(b.time)));
+  const readings = E.readToday(series.bars, conditions, extra);
+  const alert = C.analogsScreenSpec(cfg, pairB, readings);
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: C.analogsScreenName(cfg, pairB),
+    config: { ticker, ...(pairB ? { pairB } : {}), freq, asOf: "", bench: "", conditions },
+    asked: {
+      subject: pairB ? `${ticker}/${pairB}` : ticker, freq,
+      conditions: conditions.map((c, i) => {
+        const r = readings.find((x) => x.id === c.id) ?? readings[i];
+        return { measure: c.measure, name: M.measureName(M.MEASURE_BY_ID.get(c.measure)!, c.params), mode: c.mode, direction: c.direction, today: r?.today ?? null, band: [r?.lo ?? null, r?.hi ?? null], band_is_percentile: !!r?.inPercentile, ...(r?.error ? { error: r.error } : {}) };
+      }),
+    },
+    names: 1,
+  };
+};
+
+// ── Pair Rank (/pair-rank): its settings as its run works them out (./pageRuns pairRankSetup: the page's defaults under
+// what was asked, the workbook's classification and its reclassifications for the within-group scope, the judges'
+// series for the basis), then the page's "Alert me" (lib/pairRankSettings pairRankScreenSpec). Reopens on these
+// settings; the names stay the page's own (the alert keeps its own).
+const pairRankScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const { S, cfg, pairing, within, levelLabel, legsAll, scope, presetLabel, specs, judges, settings } = await pairRankSetup({ legs: askedNames(spec), cfg: spec.cfg });
+  const alert = S.pairRankScreenSpec({ cfg, within, canRun: S.canRunOf(cfg, scope, within), levelLabel, scope, specs, presetLabel, pairing });
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: S.pairRankScreenName(presetLabel, scope.legs.length), config: { cfg },
+    asked: { judged_by: presetLabel, judges, settings }, names: scope.legs.length, ...leftOut(legsAll, scope.legs),
+  };
+};
+
+// ── Correlation › Dislocations (/correlation): the tab's "Alert me" (lib/correlationRuns dislocScreenSpec) on the names
+// as the connector reads them (each one's workbook row and subindustry, as dislocation_scan reads them), with the
+// group run's history (lib/dislocGroupScan groupHistoryLabel). Reopens on the tab's settings, the names typed into
+// its scope.
+const dislocScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [C, { groupHistoryLabel }] = await Promise.all([import("@/lib/correlationRuns"), import("@/lib/dislocGroupScan")]);
+  const D = C.DISLOC_DEFAULTS;
+  const names = (Array.isArray(spec.names) ? spec.names : []) as Array<{ ticker: string; inWorkbook: boolean; subindustry?: string }>;
+  const mode = spec.mode ?? D.mode;
+  if (!C.DISLOC_MODES.includes(mode)) throw new Error(`no mode "${mode}": the page's modes are ${C.DISLOC_MODES.join(", ")}`);
+  const f = { mode, window: String(spec.window ?? D.window), zTh: String(spec.zTh ?? D.zTh), anchorTh: String(spec.anchorTh ?? D.anchorTh), minBase: String(spec.minBase ?? D.minBase), base: (spec.base === "weekly" ? "weekly" : D.base) as "daily" | "weekly" };
+  const alert = C.dislocScreenSpec(names, f, groupHistoryLabel);
+  if ("error" in alert) return { refused: alert.error };
+  const params = C.dislocParams(f);
+  return {
+    spec: alert.spec, summary: alert.summary, name: C.dislocScreenName(mode, "universe", names.length),
+    // pages/Correlation.tsx currentConfig's keys: the tab's fields as it keeps them, a workbook scope with the names typed.
+    config: {
+      mode, scope: "universe", basketId: "", window_: f.window, zTh: f.zTh, anchorTh: f.anchorTh, minBase: f.minBase, ...(params.baseTf ? { baseTf: "weekly" } : {}),
+      clsFilters: {}, nations: [], exchanges: [], source: "workbook", manual: names.map((m) => m.ticker), limit: null,
+    },
+    asked: { mode, window: params.window, z: params.zThreshold, anchor: params.anchorThreshold, min_baseline: params.minBaselineCorr, base: params.baseTf ?? "daily", group_run: !("tickers" in alert.spec) },
+    names: names.length,
+  };
+};
+
+// ── Performance › Regimes (pages/eventlab/RegimesSection.tsx): its "Alert me" (lib/regimeAlert) on the regime asked,
+// on Performance's own outcome metric (PerfFamily's metricMv: lib/metricView on the bars), the view's other settings
+// at their defaults. Built here for the metric's label and default change, which are the client's.
+const regimeFlipScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [R, MV, mr, bm] = await Promise.all([import("@/lib/regimeAlert"), import("@/lib/metricView"), import("@shared/macroRegimes"), import("@shared/barMode")]);
+  const s1 = mr.normalizeSpec(spec.spec), s2 = spec.spec2 ? mr.normalizeSpec(spec.spec2) : null;
+  const bar = bm.parseBarMode(spec.bar);
+  const mv = MV.withBar(MV.metricView(typeof spec.metric === "string" ? spec.metric : "close", spec.change === "pct" || spec.change === "level" ? spec.change : undefined), bar);
+  const cfg = R.hydrateRegimeCfg({ ...R.REGIME_CFG_DEFAULTS, spec: s1, spec2: s2, preset: spec.preset ?? null, basis: spec.basis });
+  const alert = R.regimeScreenSpec(cfg.spec, cfg.spec2, cfg.basis, mv, bar);
+  return {
+    spec: alert.spec, summary: alert.summary, name: R.regimeScreenName(cfg.spec, cfg.spec2, mv), config: R.regimeScreenConfig(cfg, mv, bar),
+    asked: { regime: mr.specLabel(cfg.spec), cross: cfg.spec2 ? mr.specLabel(cfg.spec2) : null, basis: cfg.basis, outcome: mv.isPrice ? "price" : mv.metric, ...(mv.isPrice ? {} : { change: mv.mode }), bars: bar },
+  };
+};
+
+// ── Event Lab › Earnings reaction (/earnings-reaction), its Screen view: the workbook's names in scope (none given = all
+// of them, each with the page's own row for its group), or a pair set's ratios (lib/earningsReactionDefaults
+// pairSubjects), on the page's settings; its "Alert me" (earningsReactionScreenSpec) on price. Reopens with the settings
+// and the pair set; typed names join the page's whole workbook (its scope adds them), so they don't narrow it.
+const earningsReactionScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [E, DS, CF, G] = await Promise.all([import("@/lib/earningsReactionDefaults"), import("@/lib/dataService"), import("@/lib/classFilterCore"), import("@/lib/scanScopeDefaults")]);
+  const settings = { ...E.EARNINGS_DEFAULTS, ...(spec.settings ?? {}) };
+  const pairs = Array.isArray(spec.pairs) ? (spec.pairs as string[]) : [];
+  const pairMode = pairs.length > 0;
+  const { asked, inScope } = await scopeOf(spec);
+  const rows = pairMode ? [] : ((await DS.getTickers()) as Array<{ ticker: string; subsector?: string; sector?: string }>).filter((t) => inScope(String(t.ticker)));
+  const subjects = pairMode ? E.pairSubjects(pairs, [], settings.pairPrints) : rows;
+  const alert = E.earningsReactionScreenSpec(subjects, pairMode, settings, true);
+  if ("error" in alert) return { refused: alert.error };
+  const { tickers: _t, groups: _g, pairs: _p, ...read } = alert.spec;
+  return {
+    spec: alert.spec, summary: alert.summary, name: E.earningsReactionScreenName(subjects.length, pairMode, settings.primaryH),
+    // pages/eventlab/EarningsFamily.tsx presetConfig's keys, on price.
+    config: {
+      settings, pairSet: { legs: [], explicit: pairs, flipped: [], excluded: [] }, classFilters: CF.serializeClassFilters(CF.emptyClassFilters()), search: "",
+      manualTickers: asked.length ? rows.map((r) => String(r.ticker)) : [], basketId: "", groupScope: G.wholeWorkbookScope(),
+    },
+    asked: { ...(pairMode ? { pairs: pairs.length, pair_prints: settings.pairPrints } : {}), settings: read },
+    names: subjects.length, ...(pairMode ? {} : leftOut(asked, rows.map((r) => r.ticker))),
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
@@ -242,4 +357,9 @@ export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-short-interest": siScreen,
   "research-screen-trend-template": trendTemplateScreen,
   "research-screen-setups-screener": setupsScreenScreen,
+  "research-screen-analogs": analogsScreen,
+  "research-screen-pair-rank": pairRankScreen,
+  "research-screen-corr-dislocation": dislocScreen,
+  "research-screen-macro-regime-flip": regimeFlipScreen,
+  "research-screen-earnings-reaction": earningsReactionScreen,
 };

@@ -31,8 +31,8 @@ export interface PairRankAsk {
 
 // ── Pair Rank (/pair-rank): the page's settings worked out by lib/pairRankSettings as the page works them out, from
 // what was asked over the page's defaults, with the workbook's classification (and its reclassifications) for the
-// within-group scope. Both runs below start here.
-async function pairRankSetup(spec: Record<string, any>) {
+// within-group scope. Both runs below start here, and so does its nightly screen (./pageScreenSpecs.ts).
+export async function pairRankSetup(spec: Record<string, any>) {
   const [S, A, R, pipe, { computeClassTaxonomy }, { classifiedMetas }] = await Promise.all([
     import("@/lib/pairRankSettings"), import("@/lib/pairRankAlert"), import("@/lib/pairRank"), import("@/lib/pairRankPipe"), import("@/lib/classTaxonomy"), import("./adapters"),
   ]);
@@ -344,8 +344,10 @@ const correlationDislocation: ResearchRun = async (spec) => {
 // spec: { ticker, pairB, freq, asOf, bench, conditions: [{ measure, params, mode, width, lo, hi, direction }],
 // regime: { series, mode, months, level } | null (null = off; absent = the page's), outcome, outcomeChange }.
 const ANALOG_MODES = ["near", "nearPct", "percentile", "decile", "range", "exact"];
-const analogs: ResearchRun = async (spec) => {
-  const [C, M, { runAnalogs }] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogMeasures"), import("@/lib/analogEngine")]);
+/** What Analogs reads of a run's subject and conditions, each as the page's controls take it (a condition at the
+ *  measure's defaults, fitted to the bars). The page's run and its nightly screen (./pageScreenSpecs.ts) read them here. */
+export async function analogsAsked(spec: Record<string, any>) {
+  const [C, M] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogMeasures")]);
   const freq: "daily" | "weekly" | "monthly" = spec.freq ?? "daily";
   if (!["daily", "weekly", "monthly"].includes(freq)) throw new Error(`no bar size "${freq}": daily, weekly or monthly`);
   const D = C.defaultAnalogConfig();
@@ -370,6 +372,12 @@ const analogs: ResearchRun = async (spec) => {
       return C.fitTf({ ...base, params: { ...base.params, ...(c.params ?? {}) }, mode, width: Number.isFinite(c.width) ? c.width : m.width, lo: c.lo ?? null, hi: c.hi ?? null, direction: c.direction ?? "any" }, freq);
     })
     : D.conditions.map((c) => C.fitTf(c, freq));
+  return { ticker, pairB, freq, conditions };
+}
+
+const analogs: ResearchRun = async (spec) => {
+  const [C, M, { runAnalogs }] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogMeasures"), import("@/lib/analogEngine")]);
+  const { ticker, pairB, freq, conditions } = await analogsAsked(spec);
   const cfg = { ticker, pairB, freq, asOf: String(spec.asOf ?? ""), bench: String(spec.bench ?? "").trim().toUpperCase(), conditions, outcome: spec.outcome, outcomeChange: spec.outcomeChange };
   const regime = spec.regime === null ? { ...C.DEFAULT_REGIME, series: "" } : { ...C.DEFAULT_REGIME, ...(spec.regime ?? {}) };
   const series = await C.loadAnalogBars(cfg);

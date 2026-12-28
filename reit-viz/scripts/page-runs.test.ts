@@ -9,6 +9,7 @@ import { engineOnNode } from "../server/engine";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import {
   PAIR_RANK_DEFAULTS, PRESET_MULTIPLE, addedJudge, basisModeOf, canRunOf, confMinOf, ladderOf, pairingOf, presetPatch, presetSpecs, priceGateOf, runCfgOf, scopeOf, skippedOf,
+  pairRankScreenSpec,
 } from "@/lib/pairRankSettings";
 import { getJudge, WITHIN_CONF_MIN } from "@/lib/pairRank";
 import { pipeJudgeSpec } from "@/lib/pairRankJudgeBuild";
@@ -297,6 +298,9 @@ g.fetch = async (u: any, init?: RequestInit) => {
     const legs = (JSON.parse(String(init?.body ?? "{}")).basket?.tickers ?? []).map((x: string) => series[x]).filter(Boolean);
     return json(axis.map((date, i) => { const c = legs.reduce((a: number, l: number[]) => a + l[i], 0) / legs.length; return { date, open: c, high: c * 1.01, low: c * 0.99, close: c, volume: 3e6 }; }));
   }
+  // Performance › Regimes: today's state since a date, and each name's rank score in it (the regime-flip screen's read).
+  if (p === "/api/performance/regimes") return json({ names: ["Rising", "Falling", "Flat"], nStates: 3, valid: [0, 1, 2], summary: { today: 1, since: axis[axis.length - 30] },
+    rows: [{ ticker: "UP1", rankScore: 2, rankScoreRel: 1.5 }, { ticker: "DN1", rankScore: -1, rankScoreRel: -2 }, { ticker: "MID", rankScore: 0.5, rankScoreRel: null }] });
   // Price action's calendars: each workbook name's quarterly reports, and the macro prints.
   const eh = /^\/api\/earnings-history\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (eh) return json({ rows: (series[eh] ? axis.filter((_, i) => i % 63 === 30) : []).map((date) => ({ date, time: "bmo", epsActual: 1, epsEstimated: 1, revenueActual: null, revenueEstimated: null })) });
@@ -342,7 +346,8 @@ test("Pair Rank's settings are the page's: defaults, presets, the run's settings
   const page = fs.readFileSync("client/src/pages/PairRank.tsx", "utf8");
   assert.match(page, /from "@\/lib\/pairRankSettings"/);
   assert.match(page, /const DEFAULT_CFG: PairRankConfig = PAIR_RANK_DEFAULTS;/, "the page's defaults are the module's");
-  assert.match(page, /const runCfg = runCfgOf\(cfg, within\);/, "Alert me hands the nightly run the module's settings");
+  assert.ok(page.includes("getSpec={() => pairRankScreenSpec({ cfg, within, canRun, levelLabel: pairingLevelLabel, scope, specs: activeSpecs, presetLabel, pairing })}"), "Alert me is the module's");
+  assert.match(fs.readFileSync("client/src/lib/pairRankSettings.ts", "utf8"), /const runCfg = runCfgOf\(cfg, within\);/, "Alert me hands the nightly run the module's settings");
   for (const gone of [/isPercentMetric\(cfg\.basis\) \? "spread"/, /Math\.max\(cfg\.confMin, WITHIN_CONF_MIN\)/, /const NON_PRICE_FAMILIES/, /interface PairRankConfig/]) assert.doesNotMatch(page, gone, `the page no longer writes ${gone} itself`);
 
   assert.equal(PAIR_RANK_DEFAULTS.presetId, JUDGE_PRESETS[0].id);
@@ -1371,6 +1376,184 @@ test("research-screen-setups-screener: the page's \"Alert me\" on its settings a
   const src = fs.readFileSync("client/src/pages/SetupsScreener.tsx", "utf8");
   for (const s of ["defaultName={setupsScreenName(consensusMode, algo, selectedHorizon, cf.active.length)}", "getSpec={() => setupsScreenSpec({ asOf, universeTickers, consensusMode, consensusPresets, algo, exclusion, selectedHorizon, setupsBars, enabledFeatures, nNeighbors, dtwWindow, kernelH, regimeK, active: cf.active.length, filters: cf.filters })}"]) assert.ok(src.includes(s), s);
   assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ enabled, algo, bars, horizon, consensus, presets, exclusion, algoParams \} = await setupsAsked\(spec\);/, "the table's run reads its settings the same way");
+});
+
+test("research-screen-analogs: the page's \"Alert me\" on today's readings (the page's bars, its extra readings, readToday), a pair, the refusals, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-analogs"] as typeof run;
+  const [C, E] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogEngine")]);
+  const { analogsAsked } = await import("../server/alerts/pageRuns");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const conds = [{ measure: "rsi", params: { period: 10 }, mode: "percentile", width: 15 }, { measure: "madist", direction: "rising" }];
+  const out = await S({ ticker: "up1", freq: "weekly", conditions: conds });
+  // The page's own: its bars, its readings, its builder, on the same conditions.
+  const { conditions } = await analogsAsked({ ticker: "UP1", freq: "weekly", conditions: conds });
+  const cfg = { ticker: "UP1", pairB: "", freq: "weekly" as const, asOf: "", bench: "", conditions };
+  const series = await C.loadAnalogBars(cfg);
+  const readings = E.readToday(series.bars, conditions, await C.loadAnalogExtra(conditions, "UP1", series.bars.map((b) => String(b.time))));
+  const page = C.analogsScreenSpec(cfg, "", readings);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Analogs · UP1 · 2 conditions"], "the page's builder on its readings");
+  assert.equal(out.spec.freq, "weekly");
+  assert.deepEqual(out.spec.bands.map((b: any) => [b.measure, b.kind, b.direction]), [["rsi", "percentile", "any"], ["madist", "value", "rising"]]);
+  const noId = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "id" ? undefined : v)));
+  assert.deepEqual(noId(out.config), noId({ ticker: "UP1", freq: "weekly", asOf: "", bench: "", conditions }), "the page's restore keys: the name, the bars, the conditions");
+  assert.deepEqual(out.asked.conditions.map((c: any) => [c.measure, c.band]), readings.map((r, i) => [conditions[i].measure, [r.lo, r.hi]]), "each band as today's reading set it");
+  assert.equal(out.names, 1);
+  // A pair: the ratio, and a workbook metric is refused as the page refuses it.
+  const pair = await S({ ticker: "UP1", pairB: "DN1" });
+  assert.deepEqual([pair.spec.pairB, pair.spec.tickers, pair.name, "freq" in pair.spec], ["DN1", ["UP1"], "Analogs · UP1/DN1 · 2 conditions", false]);
+  assert.deepEqual(await S({ ticker: "UP1", pairB: "DN1", conditions: [{ measure: "metric", params: { metric: "P/FFO FY2" } }] }), { refused: "Workbook-metric conditions don't apply to a pair. Remove them first." });
+  // The run's refusals are the screen's.
+  await assert.rejects(S({ ticker: "UP1", conditions: [{ measure: "nope" }] }), /no measure "nope"/);
+  await assert.rejects(S({ ticker: "NOPE" }), /No prices for NOPE\./);
+  await assert.rejects(S({}), /give a ticker/);
+  // The nightly kind reads the spec: today is inside every band it set, so a fresh screen fires.
+  const hits = await ADAPTERS.analogs(out.spec as never);
+  assert.ok(hits.every((h) => h.subject === "UP1"));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Analogs.tsx", "utf8");
+  for (const s of ["defaultName={analogsScreenName(cfg, pairB)}", "getSpec={() => analogsScreenSpec(cfg, pairB, readings)}"]) assert.ok(src.includes(s), s);
+  assert.doesNotMatch(src, /bandsFrom\(/, "moved out of the page");
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ ticker, pairB, freq, conditions \} = await analogsAsked\(spec\);/, "the page's run reads its subject and conditions the same way");
+  assert.ok(fs.readFileSync("client/src/components/harsi/HarsiDecilesView.tsx", "utf8").includes("const alertCfg = harsiCellAlertCfg("), "the HARSI grid's cell alert is the module's");
+});
+
+test("research-screen-pair-rank: the page's \"Alert me\" on its run's settings (all pairs, within groups, a preset), the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-pair-rank"] as typeof run;
+  const { resolvePipeSpecs } = await import("@/lib/pairRankPipe");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"];
+  const out = await SS({ tickers: names.map((t) => t.toLowerCase()), cfg: {} });
+  // The page's builder on the page's pieces: its defaults, all pairs, the default preset's judges for a price basis.
+  const page = pairRankScreenSpec({
+    cfg: PAIR_RANK_DEFAULTS, within: false, canRun: true, levelLabel: "", scope: { legs: names, partition: null },
+    specs: resolvePipeSpecs(JUDGE_PRESETS[0].specs, "close", "ratio"), presetLabel: JUDGE_PRESETS[0].label, pairing: { mode: "all" } as never,
+  });
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, `Pair Rank · ${JUDGE_PRESETS[0].label} · 6 names`]);
+  assert.deepEqual([out.spec.edge, out.spec.cfg, out.spec.legs], [2, runCfgOf(PAIR_RANK_DEFAULTS, false), names], "a third of the names, at most 5; the run's settings");
+  assert.deepEqual(out.config, { cfg: PAIR_RANK_DEFAULTS }, "the page's apply takes its settings; its names stay its own");
+  assert.deepEqual([out.asked.judged_by, out.asked.judges.map((j: any) => j.id), out.names], [JUDGE_PRESETS[0].label, JUDGE_PRESETS[0].specs.map((s) => s.id), 6]);
+  // The nightly kind reads it: the strongest trend leads, the weakest trails.
+  const hits = await ADAPTERS["pair-rank"](out.spec as never);
+  assert.deepEqual(hits.map((h) => h.key).sort(), ["DN1|bottom", "DN2|bottom", "UP1|top", "UP2|top"].sort());
+  // Within groups: the groups resolved now, an edge of 5 (the kind takes a third of a small group), what was left out.
+  const within = await SS({ tickers: [...names, "NOPE"], cfg: { within: { level: "subsector" } } });
+  assert.deepEqual(within.spec.groups.map((g: any) => [g.label, g.legs]), [["Office", ["DN1", "MID", "UP1"]], ["Retail", ["DN2", "UP2"]]]);
+  assert.deepEqual([within.spec.edge, within.spec.pairing, within.left_out], [5, { mode: "within", level: "subsector", minGroup: 2 }, ["FLAT", "NOPE"]]);
+  assert.match(within.summary, /within their 2 .+ groups/);
+  assert.deepEqual(within.config.cfg.pairing, { mode: "within", level: "subsector", minGroup: 2 });
+  const grouped = await ADAPTERS["pair-rank"](within.spec as never);
+  assert.deepEqual(grouped.map((h) => h.key).sort(), ["DN1|bottom|Office", "DN2|bottom|Retail", "UP1|top|Office", "UP2|top|Retail"].sort());
+  // A preset, as the page's picker sets it.
+  const rev = await SS({ tickers: names, cfg: { presetId: "reversion" } });
+  assert.equal(rev.spec.presetLabel, JUDGE_PRESETS.find((p) => p.id === "reversion")!.label);
+  assert.equal(rev.config.cfg.presetId, "reversion");
+  // The run's refusals are the screen's.
+  await assert.rejects(SS({ tickers: ["UP1", "UP2"], cfg: {} }), /Pair Rank needs at least 3 names/);
+  await assert.rejects(SS({ tickers: names, cfg: { presetId: "nope" } }), /no preset "nope"/);
+  assert.deepEqual(writes, [], "a read");
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /export async function pairRankSetup\(/, "the run's setup, shared");
+});
+
+test("research-screen-corr-dislocation: the tab's \"Alert me\" on its fields, a group run, the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-corr-dislocation"] as typeof run;
+  const [C, G] = await Promise.all([import("@/lib/correlationRuns"), import("@/lib/dislocGroupScan")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"].map((t) => ({ ticker: t, inWorkbook: true, subindustry: SUBSECTOR[t] }));
+  const out = await SS({ names, mode: "breakdown", window: 40, base: "weekly" });
+  const f = { mode: "breakdown" as const, window: "40", zTh: "1.5", anchorTh: "0.75", minBase: "0.3", base: "weekly" as const };
+  const page = C.dislocScreenSpec(names, f, G.groupHistoryLabel);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Dislocations · breakdown · universe (6)"]);
+  assert.deepEqual(Object.keys(out.spec), ["tickers", "tickerMeta", "window", "zThreshold", "anchorThreshold", "minBaselineCorr", "mode", "top", "baseTf"], "the saved spec's keys in their old order");
+  assert.deepEqual([out.spec.window, out.spec.baseTf, out.spec.top], [40, "weekly", 50]);
+  assert.deepEqual(out.config, {
+    mode: "breakdown", scope: "universe", basketId: "", window_: "40", zTh: "1.5", anchorTh: "0.75", minBase: "0.3", baseTf: "weekly",
+    clsFilters: {}, nations: [], exchanges: [], source: "workbook", manual: ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"], limit: null,
+  }, "pages/Correlation.tsx currentConfig's keys");
+  assert.equal(out.asked.group_run, false);
+  const hits = await ADAPTERS["corr-dislocation"](out.spec as never);
+  assert.ok(Array.isArray(hits) && hits.length <= 50);
+  // A name off the workbook makes it the page's group run; crossTF keeps a daily base.
+  const group = await SS({ names: [...names, { ticker: "OFFBOOK", inWorkbook: false }] });
+  assert.deepEqual([("names" in group.spec), ("tickers" in group.spec), group.spec.mode, "baseTf" in group.spec, group.asked.group_run], [true, false, "crossTF", false, true]);
+  assert.match(group.summary, new RegExp(`Daily closes over the ${G.groupHistoryLabel}`));
+  assert.deepEqual(await SS({ names: names.slice(0, 1) }), { refused: "Need at least 2 tickers in scope." });
+  await assert.rejects(SS({ names, mode: "nope" }), /no mode "nope"/);
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Correlation.tsx", "utf8");
+  for (const s of ["defaultName={dislocScreenName(mode, scope, scopeTickers.length)}", "getSpec={() => dislocScreenSpec(scopeMeta, { mode, window: window_, zTh, anchorTh, minBase, base: dislocBase }, groupHistoryLabel)}"]) assert.ok(src.includes(s), s);
+  const ps = fs.readFileSync("client/src/components/screener/PairsCointegrationScreener.tsx", "utf8");
+  assert.ok(ps.includes("getSpec={() => pairScreenerScreenSpec(tickerList, asOf, {"), "the Pair Screener's Alert me is lib/pairScreenerAlert's");
+  assert.ok(ps.includes("useState<\"ols\" | \"ratio\">(PSD.model)") && ps.includes("useState(PSD.btRollingWindow)"), "and its state starts from the module's defaults");
+});
+
+test("research-screen-macro-regime-flip: Regimes' \"Alert me\" on the regime asked, crossed, on a metric, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-macro-regime-flip"] as typeof run;
+  const [R, MV, mr] = await Promise.all([import("@/lib/regimeAlert"), import("@/lib/metricView"), import("@shared/macroRegimes")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const [p0, p1] = mr.REGIME_PRESETS;
+  const s0 = mr.normalizeSpec(p0.spec), s1 = mr.normalizeSpec(p1.spec);
+  const out = await SS({ spec: p0.spec, spec2: null, preset: p0.key, basis: "rel", metric: "close" });
+  const price = MV.withBar(MV.metricView("close"), "daily");
+  const page = R.regimeScreenSpec(s0, null, "rel", price, "daily");
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, R.regimeScreenName(s0, null, price)]);
+  assert.deepEqual(Object.keys(out.spec), ["spec", "spec2", "basis"], "price on daily bars: the spec saved before metrics and bars");
+  assert.deepEqual(out.config, { regimes: { ...R.REGIME_CFG_DEFAULTS, spec: s0, preset: p0.key } }, "the view's defaults but the regime");
+  const hits = await ADAPTERS["macro-regime-flip"](out.spec as never);
+  assert.deepEqual(hits.map((h) => [h.subject, h.date]), [["Falling", axis[axis.length - 30]]]);
+  assert.match(String(hits[0].detail), /UP1 1\.5, DN1 -2\.0 · weakest: DN1, UP1/, "ranked against the sub-industry (rel)");
+  // Crossed, on a metric, weekly, alone: each of the page's options.
+  const m = await SS({ spec: p0.spec, spec2: p1.spec, preset: "nope", basis: "abs", metric: "P/FFO FY2", change: "pct", bar: "weekly" });
+  const mv = MV.withBar(MV.metricView("P/FFO FY2", "pct"), "weekly");
+  assert.deepEqual(m.spec, { spec: s0, spec2: s1, basis: "abs", metric: "P/FFO FY2", change: "pct", bar: "weekly" });
+  assert.deepEqual(m.config, { regimes: { ...R.REGIME_CFG_DEFAULTS, spec: s0, spec2: s1, preset: null, basis: "abs" }, metric: "P/FFO FY2", changeMode: "pct", barMode: "weekly" });
+  assert.equal(m.name, `Regime flip · ${mr.specLabel(s0)} × ${mr.specLabel(s1)} (P/FFO FY2)`);
+  assert.ok(m.summary!.endsWith(` on ${mv.label}.`), m.summary);
+  assert.deepEqual(m.asked, { regime: mr.specLabel(s0), cross: mr.specLabel(s1), basis: "abs", outcome: "P/FFO FY2", change: "pct", bars: "weekly" });
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/eventlab/RegimesSection.tsx", "utf8");
+  for (const s of ["defaultName={regimeScreenName(spec, spec2, mv)}", "getSpec={() => regimeScreenSpec(spec, spec2, cfg.basis, mv, bar)}", "getConfig={() => regimeScreenConfig(cfg, mv, bar)}"]) assert.ok(src.includes(s), s);
+  assert.match(fs.readFileSync("client/src/pages/eventlab/PerfFamily.tsx", "utf8"), /import \{ REGIME_CFG_DEFAULTS, REGIME_ALERT_KEY, hydrateRegimeCfg, type RegimeCfg \} from "@\/lib\/regimeAlert";/);
+});
+
+test("research-screen-earnings-reaction: the Screen view's \"Alert me\" on names or a pair set, the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-earnings-reaction"] as typeof run;
+  const [E, CF, G] = await Promise.all([import("@/lib/earningsReactionDefaults"), import("@/lib/classFilterCore"), import("@/lib/scanScopeDefaults")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "DN1"];
+  const out = await SS({ tickers: [...names, "NOPE"], settings: { band: 3, primaryH: 20, pool: "subsector" } });
+  const settings = { ...E.EARNINGS_DEFAULTS, band: 3, primaryH: 20, pool: "subsector" as const };
+  const rows = names.map((t) => ({ ticker: t, name: t, sector: "REIT", subsector: SUBSECTOR[t] }));
+  const page = E.earningsReactionScreenSpec(rows, false, settings, true);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Earnings reaction · 3 names · 20d"]);
+  assert.deepEqual(Object.keys(out.spec), ["tickers", "pairs", "groups", "band", "years", "primaryH", "minN", "pool", "lastDays", "surprise", "surpriseMin", "surpriseCfg", "runUp"], "the saved spec's keys in their old order");
+  assert.deepEqual(out.spec.groups, Object.fromEntries(names.map((t) => [t, SUBSECTOR[t]])), "each name's own row: its sub-sector");
+  assert.deepEqual([out.names, out.left_out], [3, ["NOPE"]]);
+  assert.deepEqual(out.config, {
+    settings, pairSet: { legs: [], explicit: [], flipped: [], excluded: [] }, classFilters: CF.serializeClassFilters(CF.emptyClassFilters()), search: "",
+    manualTickers: names, basketId: "", groupScope: G.wholeWorkbookScope(),
+  }, "EarningsFamily's presetConfig keys");
+  assert.ok(Array.isArray(await ADAPTERS["earnings-reaction"](out.spec as never)));
+  // A pair set read either way round; pooling is off for pairs, as on the page.
+  const pr = await SS({ pairs: ["UP1/DN1"], settings: { pairPrints: "either", pool: "sector" } });
+  assert.deepEqual([pr.spec.tickers, pr.spec.pairs, pr.spec.pool, pr.spec.groups, pr.name], [["UP1/DN1", "DN1/UP1"], true, "off", { "UP1/DN1": "Pair", "DN1/UP1": "Pair" }, "Earnings reaction · 2 pairs · 14d"]);
+  assert.deepEqual(pr.config.pairSet, { legs: [], explicit: ["UP1/DN1"], flipped: [], excluded: [] });
+  assert.ok((await SS({})).names > names.length, "no names: the whole workbook");
+  assert.deepEqual(await SS({ settings: { asOf: "2024-01-02" } }), { refused: "Clear the as-of date first — a nightly alert runs on each night's data." });
+  assert.deepEqual(await SS({ tickers: ["NOPE"] }), { refused: "Nothing in scope — pick a universe or basket first." });
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/eventlab/EarningsFamily.tsx", "utf8");
+  for (const s of ["defaultName={earningsReactionScreenName(subjects.length, pairMode, settings.primaryH)}", "getSpec={() => earningsReactionScreenSpec(subjects, pairMode, settings, mView.isPrice)}",
+    "return pairSubjects(earnPairs, pairSet.legs, settings.pairPrints)", "setSettings((s) => withSurpriseBasis(s, b))", "{POOLS.map((o) =>", "{YEARS_CHOICES.map((y) =>", "{SURPRISE_BASES.map((o) =>", "{SURPRISES.map((o) =>"]) assert.ok(src.includes(s), s);
+  assert.ok(fs.readFileSync("client/src/lib/earningsReaction.ts", "utf8").includes('export * from "@/lib/earningsReactionDefaults";'));
 });
 
 test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {
