@@ -9758,7 +9758,9 @@ test("research tools, Oscillators widened: a metric, projected bars, pairs and (
     assert.deepEqual(Object.keys(pg[verb].also_takes), verb === "evaluate" ? ["pairs"] : ["pairs", "as_basket"], verb);
     assert.match(pg[verb].also_takes.pairs, /; daily bars only, on the price \(no metric\)$/);
     assert.ok(!/metric as the input|(^|, )pairs,|W\/D/.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
-    assert.match(pg[verb].not_offered, verb === "evaluate" ? /^a combined basket \(the page's Evaluate has none\), weekly or monthly bars on pairs/ : /^a weighted or rebalanced basket, weekly or monthly bars on pairs/);
+    assert.match(pg[verb].not_offered, verb === "evaluate" ? /^a combined basket \(the page's Evaluate has none\), weekly or monthly bars on pairs/
+      : verb === "screen" ? /^hourly bars \(no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them\), a weighted or rebalanced basket, weekly or monthly bars on pairs/
+      : /^a weighted or rebalanced basket, weekly or monthly bars on pairs/);
   }
   await c.close();
 });
