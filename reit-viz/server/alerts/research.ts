@@ -107,8 +107,8 @@ const rsiRegime: ResearchRun = async (spec) => {
 // on the page's own per-name fetch (lib/oscillatorsEngine fetchOscTickerData). spec: { family: "stoch" | "ewo",
 // list: metas, settings: OscRunSettings, datePreset, top }. The page reads "now" on the name's best configuration.
 const oscillators: ResearchRun = async (spec) => {
-  const [eng, run, pool, ds, fr, basketOhlc, signal] = await Promise.all([
-    import("@/lib/oscillatorsEngine"), import("@/lib/oscillatorsRun"), import("@/lib/workerPool"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+  const [evl, run, pool, ds, fr, basketOhlc, signal] = await Promise.all([
+    import("@/lib/oscillatorsEvaluate"), import("@/lib/oscillatorsRun"), import("@/lib/workerPool"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
     import("@/lib/basketOhlc"), import("@/lib/signalSeries"),
   ]);
   const allDates = await ds.getDates();
@@ -126,9 +126,11 @@ const oscillators: ResearchRun = async (spec) => {
   const rows = await boundedMap(spec.list as any[], async (meta) => {
     const none = { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
     // A pair comes as its row (pairA, pairB): the page's own spelling for one is "__PAIR__:A:B", under the pair's label.
+    // The page's own load (its fetchTickerData): on hourly bars (`settings.hourly`, the page's hourlyRun) a name's
+    // 60-minute bars.
     const priceData = basket
       ? await basketOhlc.getBasketOhlc(basket, dateRange).then((d: any) => (d ? { closes: d.closes, highs: d.highs, lows: d.lows, volumes: d.volumes, priceDates: d.priceDates, globalIndices: [] } : null))
-      : await eng.fetchOscTickerData(meta.pairA && meta.pairB ? `__PAIR__:${meta.pairA}:${meta.pairB}` : meta.ticker, allDates, { pairTickerA: "", pairTickerB: "", dateRange, ...(metric ? { metric } : {}) });
+      : await evl.oscFetchTickerData(meta.pairA && meta.pairB ? `__PAIR__:${meta.pairA}:${meta.pairB}` : meta.ticker, allDates, { hourlyRun: s.hourly === true, pairTickerA: "", pairTickerB: "", dateRange, runMetric: metric });
     // Under a year of bars (a basket's index can be that short) is skipped by the sweep itself, as on the page.
     if (!priceData) return none;
     let found: { configs: any[]; swept: number; dates: string[]; now: Record<string, unknown> };
@@ -200,6 +202,42 @@ const roc: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── ROC optimizer's Grid Search (/roc-optimizer, its Grid Search button): lib/rocEngine runRocGridItem + lib/rocSweep
+// runRocGridSweep, the page's own per-name run and sweep, every signal type at once over the configurations of a grid
+// size (lib/rocDefaults rocGridConfigs). spec: research-roc's, with `gridSize`. Each side is what the page's grid table
+// shows of it (Long and Short: signals, score, reached the target at 1M, 3M and 6M, the average return and the
+// profit factor at 3M), and the date of its last signal.
+const rocGrid: ResearchRun = async (spec) => {
+  const [eng, sw, D, ds, fr, input] = await Promise.all([
+    import("@/lib/rocEngine"), import("@/lib/rocSweep"), import("@/lib/rocDefaults"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  ]);
+  const dates = await ds.getDates();
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection };
+  const gridConfigs = D.rocGridConfigs(String(spec.gridSize));
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const lastOf = (xs: { date: string }[] | undefined) => (xs ?? []).reduce<string | null>((a, x) => (x.date && (a == null || x.date > a) ? x.date : a), null);
+  const sideOfGrid = (side: "long" | "short", sum: any, score: number, signals: number, when: { date: string }[] | undefined) => ({
+    side, signals, score: six(score),
+    ...(signals ? {
+      hit: Object.fromEntries(["1M", "3M", "6M"].map((h) => [h, six(sum?.hitRate?.[h])])), avg3M: six(sum?.avgReturn?.["3M"]), pf3M: six(sum?.profitFactor?.["3M"]), last: lastOf(when),
+    } : {}),
+  });
+  const rows = await boundedMap(spec.list as any[], async (m) => {
+    const got = await eng.runRocGridItem(m, settings, { dates, combinedBasket: spec.combinedBasket ?? null }, gridConfigs, async (p) => sw.runRocGridSweep(p));
+    if (!got) return { ticker: m.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
+    return {
+      ticker: got.ticker, grid: true, kept: got.topCombos.length,
+      bars: got.workingDates.length, from: got.workingDates[0] ?? null, to: got.workingDates.at(-1) ?? null,
+      combos: got.topCombos.slice(0, top).map((c) => ({
+        label: c.configLabel, config: c.config, best: c.bestSide === "bull" ? "long" : "short", score: six(c.bestScore),
+        sides: [sideOfGrid("long", c.bullSummary, c.bullScore, c.bullSignals, c.bullDates), sideOfGrid("short", c.bearSummary, c.bearScore, c.bearSignals, c.bearDates)],
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length, configs: gridConfigs.length };
+};
+
 // ── Slow Stochastic optimizer (/slow-stoch-optimizer), Optimize: lib/slowStochEngine loadSlowStochSeries +
 // lib/slowStochSweep runStochOptimizer, the page's own per-name load and sweep (one signal a run, on the quick,
 // standard or deep grid). spec: { list: metas, settings: SlowStochRunSettings without dateRange / variant, opts:
@@ -207,8 +245,9 @@ const roc: ResearchRun = async (spec) => {
 // the best configuration. `metric`: the page's Input Series on a workbook metric (the close-only Stochastic of it,
 // what followed read on the price); `combinedBasket`: its Basket on "combined"; a pair is a row with its legs.
 const slowStoch: ResearchRun = async (spec) => {
-  const [eng, sw, ds, fr, input, pv, sig] = await Promise.all([
+  const [eng, sw, ds, fr, input, pv, sig, hb] = await Promise.all([
     import("@/lib/slowStochEngine"), import("@/lib/slowStochSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"), import("@/lib/signalSeries"),
+    import("@/lib/hourlyBars"),
   ]);
   const globalDates = await ds.getDates();
   const basketObj = spec.combinedBasket ?? null;
@@ -219,7 +258,8 @@ const slowStoch: ResearchRun = async (spec) => {
   if (metric && (spec.list as any[]).length > 1) await sig.primeSignalMetric((spec.list as any[]).map((t) => t.ticker), metric);
   const grid = (sw.STOCH_GRIDS as Record<string, unknown>)[spec.gridSize];
   if (!grid) throw new Error(`no Slow Stochastic grid "${spec.gridSize}"`);
-  const opts = { ...spec.opts, grid };
+  // An hourly run counts a horizon at the page's bars a session, as its handleRun's options do.
+  const opts = { ...spec.opts, grid, ...(hb.isHourlyFrequency(settings.frequency) ? { barsPerDay: hb.HOURLY_BARS_PER_DAY } : {}) };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const rows = await boundedMap(spec.list as any[], async (meta) => {
     const none = { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
@@ -341,8 +381,9 @@ const dualMa: ResearchRun = async (spec) => {
 // page's Input Series on a workbook metric (the HA-RSI of it, what followed read on the price); `combinedBasket`:
 // its Basket on "combined"; a pair is a row with its legs.
 const harsi: ResearchRun = async (spec) => {
-  const [eng, sw, defs, ds, fr, input, pv, sig] = await Promise.all([
+  const [eng, sw, defs, ds, fr, input, pv, sig, hb] = await Promise.all([
     import("@/lib/harsiEngine"), import("@/lib/harsiSweep"), import("@/lib/harsiDefaults"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"), import("@/lib/signalSeries"),
+    import("@/lib/hourlyBars"),
   ]);
   const dates = await ds.getDates();
   const combinedBasket = spec.combinedBasket ?? null;
@@ -353,7 +394,8 @@ const harsi: ResearchRun = async (spec) => {
   if (metric && (spec.list as any[]).length > 1) await sig.primeSignalMetric((spec.list as any[]).map((t) => t.ticker), metric);
   const grid = defs.GRID_PRESETS[spec.gridSize];
   if (!grid) throw new Error(`no HARSI grid "${spec.gridSize}"`);
-  const params = { ...spec.params, grid };
+  // An hourly run counts a horizon at the page's bars a session, as its optimizerParams do.
+  const params = { ...spec.params, grid, ...(hb.isHourlyFrequency(settings.frequency) ? { barsPerDay: hb.HOURLY_BARS_PER_DAY } : {}) };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   // The widest grids are tens of thousands of configurations a name, each sweep on this thread: one name at a time.
   const rows = await boundedMap(spec.list as any[], async (meta) => {
@@ -603,13 +645,17 @@ const wallTiles: ResearchRun = async (spec) => {
 // inputSelection, the triggers, the filters and the weights, rankBy, datePreset, top }.
 // A combination is one trigger alone or with one or two filters, read at one horizon against its trigger alone.
 const combo: ResearchRun = async (spec) => {
-  const [eng, sw, ds, fr, input] = await Promise.all([
-    import("@/lib/comboEngine"), import("@/lib/comboSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  const [eng, sw, ds, fr, input, sig] = await Promise.all([
+    import("@/lib/comboEngine"), import("@/lib/comboSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/signalSeries"),
   ]);
   const globalDates = await ds.getDates();
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  // `metric`: the page's Input Series on a workbook metric (every leg reads it, what followed the price). The page
+  // loads a metric for many names in one batch before its sweep (primeSignalMetric), as here.
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  if (metric && (spec.list as any[]).length > 1) await sig.primeSignalMetric((spec.list as any[]).map((m) => m.ticker), metric);
   const settings = {
-    ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection,
+    ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection,
     allTriggers: sw.buildTriggers(), allFilters: sw.buildFilters(), scoreWeights: eng.comboScoreWeights(spec.rankBy),
     // The sweep keeps its best `topN`, cut after it has ordered them: a longer list starts with the shorter one.
     topN: Math.max(Number(spec.settings.topN) || 0, top),
@@ -1127,7 +1173,7 @@ const slowStochEvaluate: ResearchRun = async (spec) => {
     const scope = evaluateScope(spec, ticker, meta, "mode") as { mode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string };
     return ev.slowStochEvaluateRun({
     ...scope, filteredTickers: [], baskets: [],
-    inputSelection, dateRange, freqKey: s.freqKey, hourlyRun: false, runMetric: eng.slowStochRunMetric({ mode: scope.mode, inputSelection } as any, scope.basketMode === "combined"), stochCloseOnly: s.stochCloseOnly,
+    inputSelection, dateRange, freqKey: s.freqKey, hourlyRun: s.hourlyRun === true, runMetric: eng.slowStochRunMetric({ mode: scope.mode, inputSelection } as any, scope.basketMode === "combined"), stochCloseOnly: s.stochCloseOnly,
     evalSignalKind: s.evalSignalKind, evalKLength: s.evalKLength, evalSmoothK: s.evalSmoothK, evalSmoothD: s.evalSmoothD, evalOBThr: s.evalOBThr, evalOSThr: s.evalOSThr, evalSide: s.evalSide,
     targetReturn: s.targetReturn, minHold: s.minHold,
     });
@@ -1155,7 +1201,7 @@ const oscEvaluate: ResearchRun = async (spec) => {
     ...(meta.pairA && meta.pairB ? { mode: "pair", pairTickerA: meta.pairA, pairTickerB: meta.pairB, selectedTicker: "" } : { mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker }),
     filteredAllTickers: [],
     // `runMetric`: the page's Input Series on a workbook metric.
-    dateRange, frequency: s.frequency, ht: s.ht, hourlyRun: false, runMetric: s.runMetric ?? null, closeOnlyRun: s.closeOnlyRun,
+    dateRange, frequency: s.frequency, ht: s.ht, hourlyRun: s.hourlyRun === true, runMetric: s.runMetric ?? null, closeOnlyRun: s.closeOnlyRun,
     subMode: s.subMode, stochSignalMode: s.stochSignalMode, stochK: s.stochK, stochSmoothK: s.stochSmoothK, stochSmoothD: s.stochSmoothD, stochOS: s.stochOS, stochOB: s.stochOB,
     ewoFast: s.ewoFast, ewoSlow: s.ewoSlow, ewoThreshPct: s.ewoThreshPct, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
   }));
@@ -1170,7 +1216,7 @@ const rocEvaluate: ResearchRun = async (spec) => {
     ...(evaluateScope(spec, ticker, meta, "mode") as { mode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
     filteredByUniverse: [], userBaskets: [],
     // `inputMetric`: the page's Input Series on a workbook metric.
-    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, timeframeMode: s.timeframeMode, hourlyRun: false,
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, timeframeMode: s.timeframeMode, hourlyRun: s.hourlyRun === true,
     signalType: s.signalType, period: s.period, slowPeriod: s.slowPeriod, threshold: s.threshold, slopeLookback: s.slopeLookback, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
   }));
 };
@@ -1184,7 +1230,7 @@ const harsiEvaluate: ResearchRun = async (spec) => {
     const scope = evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string };
     return ev.harsiEvaluateRun({
     ...scope, filteredByUniverse: [], baskets: [],
-    inputSelection, dateRange, resampleMode: s.resampleMode, hourlyRun: false, runMetric: eng.harsiRunMetric({ runMode: scope.runMode, inputSelection } as any, scope.basketMode === "combined"),
+    inputSelection, dateRange, resampleMode: s.resampleMode, hourlyRun: s.hourlyRun === true, runMetric: eng.harsiRunMetric({ runMode: scope.runMode, inputSelection } as any, scope.basketMode === "combined"),
     candleSmoothing: s.candleSmoothing, rsiSmoothed: s.rsiSmoothed, stochFit: s.stochFit,
     evalSignalKind: s.evalSignalKind, evalCandleLen: s.evalCandleLen, evalRsiLen: s.evalRsiLen, evalStochLen: s.evalStochLen, evalSmoothK: s.evalSmoothK, evalSmoothD: s.evalSmoothD,
     evalObThreshold: s.evalObThreshold, evalOsThreshold: s.evalOsThreshold, evalConfirmation: s.evalConfirmation, evalCompositeLookback: s.evalCompositeLookback, evalSide: s.evalSide,
@@ -1206,20 +1252,22 @@ const zEvaluate: ResearchRun = async (spec) => {
   }));
 };
 
-// Momentum (/momentum), Evaluate: lib/momentumEvaluate momEvaluateRun, on the price itself. Same spec.
+// Momentum (/momentum), Evaluate: lib/momentumEvaluate momEvaluateRun, on the price or (`inputMetric`) the page's
+// Input Series on a workbook metric. Same spec.
 const momEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/momentumEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
   return evaluateEach(spec, (ticker, dateRange, meta) => ev.momEvaluateRun({
     ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
     filteredByUniverse: [], baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, freqKey: s.freqKey, rollAdj: s.rollAdj,
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, freqKey: s.freqKey, rollAdj: s.rollAdj,
     signalMode: s.signalMode, momentumLookback: s.momentumLookback, evalThreshold: s.evalThreshold, evalRevLookback: s.evalRevLookback, evalRevMetric: s.evalRevMetric, evalSide: s.evalSide,
     targetReturn: s.targetReturn, minHold: s.minHold,
   }));
 };
 
-// Combo (/combo-optimizer), Evaluate: lib/comboEvaluate comboEvaluateRun, with the page's own triggers and filters. Same spec.
+// Combo (/combo-optimizer), Evaluate: lib/comboEvaluate comboEvaluateRun, with the page's own triggers and filters, on
+// the price or (`inputMetric`) the page's Input Series on a workbook metric. Same spec.
 const comboEvaluate: ResearchRun = async (spec) => {
   const [ev, sw, input] = await Promise.all([import("@/lib/comboEvaluate"), import("@/lib/comboSweep"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings, allTriggers = sw.buildTriggers(), allFilters = sw.buildFilters();
@@ -1227,7 +1275,7 @@ const comboEvaluate: ResearchRun = async (spec) => {
     allTriggers, allFilters, evalTriggerKey: s.evalTriggerKey, evalFilterKeys: s.evalFilterKeys, evalDirection: s.evalDirection,
     ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
     filteredAllTickers: [], baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, targetReturn: s.targetReturn, minHold: s.minHold, horizon: s.horizon,
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, targetReturn: s.targetReturn, minHold: s.minHold, horizon: s.horizon,
   }));
 };
 
@@ -1314,6 +1362,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-rsi-regime": rsiRegime,
   "research-oscillators": oscillators,
   "research-roc": roc,
+  "research-roc-grid": rocGrid,
   "research-slow-stoch": slowStoch,
   "research-tva": tva,
   "research-dual-ma": dualMa,

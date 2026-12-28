@@ -23,7 +23,7 @@ import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/moment
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
-import { metricOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, hourlyCapRefusal, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
@@ -32,7 +32,7 @@ type Ctx = NonNullable<Parameters<Kit["tickersOf"]>[2]>;
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
 /** The bars a call can ask for: the three every page reads, and the two projected ones a page's Screen entry lists when its runs take them. */
 const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
-const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED] as const;
+const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED, HOURLY, DAILY_ON_HOURLY] as const;
 const PERIODS = MA_CROSS_PRESETS;
 /** Every date range a page offers: the optimizers' own, and the scanner pages' (a page's Screen entry says which). */
 const ALL_PERIODS = [...new Set<string>([...PERIODS, ...SCREENS.flatMap((x) => [...(x.periods ?? [])])])] as [string, ...string[]];
@@ -51,6 +51,14 @@ export interface EvaluatePage {
   defaults: { frequency: string; datePreset: string; side: "long" | "short"; targetPct: number; minHold: number };
   /** The page's own state for the run, from what was asked. */
   settings(c: EvaluateAsk, s: Row): Row;
+  /** The page's Evaluate runs hourly bars (./researchInput HOURLY), which its Screen doesn't: single names, on the price. */
+  hourly?: true;
+  /** Why the page's Evaluate takes no hourly bars, where its Optimize does. */
+  noHourly?: string;
+  /** The page's hourly run takes any number of names (else HOURLY_MAX_NAMES, the optimizer pages' cap). */
+  hourlyAnyNames?: true;
+  /** What hourly bars are on this page, where it isn't HOURLY_NOTE. */
+  hourlyNote?: string;
   /** Pairs, or the names as one basket, where the page's Evaluate takes them (./researchSubject): each with what it
    *  doesn't go with. The run gets a pair as its row (pairA, pairB) and a basket as `combinedBasket`. */
   subjects?: SubjectsTaken<EvaluateAsk>;
@@ -118,17 +126,20 @@ export const EVALUATE: EvaluatePage[] = [
     settings: (c, s) => ({ frequency: c.frequency, evalSignalMode: s.signal, evalRsiPeriod: s.rsi_period, evalOsLevel: s.oversold, evalObLevel: s.overbought, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold,
       inputMetric: metricOf(s) }),
     subjects: optimizerSubjects(),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "hourly bars, H and D/H (on them the page's Evaluate reads the daily RSI on daily bars: research_optimize takes them), a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    // lib/rsiRegimeEvaluate rsiEvaluateRun has no hourly run: on H or D/H it reads the daily RSI on daily bars.
+    noHourly: "on its hourly frequencies the page's Evaluate reads the daily RSI on daily bars (it has no hourly run): research_optimize runs H and D/H",
   },
   {
     key: "slowstoch", kind: "research-slow-stoch-evaluate",
     what: "Slow Stochastic's Evaluate: every time one signal of one configuration fired on a name on the side asked for (a buy for long, a sell for short), and what the price did after each.",
     defaults: { frequency: SLOW_STOCH_DEFAULTS.frequency, datePreset: SLOW_STOCH_DEFAULTS.datePreset, side: SLOW_STOCH_EVAL_DEFAULTS.side, targetPct: SLOW_STOCH_DEFAULTS.targetReturn * 100, minHold: SLOW_STOCH_DEFAULTS.minHold },
     // pages/SlowStochOptimizer.tsx handleEvaluate (lib/slowStochEvaluate slowStochEvaluateRun): the Evaluate tab's state.
-    settings: (c, s) => ({ freqKey: slowStochFreqKey(c.frequency), stochCloseOnly: s.close_only, evalSignalKind: s.signal, evalKLength: s.k_length, evalSmoothK: s.smooth_k, evalSmoothD: s.smooth_d,
+    hourly: true,
+    settings: (c, s) => ({ freqKey: slowStochFreqKey(c.frequency), hourlyRun: c.frequency === HOURLY, stochCloseOnly: s.close_only, evalSignalKind: s.signal, evalKLength: s.k_length, evalSmoothK: s.smooth_k, evalSmoothD: s.smooth_d,
       evalOBThr: s.overbought, evalOSThr: s.oversold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
     subjects: optimizerSubjects({ basketDaily: true }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "a weighted or rebalanced basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "tva", kind: "research-tva-evaluate",
@@ -146,20 +157,22 @@ export const EVALUATE: EvaluatePage[] = [
     // pages/Oscillators.tsx runEvaluate (lib/oscillatorsEvaluate oscEvaluateRun): the Evaluate tab's state.
     // On a metric the oscillator is read on closes alone, as the page reads it (`closeOnlyRun`). A pair is the
     // page's Pair mode; its Evaluate has no combined basket.
-    settings: (c, s) => ({ frequency: c.frequency, ht: oscFreqKey(c.frequency), closeOnlyRun: s.close_only || !!metricOf(s), runMetric: metricOf(s), subMode: s.family, stochSignalMode: s.stoch_signals, stochK: s.k_period, stochSmoothK: s.smooth_k, stochSmoothD: s.smooth_d,
+    hourly: true,
+    settings: (c, s) => ({ frequency: c.frequency, ht: oscFreqKey(c.frequency), hourlyRun: c.frequency === HOURLY, closeOnlyRun: s.close_only || !!metricOf(s), runMetric: metricOf(s), subMode: s.family, stochSignalMode: s.stoch_signals, stochK: s.k_period, stochSmoothK: s.smooth_k, stochSmoothD: s.smooth_d,
       stochOS: s.oversold, stochOB: s.overbought, ewoFast: s.ewo_fast, ewoSlow: s.ewo_slow, ewoThreshPct: s.ewo_threshold_pct, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
     subjects: { pairs: optimizerSubjects().pairs },
-    notOffered: "hourly bars, a combined basket (the page's Evaluate has none), weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "a combined basket (the page's Evaluate has none), weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "roc", kind: "research-roc-evaluate",
     what: "ROC's Evaluate: every time one rate-of-change configuration signalled on a name on the side asked for (its bullish signals for long, its bearish ones for short), and what the price did after each.",
     defaults: { frequency: ROC_DEFAULTS.frequency, datePreset: ROC_DEFAULTS.datePreset, side: ROC_EVAL_DEFAULTS.side, targetPct: ROC_DEFAULTS.targetReturn * 100, minHold: ROC_DEFAULTS.minHold },
     // pages/ROCOptimizer.tsx runEvaluate (lib/rocEvaluate rocEvaluateRun): the Evaluate tab's state.
-    settings: (c, s) => ({ frequency: c.frequency, timeframeMode: rocTimeframe(c.frequency), signalType: s.signal, period: s.roc_period, slowPeriod: s.slow_period, threshold: s.threshold_pct / 100, slopeLookback: s.slope_lookback,
+    hourly: true,
+    settings: (c, s) => ({ frequency: c.frequency, timeframeMode: rocTimeframe(c.frequency), hourlyRun: c.frequency === HOURLY, signalType: s.signal, period: s.roc_period, slowPeriod: s.slow_period, threshold: s.threshold_pct / 100, slopeLookback: s.slope_lookback,
       evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
     subjects: optimizerSubjects(),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "harsi", kind: "research-harsi-evaluate",
@@ -167,11 +180,12 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: HARSI_DEFAULTS.frequency, datePreset: HARSI_DEFAULTS.datePreset, side: HARSI_EVAL_DEFAULTS.side, targetPct: HARSI_DEFAULTS.targetReturn * 100, minHold: HARSI_DEFAULTS.minHold },
     // pages/HarsiOptimizer.tsx handleEvaluate (lib/harsiEvaluate harsiEvaluateRun): the Evaluate tab's state. The
     // unsmoothed RSI and the Stochastic fit are the page's own switches, at what the page opens on.
-    settings: (c, s) => ({ resampleMode: harsiResample(c.frequency), candleSmoothing: s.candle_smoothing, rsiSmoothed: HARSI_DEFAULTS.rsiSmoothed, stochFit: HARSI_DEFAULTS.stochFit,
+    hourly: true,
+    settings: (c, s) => ({ resampleMode: harsiResample(c.frequency), hourlyRun: c.frequency === HOURLY, candleSmoothing: s.candle_smoothing, rsiSmoothed: HARSI_DEFAULTS.rsiSmoothed, stochFit: HARSI_DEFAULTS.stochFit,
       evalSignalKind: s.signal, evalCandleLen: s.candle_length, evalRsiLen: s.rsi_length, evalStochLen: s.stoch_length, evalSmoothK: s.smooth_k, evalSmoothD: s.smooth_d,
       evalObThreshold: s.overbought, evalOsThreshold: s.oversold, evalConfirmation: s.confirmation, evalCompositeLookback: s.lookback, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
     subjects: optimizerSubjects({ basketDaily: true }),
-    notOffered: "hourly bars, the page's unsmoothed RSI and Stochastic fit, a weighted or rebalanced basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "the page's unsmoothed RSI and Stochastic fit, a weighted or rebalanced basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "z", kind: "research-zscore-evaluate",
@@ -182,7 +196,7 @@ export const EVALUATE: EvaluatePage[] = [
       evalThreshold: s.level, evalSide: c.side, targetReturn: c.targetPct / 100, evalHold: c.minHold }),
     // A pair and a combined basket are z-scored on their own ratio or index, whatever metric the page holds.
     subjects: optimizerSubjects({ ownSeries: true }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "momentum", kind: "research-momentum-evaluate",
@@ -191,10 +205,10 @@ export const EVALUATE: EvaluatePage[] = [
     // pages/MomentumOptimizer.tsx runEvaluate (lib/momentumEvaluate momEvaluateRun): the Evaluate tab's state. Roll
     // adjust is the app's own switch, at what the page's Screen reads it as.
     settings: (c, s) => ({ frequency: c.frequency, freqKey: momFreqKey(c.frequency), rollAdj: MOMENTUM_DEFAULTS.rollAdjust, signalMode: s.mode, momentumLookback: s.lookback_days, evalThreshold: s.threshold_pct / 100,
-      evalRevLookback: s.rev_lookback_days, evalRevMetric: s.rev_metric, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+      evalRevLookback: s.rev_lookback_days, evalRevMetric: s.rev_metric, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
     // A pair and a combined basket have no estimate, so no revision to read.
     subjects: optimizerSubjects({ also: (kind, s) => (s.mode === "revision" ? `${kind === "pairs" ? "a pair has" : "a basket has"} no estimate: mode revision reads one (momentum and percentile read the ${kind === "pairs" ? "ratio" : "index"})` : undefined) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, a metric as the input series and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "combo", kind: "research-combo-evaluate",
@@ -202,9 +216,9 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: COMBO_DEFAULTS.frequency, datePreset: COMBO_DEFAULTS.datePreset, side: COMBO_SCREEN_DEFAULTS.direction, targetPct: COMBO_DEFAULTS.targetReturn * 100, minHold: COMBO_DEFAULTS.minHold },
     // pages/ComboOptimizer.tsx handleEvaluate (lib/comboEvaluate comboEvaluateRun): the Evaluate tab's state. The
     // running total is read at the page's own Horizon, 3M as the page opens.
-    settings: (c, s) => ({ evalTriggerKey: s.trigger, evalFilterKeys: s.filters, evalDirection: c.side, frequency: c.frequency, targetReturn: c.targetPct / 100, minHold: c.minHold, horizon: COMBO_DEFAULTS.horizon }),
+    settings: (c, s) => ({ evalTriggerKey: s.trigger, evalFilterKeys: s.filters, evalDirection: c.side, frequency: c.frequency, targetReturn: c.targetPct / 100, minHold: c.minHold, horizon: COMBO_DEFAULTS.horizon, inputMetric: metricOf(s) }),
     subjects: optimizerSubjects(),
-    notOffered: "a metric as the input series and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "macross", kind: "research-ma-cross-evaluate",
@@ -220,7 +234,7 @@ export const EVALUATE: EvaluatePage[] = [
     },
     subjects: MA_SUBJECTS,
     screenOnly: { cross: "an Evaluate reads every crossing; fresh or standing is the Screen's question" },
-    notOffered: "returns relative to peers, hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "returns relative to peers, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "dualma", kind: "research-dual-ma-evaluate",
@@ -249,7 +263,11 @@ export const EVALUATE: EvaluatePage[] = [
     },
     screenOnly: { fresh_bars: "an Evaluate reads every turn; how recent the newest one is, is the Screen's question" },
     study: "MA Slope's Evaluate is an event study: what followed each turn against what followed every bar, at every horizon and on both sides at once",
-    notOffered: "hourly bars, pairs, a metric in place of the price, the average-path and distribution charts and the as-of replay: the page itself has those",
+    // The Deep Dive on hourly bars, which the page's loader reads (lib/maSlopeData).
+    hourly: true,
+    hourlyNote: MA_SLOPE_HOURLY_NOTE,
+    hourlyAnyNames: true,
+    notOffered: "pairs, a metric in place of the price, the average-path and distribution charts and the as-of replay: the page itself has those",
   },
   {
     // The run is the Screen entry's `library` (research-universal-sweep), asked for whole.
@@ -495,7 +513,10 @@ const configOf = (p: EvaluatePage): ScreenPage => {
 };
 
 /** The bars a page's Evaluate can be asked for: the page's own, of the three this tool reads. */
-const offeredOf = (p: EvaluatePage): readonly string[] => { const own: readonly string[] | undefined = configOf(p).frequencies; return own ? ASK_FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES; };
+const offeredOf = (p: EvaluatePage): readonly string[] => {
+  const own: readonly string[] | undefined = configOf(p).frequencies, base: readonly string[] = own ? ASK_FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES;
+  return p.hourly && !base.includes(HOURLY) ? [...base, HOURLY] : base;
+};
 /** A page whose Screen already takes `min_hold_bars` has one wait for both (the page's one Min Hold). */
 const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (configOf(p).settings as z.ZodObject<z.ZodRawShape>).shape;
 
@@ -640,12 +661,19 @@ export function researchEvaluateTool(k: Kit): void {
     const no = sc.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
     const offered = offeredOf(p);
+    if (isHourlyAsk(a.frequency) && !offered.includes(a.frequency!)) {
+      throw new Error(p.noHourly ? `${a.page}'s Evaluate takes no ${a.frequency === HOURLY ? "hourly bars" : "daily_on_hourly"}: ${p.noHourly}`
+        : a.frequency === HOURLY ? `${a.page} takes no hourly bars here: hourly bars run on ${EVALUATE.filter((x) => x.hourly).map((x) => x.key).join(", ")}`
+        : `${a.page} has no daily_on_hourly frequency: the daily RSI carried onto hourly bars is RSI Regime's, on research_optimize`);
+    }
     if (a.frequency && !offered.includes(a.frequency) && (PROJECTED as readonly string[]).includes(a.frequency)) throw new Error(`${a.page} doesn't take ${a.frequency} here: ${offered.join(", ")} (the projected bars run on ${EVALUATE.filter((x) => offeredOf(x).includes(a.frequency!)).map((x) => x.key).join(", ")})`);
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
     const D = p.defaults;
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 20, ctx);
+    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? hourlyCapRefusal(c.frequency, names.length, !p.hourlyAnyNames);
+    if (noHourly) throw new Error(`${a.page}: ${noHourly}`);
     const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
     Object.assign(s, subjectSettled(p.subjects, subject, s));
@@ -686,7 +714,7 @@ export function researchEvaluateTool(k: Kit): void {
     // An event study: the configuration's summary as the deep dive ranks it, then each side's horizon table and its
     // events newest first, and what else was true when a turn worked.
     if (p.study) return {
-      asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...(c.frequency === HOURLY ? { hourly: p.hourlyNote ?? HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const { configuration: _label, ...summary } = slopeConfigRow(r, false);
         const split = (x: Row) => ({ turns: x.n, right_pct: sig(x.hit == null ? null : x.hit * 100, 3), avg_pct: sig(x.mean, 3) });
@@ -734,7 +762,7 @@ export function researchEvaluateTool(k: Kit): void {
       caution: "One configuration's past on each name: a handful of trades proves little, and a configuration picked for its record flatters itself. The last trade may still be open: it is closed at the newest bar.",
     };
     return {
-      asked, configuration, ...subjectNote(subject), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...subjectNote(subject), ...(c.frequency === HOURLY ? { hourly: p.hourlyNote ?? HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const record = (r.record as Row[]) ?? [];
         return {

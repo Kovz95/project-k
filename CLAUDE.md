@@ -655,16 +655,21 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `oscillatorsDefaults.ts`, `rocDefaults.ts`, `slowStochDefaults.ts`, `tvaDefaults.ts`, `dualMaDefaults.ts`,
   `harsiDefaults.ts`, `zscoreDefaults.ts`, `momentumDefaults.ts`, `comboDefaults.ts`, `maSlopeDefaults.ts`, `rangeDefaults.ts`, `pairOptDefaults.ts`, `autoTrendlineDefaults.ts`, `pcaDefaults.ts`). Where a page's run was written inside its
   component or its worker file it moved out as it stood, and the page calls it (`lib/oscillatorsRun.ts`
-  runStochSweep, `lib/rocEngine.ts` runRocItem, `lib/dualMaEngine.ts` runDualMaItem, `lib/harsiSweep.ts`
+  runStochSweep, `lib/rocEngine.ts` runRocItem and runRocGridItem (its Grid Search), `lib/dualMaEngine.ts` runDualMaItem, `lib/harsiSweep.ts`
   runHarsiSweep, `lib/zscoreEngine.ts` runZscoreItem, `lib/momentumEngine.ts` runMomentumItem, `lib/comboEngine.ts`
   runComboItem, `lib/maSlopeSweep.ts` deepDiveGrid, `lib/rangeEngine.ts` rangeSingleRun, `lib/pairOptEngine.ts` runPairAnalysis and scanPairsOf, `lib/pcaRun.ts` pcaWorkbookRun): move the next one
   the same way, and run the old block against the module before the old block goes.
   - The tools are one set for every page (`server/mcp/researchTools.ts`): `research_pages` (the hub's pages and
     verbs from the coverage list, a page's settings from its entry) and `research_optimize` (a page, names, and
-    that page's settings). A page joins with one entry in `OPTIMIZE`: its worker kind, its settings as a strict
+    that page's settings). A page joins with one entry in `OPTIMIZE`: its worker kind (`kindOf` where a setting picks another of its
+    runs: ROC's `signal: grid`, its Grid Search), its settings as a strict
     object whose defaults are the page's defaults module, its spec builder and its row. A page with no date range
     or no target says so (`noPeriod`, `noTarget`) and the tool refuses them for it, as it does a frequency the page
-    doesn't offer (`frequencies`). An entry can add what a run says of itself as a whole (`summary`: a scan's pairs,
+    doesn't offer (`frequencies`). Hourly bars are `hourly` in that list (an Evaluate entry's `hourly: true`), and RSI
+    Regime's D/H `daily_on_hourly`: a single name on the price (`hourlyRefusal`, `server/mcp/researchInput.ts`), on a Screen
+    only where the page's Alert me takes them (MA Slope). A page whose hourly run reads every hourly bar says so
+    (`hourlyNoPeriod`), and one that reads them its own way says how (`hourlyNote`).
+    An entry can add what a run says of itself as a whole (`summary`: a scan's pairs,
     PCA's group). No tool a page. A setting only some of a page's signals read is refused with a signal that
     doesn't (MA Cross's seven signals, B5: `MA_SIGNAL_TYPES` and the rest in `maCrossDefaults.ts`; a combo leg is
     written as the page labels one, `maLegOf`). What MA Cross's four tools share (the settings its signals read,
