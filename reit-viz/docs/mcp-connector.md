@@ -400,6 +400,12 @@ With `viz:write`:
       and `period` "none: …"), and a period asked with them is refused. Its Evaluate has no hourly run (on H or D/H the
       page's Evaluate reads the daily RSI on daily bars), so research_evaluate refuses them, saying so; the Screen takes
       neither. The same single names on the price as the other four.
+    - **MA Slope's hourly bars** (2026-12-28): its four tools take `frequency: hourly`, which the page's own loader
+      reads (`lib/maSlopeData`, for its Scan, Deep Dive and nightly screen alike): the closes as they come, each dated
+      by its session day, a name under 250 bars skipped with the page's reason, and the horizons in its hours (1D, 2D,
+      1W, 2W, 1M; 1M is 130 bars). Its Alert me takes hourly bars, so the Screen and the saved screen do too: the
+      first hourly screen. Every other page's Screen refuses hourly bars and names MA Slope's. Single names on the
+      price. No worker or page code changed.
     - **Finished weeks and months on the projected bars** (the page changed, 2026-12-28). The page's own week
       resampler kept the week (month) still forming, so a cross made mid-week sat on the newest bar, moved a bar
       forward each day and could vanish, and a nightly screen saved on those bars posted it again each night (its

@@ -29,7 +29,8 @@ export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", 
  *  (each page's Alert me refuses an hourly run). The page loads a name's 60-minute bars from the price store,
  *  adjusted by each session's dividend factor, skips a name with under 700 of them, and counts a horizon at 7 bars a
  *  session (HOURLY_BARS_PER_DAY). Four label a bar by its New York time (lib/hourlyBars); RSI Regime by its session
- *  day (lib/hourlyRsiData), and reads every hourly bar the store holds, whatever the date range says. */
+ *  day (lib/hourlyRsiData), and reads every hourly bar the store holds, whatever the date range says. MA Slope
+ *  reads them its own way (MA_SLOPE_HOURLY_NOTE), on its Screen too: its Alert me takes them. */
 export const HOURLY = "hourly";
 /** RSI Regime's D/H: the daily RSI carried onto hourly bars (lib/rsiRegimeEngine). */
 export const DAILY_ON_HOURLY = "daily_on_hourly";
@@ -40,6 +41,11 @@ export const HOURLY_NOTE = "60-minute bars from the price store, adjusted by eac
 export const HOURLY_SKIPPED = "no name asked for has 700 hourly bars (about 100 sessions) in the period";
 /** The same where the page reads every hourly bar the store holds. */
 export const HOURLY_SKIPPED_ALL = "no name asked for has 700 hourly bars (about 100 sessions)";
+/** MA Slope's hourly bars (lib/maSlopeData loadSlopeSeries, which its Scan, Deep Dive and nightly screen all read):
+ *  the store's closes as they come, each dated by its session day, and horizons of 6.5 bars a session
+ *  (lib/maSlopeDefaults SLOPE_HORIZONS.hourly); a name needs 250 of them. */
+export const MA_SLOPE_HOURLY_NOTE = "60-minute bars from the price store as the page reads them: the closes as they come (not adjusted for dividends), each dated by its session day; a horizon counts 6.5 bars a session (1D is 7 bars, 1W 33, 1M 130), and a name with under 250 bars is skipped";
+export const MA_SLOPE_HOURLY_SKIPPED = "no name asked for has 250 hourly bars (about 40 sessions)";
 /** What hourly bars don't go with, by the pages' rule: a pair, the names as one basket, a metric. */
 export const hourlyRefusal = (frequency: string, kind: "names" | "pairs" | "basket", s: Row): string | undefined => {
   if (!isHourlyAsk(frequency)) return undefined;

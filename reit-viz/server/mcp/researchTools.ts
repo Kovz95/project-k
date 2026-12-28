@@ -31,7 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -97,6 +97,8 @@ interface OptimizePage {
   hourlyNote?: Partial<Record<string, string>>;
   /** The page's hourly run applies no date range: why. A period is refused there, and the answer says none. */
   hourlyNoPeriod?: string;
+  /** What to say when every name was skipped on hourly bars, where it isn't HOURLY_SKIPPED. */
+  hourlySkipped?: string;
   /** What the page does that a run here doesn't, where it isn't the usual list. */
   notOffered?: string;
   /** What a run says of itself as a whole (a scan's pairs), added beside the rows. */
@@ -604,6 +606,10 @@ export const OPTIMIZE: OptimizePage[] = [
     key: "maslope", kind: "research-ma-slope",
     sweeps: "The page's deep dive: turns in the slope of a moving average, for every average type and length in the grid (12 types × 18 lengths = 216 configurations a name by default). A turn is the slope changing sign, with a dead zone so that a twitch isn't one. It is an event study, not a read against a target: at one `horizon`, the mean return after a configuration's up-turns against the mean over every bar (after its down-turns, the other way round). That difference is the `edge_points`; the stronger side is the one read. Configurations are ordered by the edge shrunk for few turns; one with fewer than `min_events` turns on its side is listed after the rest as `too_few_turns`. With a holdout (the last 30% of the bars by default) the ranking sees only the earlier part, and `holdout` says whether the edge was still there in the part it never saw. `metric` reads the turns on a valuation series while returns stay on price. The full grid takes up to a minute a name: name fewer `ma_types` or `periods` for many names.",
     defaults: { frequency: MA_SLOPE_DEFAULTS.freq },
+    // The page's Frequency buttons: its three, and hourly bars, which its own loader reads (lib/maSlopeData).
+    frequencies: ["daily", "weekly", "monthly", HOURLY],
+    hourlyNote: { [HOURLY]: MA_SLOPE_HOURLY_NOTE },
+    hourlySkipped: MA_SLOPE_HOURLY_SKIPPED,
     noPeriod: "the page has no date range: it reads every bar the name has",
     noTarget: "it is an event study: what followed a turn is read against every bar's return, not against a target",
     caution: "the best of many configurations on one name's own past: trust an edge the holdout confirmed over one it didn't, and neither on a handful of turns",
@@ -629,7 +635,7 @@ export const OPTIMIZE: OptimizePage[] = [
       metric: "the series the turns are read on: close (price), or a metric by its name in list_metrics; returns are always on price",
       ma_types: `all, or the types to sweep, comma-separated (${MA_TYPES.join(", ")})`,
       periods: `default (${MA_SLOPE_DEFAULTS.ddPeriods.join(", ")}), or the average lengths to sweep, comma-separated`,
-      horizon: "the horizon configurations are ranked at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly",
+      horizon: "the horizon configurations are ranked at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly; 1D, 2D, 1W, 2W or 1M on hourly",
       min_events: "the fewest turns with an outcome a configuration needs on its side to be ranked",
       holdout_pct: "the share of the bars, from the end, kept out of the ranking to check it on: 0 (off), 20, 30 or 40",
       slope_lookback: "bars the slope is measured over",
@@ -644,7 +650,7 @@ export const OPTIMIZE: OptimizePage[] = [
       trend_filter: "off, counter (only up-turns while the long average falls and down-turns while it rises) or with (the opposite)",
     },
     classified: false,
-    notOffered: "hourly bars, pairs, a list scanned on one configuration (the page's Scan), the as-of replay and the shootout between ways of measuring: the page itself runs those",
+    notOffered: "pairs, a list scanned on one configuration (the page's Scan), the as-of replay and the shootout between ways of measuring: the page itself runs those",
     // The page's `settings` as runDeepDive hands them to lib/maSlopeSweep deepDiveGrid, here the page's defaults
     // (lib/maSlopeDefaults) with what was asked. An empty list is the page's own "every type" / "default lengths".
     refuse: (s) => {
@@ -656,7 +662,7 @@ export const OPTIMIZE: OptimizePage[] = [
       return undefined;
     },
     spec: (c, s) => {
-      const at = SLOPE_HORIZONS[c.frequency as "daily" | "weekly" | "monthly"].find((h) => h.label === String(s.horizon).toUpperCase());
+      const at = SLOPE_HORIZONS[c.frequency as "daily" | "weekly" | "monthly" | "hourly"].find((h) => h.label === String(s.horizon).toUpperCase());
       if (!at) throw new Error(`maslope's settings: horizon: no "${s.horizon}" on ${c.frequency} bars (${SLOPE_HORIZONS[c.frequency as "daily"].map((h) => h.label).join(", ")})`);
       return {
         freq: c.frequency, metric: s.metric, primaryH: at.bars,
@@ -1093,7 +1099,7 @@ export function researchTools(k: Kit): void {
       ...(p.summary && (t.data as { summary?: Row })?.summary ? p.summary((t.data as { summary: Row }).summary, s) : {}),
       ...(rows.length && !done.length && subject.kind === "pairs" ? { note_on_names: "no pair asked for has a year of days on which both legs have a price" }
         : rows.length && !done.length && subject.kind === "basket" ? { note_on_names: "the basket has under a year of bars" }
-        : rows.length && !done.length && isHourlyAsk(c.frequency) ? { note_on_names: hourlyAll ? HOURLY_SKIPPED_ALL : HOURLY_SKIPPED }
+        : rows.length && !done.length && isHourlyAsk(c.frequency) ? { note_on_names: p.hourlySkipped ?? (hourlyAll ? HOURLY_SKIPPED_ALL : HOURLY_SKIPPED) }
         : rows.length && !done.length && p.allSkipped?.(s) ? { note_on_names: p.allSkipped(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };
