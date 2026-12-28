@@ -982,7 +982,9 @@ With `viz:write`:
     - The page's own saved state carries its pair list too, in Pair Combo mode alone (`captureState`:
       `pairCombo: pairCombo.serialize()`, the picker's legs and its explicit pairs), since 2026-12-27. Until then it
       saved none, though its restore read one: a screen, preset or workspace saved on the page in that mode
-      reopened on whatever legs the browser held. Ones saved before the fix still do.
+      reopened on whatever legs the browser held. Ones saved before the fix still do. Oscillators and Combo had
+      the same gap and save theirs the same way (Combo through its picker's ref: the picker is made after the
+      saved state is defined); every optimizer page that restores a pair list now saves one (`mcp.test.ts`).
     - Checked on the real runs: Optimize's counts and a side's average return a month on, the Screen's side now
       and every Evaluate signal, each counted again on the ratio of the two closes and on the index, with a leg
       that has too little history, a pair's reverse, and a basket on weekly bars.
