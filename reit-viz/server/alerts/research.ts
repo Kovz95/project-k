@@ -203,22 +203,30 @@ const roc: ResearchRun = async (spec) => {
 // ── Slow Stochastic optimizer (/slow-stoch-optimizer), Optimize: lib/slowStochEngine loadSlowStochSeries +
 // lib/slowStochSweep runStochOptimizer, the page's own per-name load and sweep (one signal a run, on the quick,
 // standard or deep grid). spec: { list: metas, settings: SlowStochRunSettings without dateRange / variant, opts:
-// OptimizerOptions without its grid, gridSize, datePreset, top }. The page reads "now" on the best configuration.
+// OptimizerOptions without its grid, gridSize, datePreset, top, metric?, combinedBasket? }. The page reads "now" on
+// the best configuration. `metric`: the page's Input Series on a workbook metric (the close-only Stochastic of it,
+// what followed read on the price); `combinedBasket`: its Basket on "combined"; a pair is a row with its legs.
 const slowStoch: ResearchRun = async (spec) => {
-  const [eng, sw, ds, fr, input, pv] = await Promise.all([
-    import("@/lib/slowStochEngine"), import("@/lib/slowStochSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"),
+  const [eng, sw, ds, fr, input, pv, sig] = await Promise.all([
+    import("@/lib/slowStochEngine"), import("@/lib/slowStochSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"), import("@/lib/signalSeries"),
   ]);
   const globalDates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection) };
+  const basketObj = spec.combinedBasket ?? null;
+  const inputSelection = spec.metric ? { kind: "workbook", metric: spec.metric } : null;
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection), ...(inputSelection ? { inputSelection } : {}) };
+  // The page's rule for which runs read the metric (pairs and a combined basket stay on the price).
+  const metric = eng.slowStochRunMetric(settings, !!(basketObj && settings.mode === "basket"));
+  if (metric && (spec.list as any[]).length > 1) await sig.primeSignalMetric((spec.list as any[]).map((t) => t.ticker), metric);
   const grid = (sw.STOCH_GRIDS as Record<string, unknown>)[spec.gridSize];
   if (!grid) throw new Error(`no Slow Stochastic grid "${spec.gridSize}"`);
   const opts = { ...spec.opts, grid };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const none = { ticker: meta.ticker, none: true };
-    const series = await eng.loadSlowStochSeries(meta, settings, { globalDates, basketObj: null });
+    const none = { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
+    const series = await eng.loadSlowStochSeries(meta, settings, { globalDates, basketObj });
     if (!series) return none;
-    const r = await sw.runStochOptimizer(meta.ticker, meta.name ?? meta.ticker, series.closes, series.highs, series.lows, opts);
+    // On a metric the signals are the metric's and what followed is the price's, as the page hands its sweep.
+    const r = await sw.runStochOptimizer(meta.ticker, meta.name ?? meta.ticker, series.closes, series.highs, series.lows, series.priceCloses ? { ...opts, priceCloses: series.priceCloses } : opts);
     if (!r) return none;
     const configs = ranked(r.configs as any[], r.bestConfigLabel);
     return {
@@ -305,24 +313,32 @@ const dualMa: ResearchRun = async (spec) => {
 // ── HARSI optimizer (/harsi-optimizer), Optimize: lib/harsiEngine loadHarsiItemData + lib/harsiSweep runHarsiSweep
 // (the kernel the page's worker runs, handed the message the page posts it), on a grid of lib/harsiDefaults. spec:
 // { list: metas, settings: HarsiRunSettings without dateRange / variant, params: the page's optimizerParams without
-// its grid, gridSize, datePreset, top }. The kernel reads "now" on the first of its best configurations (a stable
-// sort, so equal scores keep the grid's order): the row lists them that way.
+// its grid, gridSize, datePreset, top, metric?, combinedBasket? }. The kernel reads "now" on the first of its best
+// configurations (a stable sort, so equal scores keep the grid's order): the row lists them that way. `metric`: the
+// page's Input Series on a workbook metric (the HA-RSI of it, what followed read on the price); `combinedBasket`:
+// its Basket on "combined"; a pair is a row with its legs.
 const harsi: ResearchRun = async (spec) => {
-  const [eng, sw, defs, ds, fr, input, pv] = await Promise.all([
-    import("@/lib/harsiEngine"), import("@/lib/harsiSweep"), import("@/lib/harsiDefaults"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"),
+  const [eng, sw, defs, ds, fr, input, pv, sig] = await Promise.all([
+    import("@/lib/harsiEngine"), import("@/lib/harsiSweep"), import("@/lib/harsiDefaults"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"), import("@/lib/signalSeries"),
   ]);
   const dates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection) };
+  const combinedBasket = spec.combinedBasket ?? null;
+  const inputSelection = spec.metric ? { kind: "workbook", metric: spec.metric } : null;
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection), ...(inputSelection ? { inputSelection } : {}) };
+  // The page's rule for which runs read the metric (pairs and a combined basket stay on the price).
+  const metric = eng.harsiRunMetric(settings, !!(combinedBasket && settings.runMode === "basket"));
+  if (metric && (spec.list as any[]).length > 1) await sig.primeSignalMetric((spec.list as any[]).map((t) => t.ticker), metric);
   const grid = defs.GRID_PRESETS[spec.gridSize];
   if (!grid) throw new Error(`no HARSI grid "${spec.gridSize}"`);
   const params = { ...spec.params, grid };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   // The widest grids are tens of thousands of configurations a name, each sweep on this thread: one name at a time.
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const none = { ticker: meta.ticker, none: true };
-    const data = await eng.loadHarsiItemData(meta, settings, { dates, combinedBasket: null });
+    const none = { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
+    const data = await eng.loadHarsiItemData(meta, settings, { dates, combinedBasket });
     if (!data) return none;
-    const r = sw.runHarsiSweep({ type: "run", ticker: meta.ticker, name: meta.name ?? meta.ticker, closes: data.closes, highs: data.highs, lows: data.lows, params, frequency: settings.frequency, timeframe: settings.resampleMode });
+    // On a metric the signals are the metric's and what followed is the price's, as the page posts its worker.
+    const r = sw.runHarsiSweep({ type: "run", ticker: meta.ticker, name: meta.name ?? meta.ticker, closes: data.closes, highs: data.highs, lows: data.lows, ...(data.priceCloses ? { priceCloses: data.priceCloses } : {}), params, frequency: settings.frequency, timeframe: settings.resampleMode });
     if (!r) return none;
     const configs = [...(r.configs as any[])].sort((a, b) => b.bestScore - a.bestScore);
     return {
@@ -933,13 +949,17 @@ const rsiEvaluate: ResearchRun = async (spec) => {
 // spec: { list: metas, datePreset, settings: the Evaluate tab's state }.
 const slowStochEvaluate: ResearchRun = async (spec) => {
   const [ev, eng, input] = await Promise.all([import("@/lib/slowStochEvaluate"), import("@/lib/slowStochEngine"), import("@/lib/optimizerInputSeries")]);
-  const s = spec.settings, inputSelection = input.defaultInputSelection;
-  return evaluateEach(spec, (ticker, dateRange) => ev.slowStochEvaluateRun({
-    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
-    inputSelection, dateRange, freqKey: s.freqKey, hourlyRun: false, runMetric: eng.slowStochRunMetric({ mode: "single", inputSelection } as any, false), stochCloseOnly: s.stochCloseOnly,
+  // `inputMetric`: the page's Input Series on a workbook metric.
+  const s = spec.settings, inputSelection = s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection;
+  return evaluateEach(spec, (ticker, dateRange, meta) => {
+    const scope = evaluateScope(spec, ticker, meta, "mode") as { mode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string };
+    return ev.slowStochEvaluateRun({
+    ...scope, filteredTickers: [], baskets: [],
+    inputSelection, dateRange, freqKey: s.freqKey, hourlyRun: false, runMetric: eng.slowStochRunMetric({ mode: scope.mode, inputSelection } as any, scope.basketMode === "combined"), stochCloseOnly: s.stochCloseOnly,
     evalSignalKind: s.evalSignalKind, evalKLength: s.evalKLength, evalSmoothK: s.evalSmoothK, evalSmoothD: s.evalSmoothD, evalOBThr: s.evalOBThr, evalOSThr: s.evalOSThr, evalSide: s.evalSide,
     targetReturn: s.targetReturn, minHold: s.minHold,
-  }));
+    });
+  });
 };
 
 // TVA (/tva-optimizer), Evaluate: lib/tvaEvaluate tvaEvaluateRun. Same spec.
@@ -982,18 +1002,22 @@ const rocEvaluate: ResearchRun = async (spec) => {
   }));
 };
 
-// HARSI (/harsi-optimizer), Evaluate: lib/harsiEvaluate harsiEvaluateRun, on the price itself (no metric). Same spec.
+// HARSI (/harsi-optimizer), Evaluate: lib/harsiEvaluate harsiEvaluateRun. Same spec; `inputMetric`: the page's
+// Input Series on a workbook metric.
 const harsiEvaluate: ResearchRun = async (spec) => {
-  const [ev, input] = await Promise.all([import("@/lib/harsiEvaluate"), import("@/lib/optimizerInputSeries")]);
-  const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.harsiEvaluateRun({
-    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, resampleMode: s.resampleMode, hourlyRun: false, runMetric: null,
+  const [ev, eng, input] = await Promise.all([import("@/lib/harsiEvaluate"), import("@/lib/harsiEngine"), import("@/lib/optimizerInputSeries")]);
+  const s = spec.settings, inputSelection = s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection;
+  return evaluateEach(spec, (ticker, dateRange, meta) => {
+    const scope = evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string };
+    return ev.harsiEvaluateRun({
+    ...scope, filteredByUniverse: [], baskets: [],
+    inputSelection, dateRange, resampleMode: s.resampleMode, hourlyRun: false, runMetric: eng.harsiRunMetric({ runMode: scope.runMode, inputSelection } as any, scope.basketMode === "combined"),
     candleSmoothing: s.candleSmoothing, rsiSmoothed: s.rsiSmoothed, stochFit: s.stochFit,
     evalSignalKind: s.evalSignalKind, evalCandleLen: s.evalCandleLen, evalRsiLen: s.evalRsiLen, evalStochLen: s.evalStochLen, evalSmoothK: s.evalSmoothK, evalSmoothD: s.evalSmoothD,
     evalObThreshold: s.evalObThreshold, evalOsThreshold: s.evalOsThreshold, evalConfirmation: s.evalConfirmation, evalCompositeLookback: s.evalCompositeLookback, evalSide: s.evalSide,
     targetReturn: s.targetReturn, minHold: s.minHold,
-  }));
+    });
+  });
 };
 
 // Z-Score (/z-optimizer), Evaluate: lib/zscoreEvaluate zEvaluateRun. Same spec.

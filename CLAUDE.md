@@ -675,10 +675,11 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     by a page whose entry lists them in `frequencies` (MA Cross, RSI Regime, ROC and Oscillators so far). Pairs and the names as one basket are
     arguments of the four tools themselves (`pairs: ["A/B"]`, or `as_basket` with names), read once in
     `server/mcp/researchSubject.ts`; a page takes them where its entry says so (`subjects`, MA Cross, RSI
-    Regime, ROC and Oscillators so far: the page's Pair Combo rows on daily bars, and its Basket on "combined", the
-    site's own equal-weighted index; Oscillators' Evaluate takes pairs alone, as the page's has no combined basket,
-    and its pair rows are spelled the page's way where the page spells them, `oscPairRows`), and a saved screen
-    reopens the page in that mode (`scopePreset`). A page that applies
+    Regime, ROC, Oscillators, Slow Stochastic and HARSI so far: the page's Pair Combo rows on daily bars, and its
+    Basket on "combined", the site's own equal-weighted index; Oscillators' Evaluate takes pairs alone, as the
+    page's has no combined basket, and its pair rows are spelled the page's way where the page spells them,
+    `oscPairRows`; Slow Stochastic and HARSI offer the combined basket daily bars alone, `basketDaily`, and take a
+    metric on their three bars), and a saved screen reopens the page in that mode (`scopePreset`). A page that applies
     no date range to a pair says so in its rule (`noPeriod`, `optimizerSubjects({ pairsAllDays })`): a period is
     refused with pairs there and the answer says there is none. No page known does now: ROC and Oscillators read a
     pair on every day both legs have until their pages were changed (`pairInRange` in

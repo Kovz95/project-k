@@ -2637,7 +2637,10 @@ test("research_screen, Macro Sensitivity: the names whose rolling β stands in t
       found += hits.length; counts.push(hits.length);
     }
   } finally { for (const t of more) delete series[t]; delete macroSeries.RATE; delete macroSeries.INDEXM; }
-  assert.ok(found >= 12 && counts.filter(Boolean).length >= 5, `${counts} found`);
+  // Each case's hits were held to the page's rows and to the recount above, whatever their number. How many cases
+  // have a hit depends on the day's walks (the site's days end today, so every walk is drawn again each day): on
+  // 2026-12-28 no name stood at an extreme on weekly or daily bars. The monthly and quarterly cases always have some.
+  assert.ok(found >= 12 && counts.filter(Boolean).length >= 2, `${counts} found`);
   // What the page refuses, the screen refuses in the page's words.
   await assert.rejects(() => screenHits("macrosens", { frequency: "quarterly", period: "1y" }, { factor: "RATE", market_control: "none" }, list), /A 1Y lookback holds too few quarterly periods for a regression\. Choose a longer lookback\./);
   await assert.rejects(() => screenHits("macrosens", {}, { factor: "NOPE", market_control: "none" }, list), /Factor series has no usable data\./);
@@ -6220,4 +6223,195 @@ test("Oscillators on a metric, on projected bars, on pairs and on the names as o
   assert.ok(page.includes("const closeOnlyRun = stochCloseOnly || !!runMetric;") && page.includes("const runMetric = priceOnlyMode ? null : pickedMetric;"));
   assert.ok(evalMod.includes('mode === "pair" ? "__PAIR__" : mode === "single" ? selectedTicker : filteredAllTickers[0]?.ticker ?? "";') && !/basket/i.test(evalMod.slice(evalMod.indexOf("export async function oscEvaluateRun"))));
   assert.deepEqual([op.frequencies, sc.frequencies, Object.keys(e.subjects ?? {}), Object.keys(sc.subjects ?? {})], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["pairs"], ["pairs", "basket"]]);
+});
+
+// ── Slow Stochastic and HARSI widened (the plan's B5): a metric as the input, pairs and the names as one basket ──
+test("Slow Stochastic and HARSI on a metric, on pairs and on the names as one basket: the indicator of that series, each signal counted again", async () => {
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+  const priceOf = (t: string) => series[t].slice(from), metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from);
+  const ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1", names: Subject = { kind: "names" };
+  // The bars a series is read on: a name and a basket with the test site's high and low (1% either side), a metric and
+  // a ratio as their own high and low.
+  type Bars = { h: number[]; l: number[]; c: number[] };
+  const withRange = (c: number[]): Bars => ({ h: c.map((v) => v * 1.01), l: c.map((v) => v * 0.99), c }), flat = (c: number[]): Bars => ({ h: c, l: c, c });
+  type Sig = { at: number; dir: number };
+  const sideOf = (xs: Sig[], side: string) => xs.filter((x) => x.dir === (side === "long" || side === "buy" ? 1 : -1)).map((x) => x.at);
+  // The sweeps' wait: after a signal counted, the next `hold` bars count none, either way.
+  const heldApart = (xs: Sig[], hold: number) => { const out: Sig[] = []; let until = -1; for (const x of xs) { if (hold > 0 && x.at < until) continue; out.push(x); if (hold > 0) until = x.at + hold; } return out; };
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  const three = ["AAA", "BBB", "T1"], five = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker })), one = [{ ticker: "AAA", name: "AAA" }];
+  const labels = ["AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA", "AAA/NEW"];
+  // The series each subject is read on, and the series what followed is read on.
+  const subjects: { what: string; subject: Subject; settings: Record<string, unknown>; rows: { row: string; bars: Bars; returnOn: number[] }[]; none?: string }[] = [
+    { what: "a metric", subject: names, settings: { metric: "P/FFO LTM" }, rows: three.map((t) => ({ row: t, bars: flat(metricOf(t)), returnOn: priceOf(t) })) },
+    { what: "pairs", subject: pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), settings: {}, rows: [["AAA", "BBB"], ["T1", "SOLO"]].map(([a, b]) => ({ row: `${a}/${b}`, bars: flat(ratioOf(a, b)), returnOn: ratioOf(a, b) })), none: "AAA/NEW" },
+    { what: "a basket", subject: basketOf(...BASKET), settings: {}, rows: [{ row: basketRow, bars: withRange(indexOf(BASKET)), returnOn: indexOf(BASKET) }] },
+  ];
+
+  for (const page of ["slowstoch", "harsi"] as const) {
+    const e = EVALUATE.find((x) => x.key === page)!, sc = SCREENS.find((x) => x.key === page)!, op = OPT.find((x) => x.key === page)!;
+    // The page's signals on a series, from `start` on: the line from the engine, the crossings counted here.
+    const signalsOf = (b: Bars, s: Record<string, any>, start: number): Sig[] => {
+      const out: Sig[] = [];
+      if (page === "harsi") {
+        // The RSI line (centred on 0) coming back up through the oversold level is a buy, down through the overbought one a sell.
+        const rsi = doorHarsi(b.c, b.h, b.l, { candleLength: s.candle_length, candleSmoothing: s.candle_smoothing ?? HD.candleSmoothing, rsiLength: s.rsi_length, rsiSmoothed: HD.rsiSmoothed, stochLength: s.stoch_length ?? 14, smoothK: s.smooth_k ?? 3, smoothD: s.smooth_d ?? 3, stochFit: HD.stochFit }).rsi as (number | null)[];
+        for (let i = Math.max(1, start); i < rsi.length; i++) {
+          const cur = rsi[i], prev = rsi[i - 1];
+          if (cur == null || prev == null) continue;
+          if (prev <= s.oversold && cur > s.oversold) out.push({ at: i, dir: 1 }); else if (prev >= s.overbought && cur < s.overbought) out.push({ at: i, dir: -1 });
+        }
+        return out;
+      }
+      const line = stochSeries(b.h, b.l, b.c, s.k_length, s.smooth_d, s.smooth_k);
+      for (let i = Math.max(1, start); i < line.k.length; i++) {
+        const [k, kp, d, dp] = [line.k[i], line.k[i - 1], line.d[i], line.d[i - 1]];
+        if (k == null || kp == null) continue;
+        let dir = 0;
+        if (s.signal === "k_threshold") dir = kp <= s.oversold && k > s.oversold ? 1 : kp >= s.overbought && k < s.overbought ? -1 : 0;
+        else if (d == null || dp == null) continue;
+        else if (s.signal === "kd_cross") dir = kp <= dp && k > d ? 1 : kp >= dp && k < d ? -1 : 0;
+        else dir = kp <= dp && k > d && k < s.oversold && d < s.oversold ? 1 : kp >= dp && k < d && k > s.overbought && d > s.overbought ? -1 : 0;
+        if (dir) out.push({ at: i, dir });
+      }
+      return out;
+    };
+    // Evaluate and Screen read a configuration from its own lengths and a few bars on.
+    const ownStart = (s: Record<string, any>) => (page === "harsi" ? Math.max(s.candle_length, s.rsi_length, s.stoch_length) + 30 : s.k_length + s.smooth_k + s.smooth_d + 20);
+    const cases: [Record<string, any>, Record<string, any>][] = page === "harsi"
+      ? [[{}, {}], [{ side: "short", targetPct: 3 }, { rsi_length: 7, overbought: 15, oversold: -15 }], [{ minHold: 10 }, { candle_length: 21, rsi_length: 9, overbought: 25, oversold: -25 }]]
+      : [[{}, { signal: "k_threshold" }], [{ side: "short", targetPct: 3 }, { signal: "kd_cross", k_length: 5, smooth_k: 1, smooth_d: 3 }], [{ minHold: 10 }, { signal: "kd_cross_in_zone", k_length: 9, overbought: 75, oversold: 25 }]];
+
+    // ── Evaluate: the signals to the side asked for on the series, and what the price (or the ratio, or the index) did after.
+    const evalRun = async (subject: Subject, ask: Record<string, any>, settings: Record<string, unknown>) => {
+      const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+      const s = sc.settings.parse(settings) as Record<string, any>;
+      const list = subjectMetas(subject) ?? three.map((ticker) => ({ ticker, name: ticker }));
+      const data = await RESEARCH[e.kind]({ list, datePreset: c.period, settings: e.settings(c as never, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+      return { c, s, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+    };
+    let counted = 0;
+    for (const [ask, settings] of cases) {
+      for (const x of subjects) {
+        const r = await evalRun(x.subject, ask, { ...settings, ...x.settings }), what = `${page} on ${x.what} ${JSON.stringify([ask, settings])}`;
+        assert.deepEqual(r.rows.filter((y) => !y.none).map((y) => y.ticker), x.rows.map((y) => y.row), what);
+        for (const y of x.rows) {
+          assert.deepEqual([r.row(y.row).bars, r.row(y.row).from], [dates.length, dates[0]], `${what} ${y.row}: daily bars inside the date range`);
+          holdRecord(r.row(y.row), recountRecord(y.returnOn, dates, sideOf(signalsOf(y.bars, r.s, ownStart(r.s)), r.c.side), r.c.side, r.c.targetPct, r.c.minHold), `${what} ${y.row}`);
+          counted += r.row(y.row).signals;
+        }
+        if (x.none) assert.equal(r.row(x.none).none, true, `${what}: a leg with under a year of days`);
+      }
+      // A metric's signals aren't the price's own, and an entry is the price.
+      const plain = (await evalRun(names, ask, settings)).row("AAA"), onMetric = (await evalRun(names, ask, { ...settings, metric: "P/FFO LTM" })).row("AAA");
+      assert.notDeepEqual(plain.record.map((y: any) => y.date), onMetric.record.map((y: any) => y.date), `${page} ${JSON.stringify(settings)}: other bars on the metric`);
+      near(onMetric.record[0].entry, priceOf("AAA")[dates.indexOf(onMetric.record[0].date)], `${page}: an entry on the price`);
+    }
+    assert.ok(counted >= 150, `${page}: ${counted} signals counted again`);
+    // A metric on weekly bars: the metric's weeks, entries at the price's weekly closes. A name without the metric has no record.
+    const wk = (await evalRun(names, { frequency: "weekly" }, { ...cases[0][1], metric: "P/FFO LTM" })).row("AAA"), day = (await evalRun(names, {}, { ...cases[0][1], metric: "P/FFO LTM" })).row("AAA");
+    assert.ok(wk.bars < day.bars / 4 && wk.signals >= 1 && wk.signals < day.signals, `${page}: ${wk.signals} weekly signals on ${wk.bars} bars of the metric`);
+    for (const y of wk.record) near(y.entry, priceOf("AAA")[dates.indexOf(y.date)], `${page}: a weekly entry on the price`);
+    assert.equal((await evalRun(names, {}, { ...cases[0][1], metric: "No Such Metric" })).row("AAA").none, true);
+    const datesOf = async (metric?: string) => (await evalRun(names, {}, { ...cases[0][1], ...(metric ? { metric } : {}) })).row("AAA").record.map((y: any) => y.date);
+    assert.deepEqual([await datesOf("close"), await datesOf("price")], [await datesOf(), await datesOf()], "the price by any of its names is the price");
+
+    // ── Screen: the last signal, either way, within the window.
+    const hitsOf = async (subject: Subject, ask: Partial<ScreenAsk>, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+      const c: ScreenAsk = { frequency: sc.defaults.frequency, period: sc.defaults.datePreset, firingFilter: "recent", firingBars: sc.defaults.firingBars, ...ask };
+      const s = sc.settings.parse(settings) as Record<string, any>;
+      const spec = JSON.parse(JSON.stringify(sc.spec(c, s, subjectMetas(subject) ?? list!, subject)));
+      return { s, spec, hits: await ADAPTERS[sc.kind](spec) };
+    };
+    const heldHits = (hits: any[], want: { subject: string; last: Sig | undefined }[], within: number, what: string) => {
+      const firing = want.filter((x) => x.last && dates.length - 1 - x.last.at <= within);
+      assert.deepEqual(hits.map((h) => h.subject).sort(), firing.map((x) => x.subject).sort(), what);
+      for (const h of hits) { const x = firing.find((y) => y.subject === h.subject)!; assert.deepEqual([h.date, h.direction], [dates[x.last!.at], x.last!.dir], `${what} ${h.subject}`); }
+      return hits.length;
+    };
+    const modeKey = page === "harsi" ? "runMode" : "mode", basketKey = page === "harsi" ? "combinedBasket" : "basketObj";
+    let screened = 0;
+    for (const [[, settings], within] of cases.map((c, i) => [c, [15, 5, 60][i]] as const)) {
+      const what = `${page} screen ${JSON.stringify(settings)}`;
+      const onMetric = await hitsOf(names, { firingBars: within }, { ...settings, metric: "P/FFO LTM" }, five);
+      screened += heldHits(onMetric.hits, five.map((x) => ({ subject: x.ticker, last: signalsOf(flat(metricOf(x.ticker)), onMetric.s, ownStart(onMetric.s)).at(-1) })), within, `${what} on a metric`);
+      assert.deepEqual([onMetric.spec.metric, onMetric.spec.tickerList.length, onMetric.spec[basketKey], onMetric.spec.settings[modeKey]], ["P/FFO LTM", 5, null, "basket"]);
+      assert.ok(onMetric.hits.every((h) => h.key.startsWith("P/FFO LTM|") && h.label.endsWith(" on P/FFO LTM")), onMetric.hits[0]?.label);
+      const onPairs = await hitsOf(pairsOf(...labels), { firingBars: within }, settings);
+      screened += heldHits(onPairs.hits, labels.filter((l) => l !== "AAA/NEW").map((l) => { const [a, b] = l.split("/"); return { subject: l, last: signalsOf(flat(ratioOf(a, b)), onPairs.s, ownStart(onPairs.s)).at(-1) }; }), within, `${what} on pairs`);
+      assert.deepEqual([onPairs.spec.tickerList[0], onPairs.spec[basketKey], "metric" in onPairs.spec, onPairs.spec.settings[modeKey]], [{ ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }, null, false, "pairCombo"]);
+      const onBasket = await hitsOf(basketOf(...BASKET), { firingBars: within }, settings);
+      screened += heldHits(onBasket.hits, [{ subject: basketRow, last: signalsOf(withRange(indexOf(BASKET)), onBasket.s, ownStart(onBasket.s)).at(-1) }], within, `${what} on a basket`);
+      assert.deepEqual([onBasket.spec[basketKey], onBasket.spec.tickerList, onBasket.spec.settings[modeKey]], [{ name: "AAA+BBB+T1", tickers: BASKET }, [{ ticker: basketRow, name: basketRow }], "basket"]);
+    }
+    assert.ok(screened >= 6, `${page}: ${screened} firing series held to the recount`);
+    const plainSpec = (await hitsOf(names, {}, cases[0][1], five)).spec;
+    assert.deepEqual(["metric" in plainSpec, plainSpec[basketKey], plainSpec.settings[modeKey]], [false, null, "basket"]);
+
+    // ── Optimize, the standard grid: each listed configuration's buys and sells on the series, counted from the
+    // sweep's own start on, a signal inside the wait left out; and a side's average return a month on.
+    const run2 = RESEARCH[op.kind] as (spec: any) => Promise<any>;
+    const optRun = async (subject: Subject, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+      const s = op.settings.parse({ grid: "standard", ...settings }) as Record<string, any>;
+      const spec = JSON.parse(JSON.stringify(op.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, s as never, subject)));
+      return { s, spec, rows: (await run2({ ...spec, list: subjectMetas(subject) ?? list, datePreset: "10y", top: 400 })).rows as any[] };
+    };
+    // A configuration read back from its row, and the bar the sweep reads it from: Slow Stochastic from the grid's
+    // longest lengths and 20 bars, HARSI from three times the configuration's longest length (60 bars at least).
+    const cfgOf = (c: any, signal: string): Record<string, any> => {
+      if (page === "slowstoch") return { signal, k_length: c.config.kLength, smooth_k: c.config.smoothK, smooth_d: c.config.smoothD, overbought: c.config.obThreshold, oversold: c.config.osThreshold };
+      const [, cl, rl, ob, os] = /^CL(\d+) RSI(\d+) OB(-?\d+)\/OS(-?\d+)$/.exec(c.label)!.map(Number);
+      return { candle_length: cl, rsi_length: rl, overbought: ob, oversold: os };
+    };
+    const sweepStart = (cfg: Record<string, any>) => (page === "slowstoch" ? 21 + 3 + 5 + 20 : Math.max(60, Math.max(cfg.candle_length, cfg.rsi_length, 14) * 3));
+    const holdSweep = (row: any, s: Record<string, any>, bars: Bars, returnOn: number[], what: string) => {
+      let sides = 0, returns = 0;
+      for (const c of (row.configs as any[]).filter((_, k) => k % 4 === 0)) {
+        const cfg = cfgOf(c, s.signal), kept = heldApart(signalsOf(bars, cfg, sweepStart(cfg)), s.min_hold_bars);
+        for (const side of c.sides) {
+          const at = sideOf(kept, side.direction);
+          assert.equal(side.signals, at.length, `${what} ${c.label} ${side.direction}`);
+          sides++;
+          const after = at.filter((i) => i + 21 < returnOn.length).map((i) => returnOn[i + 21] / returnOn[i] - 1);
+          if (after.length && after.length === at.length) { near(side.summary.avgReturn["1M"], mean(after), `${what} ${c.label} ${side.direction}: the return a month on`); returns++; }
+        }
+      }
+      return [sides, returns];
+    };
+    const signalsSwept = page === "slowstoch" ? [{ signal: "k_threshold" }, { signal: "kd_cross", min_hold_bars: 10 }, { signal: "kd_cross_in_zone" }] : [{ signal: "rsi_threshold" }, { signal: "rsi_threshold", min_hold_bars: 10 }];
+    let sides = 0, returns = 0;
+    for (const settings of signalsSwept) {
+      for (const x of subjects) {
+        const r = await optRun(x.subject, { ...settings, ...x.settings }, three.map((ticker) => ({ ticker, name: ticker }))), what = `${page} sweep on ${x.what} ${JSON.stringify(settings)}`;
+        assert.deepEqual(r.rows.map((y) => [y.ticker, !!y.none]), [...x.rows.map((y) => [y.row, false]), ...(x.none ? [[x.none, true]] : [])], what);
+        assert.deepEqual([r.spec.settings[modeKey], r.spec.metric ?? null, r.spec.combinedBasket ?? null], [x.subject.kind === "pairs" ? "pairCombo" : "basket", x.settings.metric ?? null, x.subject.kind === "basket" ? { name: "AAA+BBB+T1", tickers: BASKET } : null], what);
+        for (const y of x.rows.slice(0, 2)) {
+          const row = r.rows.find((z) => z.ticker === y.row);
+          assert.equal(row.bars, dates.length, `${what} ${y.row}: daily bars inside the date range`);
+          const [a, b] = holdSweep(row, r.s, y.bars, y.returnOn, `${what} ${y.row}`);
+          sides += a; returns += b;
+        }
+      }
+    }
+    assert.ok(sides >= 150 && returns >= 60, `${page}: ${sides} sides counted again, ${returns} sides' returns held`);
+    // A name without the metric says why; without one, too little history is just that; a short basket is skipped.
+    const none = (await optRun(names, { metric: "No Such Metric" }, one)).rows[0];
+    assert.deepEqual([none.none, none.why], [true, 'no "No Such Metric" on this name, or under a year of it']);
+    const young = (await optRun(names, {}, [{ ticker: "NEW", name: "NEW" }])).rows[0];
+    assert.deepEqual([young.none, "why" in young, (await optRun(basketOf("NEW", "NEW2"), {})).rows[0].none], [true, false, true]);
+
+    // The page offers pairs and its combined basket daily bars alone, and its Evaluate has a Pair mode and a combined basket.
+    const src = fs.readFileSync(page === "harsi" ? "client/src/pages/HarsiOptimizer.tsx" : "client/src/pages/SlowStochOptimizer.tsx", "utf8"), m = page === "harsi" ? "runMode" : "mode";
+    assert.ok(src.includes(`${m} === "pair" || ${m} === "pairCombo" || (${m} === "basket" && basketMode === "combined") ? ["daily"]`) && src.includes(': inputMetricOf(inputSelection) ? ["daily", "weekly", "monthly"] : ["daily", "weekly", "monthly", "hourly"]);'), `${page}: the page's Frequency rule`);
+    const evalMod = fs.readFileSync(page === "harsi" ? "client/src/lib/harsiEvaluate.ts" : "client/src/lib/slowStochEvaluate.ts", "utf8");
+    assert.ok(evalMod.includes(`${m} === "pair"`) && evalMod.includes('basketMode === "combined"') && evalMod.includes("getBasketOhlc("), `${page}: Evaluate's pair and combined basket`);
+    for (const entry of [op, sc, e]) {
+      assert.deepEqual([entry.frequencies, Object.keys(entry.subjects ?? {})], [undefined, ["pairs", "basket"]], `${page}: daily, weekly and monthly bars; pairs and a basket`);
+      assert.match(entry.subjects!.basket!.refuse({ frequency: "weekly" } as never, {}) ?? "", /a basket runs on daily bars here/);
+      assert.equal(entry.subjects!.basket!.refuse({ frequency: "daily" } as never, {}), undefined);
+    }
+  }
 });

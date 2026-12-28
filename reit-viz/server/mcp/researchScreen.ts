@@ -442,7 +442,8 @@ export const SCREENS: ScreenPage[] = [
   {
     key: "slowstoch", kind: "slow-stoch-signal",
     route: "/slow-stoch-optimizer", title: "Slow Stoch", preset: "slowstoch",
-    reopen: (s) => ({ signalKind: s.signal, minHold: s.min_hold_bars, ...(s.close_only ? { stochCloseOnly: true } : {}) }),
+    // pages/SlowStochOptimizer.tsx: its restore reads the Input Series back.
+    reopen: (s) => ({ signalKind: s.signal, minHold: s.min_hold_bars, ...(s.close_only ? { stochCloseOnly: true } : {}), ...(metricOf(s) ? { inputSelection: inputOf(s) } : {}) }),
     what: `One Slow Stochastic configuration (a %K length, the %K and %D smoothings, an overbought and an oversold level) and one \`signal\`: ${SLOW_STOCH_SIGNAL_KINDS.map((k) => `${k} (${SLOW_STOCH_KIND_LABELS[k]})`).join(", ")}. A K-D cross reads no levels, and a K threshold cross no %D smoothing. A name fires when the configuration's last signal, either side, is recent enough; \`side\` keeps one.`,
     defaults: { frequency: SLOW_STOCH_DEFAULTS.frequency, datePreset: SLOW_STOCH_DEFAULTS.datePreset, firingBars: SLOW_STOCH_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -454,33 +455,40 @@ export const SCREENS: ScreenPage[] = [
       oversold: z.number().min(1).max(49).default(SLOW_STOCH_SCREEN_DEFAULTS.osThreshold),
       close_only: z.boolean().default(SLOW_STOCH_DEFAULTS.closeOnly),
       min_hold_bars: z.number().int().min(0).max(250).default(SLOW_STOCH_DEFAULTS.minHold),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
       signal: "kd_cross (%K crossing %D), k_threshold (%K crossing the overbought or oversold level) or kd_cross_in_zone (%K crossing %D inside a zone)",
       k_length: "the %K length in bars",
       smooth_k: "the %K smoothing",
       smooth_d: "the %D smoothing (a K threshold cross reads none)",
       overbought: "the overbought level (a K-D cross reads none)",
       oversold: "the oversold level (a K-D cross reads none)",
-      close_only: "read the Stochastic on closes alone",
+      close_only: "read the Stochastic on closes alone; a metric is read that way whatever this says",
       min_hold_bars: "bars a signal must stand before the opposite one counts",
     },
     classified: false,
+    // The page offers pairs and its combined basket daily bars alone.
+    subjects: optimizerSubjects({ basketDaily: true }),
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "slowstoch", "metric", metricOf(s)!); return {}; },
     label: (s) => slowStochScreenOfSettings(s).label,
     // pages/SlowStochOptimizer.tsx "Alert me" getSpec (lib/slowStochDefaults slowStochScreenSpec): the page's state,
-    // here its defaults with what was asked. The input is the price itself (no variant).
-    spec: (c, s, tickers) => {
+    // here its defaults with what was asked. The input is the price itself (no variant), or a workbook metric;
+    // pairs are its Pair Combo rows, and a basket its Basket on "combined".
+    spec: (c, s, tickers, subject = { kind: "names" }) => {
       const D = SLOW_STOCH_DEFAULTS;
       return slowStochScreenSpec({
-        tickerList: tickers, basketObj: null, range: { datePreset: c.period, rollingEnd: false },
-        state: { mode: "basket", frequency: c.frequency, freqKey: slowStochFreqKey(c.frequency), dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
+        tickerList: tickers, basketObj: subject.kind === "basket" ? subject.def : null, range: { datePreset: c.period, rollingEnd: false },
+        state: { mode: modeOf(subject.kind), frequency: c.frequency, freqKey: slowStochFreqKey(c.frequency), dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
         variant: null, closeOnly: s.close_only, screen: slowStochScreenOfSettings(s),
         sweep: { targetReturn: D.targetReturn, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, minHold: s.min_hold_bars },
-        firingFilter: c.firingFilter, firingBars: c.firingBars,
+        firingFilter: c.firingFilter, firingBars: c.firingBars, metric: metricOf(s),
       });
     },
-    asked: (s) => ({ signal: s.signal, k_length: s.k_length, smooth_k: s.smooth_k, smooth_d: s.smooth_d, overbought: s.overbought, oversold: s.oversold, ...(s.close_only ? { close_only: true } : {}), min_hold_bars: s.min_hold_bars }),
-    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    asked: (s) => ({ signal: s.signal, k_length: s.k_length, smooth_k: s.smooth_k, smooth_d: s.smooth_d, overbought: s.overbought, oversold: s.oversold, ...(s.close_only ? { close_only: true } : {}), min_hold_bars: s.min_hold_bars, ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "roc", kind: "roc-signal",
@@ -572,7 +580,8 @@ export const SCREENS: ScreenPage[] = [
   {
     key: "harsi", kind: "harsi-signal",
     route: "/harsi-optimizer", title: "HARSI", preset: "harsi",
-    reopen: (s) => ({ signalKind: s.signal }),
+    // pages/HarsiOptimizer.tsx: its restore reads the Input Series back.
+    reopen: (s) => ({ signalKind: s.signal, ...(metricOf(s) ? { inputSelection: inputOf(s) } : {}) }),
     what: "One Heikin-Ashi RSI configuration and one `signal`. The RSI is centred on 0 (−50 to 50), so the levels are around ±20. rsi_threshold: the RSI coming back up through `oversold` is the long side, back down through `overbought` the short side. stoch_kd_cross: the Stochastic of it, %K crossing up through %D with both under `oversold` (long), or down with both over `overbought` (short). ha_flip: the Heikin-Ashi candle changing colour and holding it for `confirmation` bars. composite: the RSI at or under `oversold` while %K was under %D within `lookback` bars is long, at or over `overbought` while %K was over %D is short, once a change of state. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
     defaults: { frequency: HARSI_DEFAULTS.frequency, datePreset: HARSI_DEFAULTS.datePreset, firingBars: HARSI_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -587,8 +596,10 @@ export const SCREENS: ScreenPage[] = [
       candle_smoothing: z.number().int().min(1).max(50).default(HARSI_DEFAULTS.candleSmoothing),
       confirmation: z.number().int().min(0).max(20).default(HARSI_SCREEN_DEFAULTS.confirmation),
       lookback: z.number().int().min(1).max(60).default(HARSI_SCREEN_DEFAULTS.lookback),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
       signal: "rsi_threshold, stoch_kd_cross, ha_flip or composite",
       candle_length: "the Heikin-Ashi candles' RSI length in bars (the sweep reads 8 to 28)",
       rsi_length: "the RSI line's length (the sweep reads 5 to 14); not read by ha_flip",
@@ -602,20 +613,26 @@ export const SCREENS: ScreenPage[] = [
       lookback: "bars back in which %K has to have been on that side of %D; composite only",
     },
     classified: false,
+    // The page offers pairs and its combined basket daily bars alone.
+    subjects: optimizerSubjects({ basketDaily: true }),
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "harsi", "metric", metricOf(s)!); return {}; },
     label: (s) => harsiScreenOfSettings(s).label,
     // pages/HarsiOptimizer.tsx "Alert me" getSpec (lib/harsiDefaults harsiScreenSpec): the page's state, here its
     // defaults with what was asked. The candle smoothing is the page's own setting, which a screened flip sets too.
-    spec: (c, s, tickers) => {
+    // The input is the price itself (no variant), or a workbook metric; pairs are its Pair Combo rows, and a basket
+    // its Basket on "combined".
+    spec: (c, s, tickers, subject = { kind: "names" }) => {
       const D = HARSI_DEFAULTS;
       return harsiScreenSpec({
-        tickerList: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
-        state: { runMode: "basket", frequency: c.frequency, resampleMode: harsiResample(c.frequency), dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
+        tickerList: tickers, combinedBasket: subject.kind === "basket" ? subject.def : null, range: { datePreset: c.period, rollingEnd: false },
+        state: { runMode: modeOf(subject.kind), frequency: c.frequency, resampleMode: harsiResample(c.frequency), dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
         variant: null, screen: harsiScreenOfSettings(s), firing: { candleSmoothing: s.candle_smoothing, rsiSmoothed: D.rsiSmoothed, stochFit: D.stochFit },
-        firingFilter: c.firingFilter, firingBars: c.firingBars,
+        firingFilter: c.firingFilter, firingBars: c.firingBars, metric: metricOf(s),
       });
     },
-    asked: (s) => ({ signal: s.signal, ...Object.fromEntries(HARSI_READS[s.signal].map((key) => [key, s[key]])) }),
-    notOffered: "hourly bars, pairs, a combined basket, a metric as the input series, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
+    asked: (s) => ({ signal: s.signal, ...Object.fromEntries(HARSI_READS[s.signal].map((key) => [key, s[key]])), ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, another price series (the open, a high) as the input, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
   },
   {
     key: "momentum", kind: "momentum-signal",

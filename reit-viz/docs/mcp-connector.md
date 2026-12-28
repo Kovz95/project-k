@@ -327,6 +327,12 @@ With `viz:write`:
       day, and a range with under a year of days is skipped as a name is). The tools take a `period` with pairs
       on ROC as elsewhere. The rule that refused one (`noPeriod` on a subject, `optimizerSubjects({ pairsAllDays })`)
       stays for a page found doing the same, with no page under it; `mcp.test.ts` holds it directly.
+    - **Slow Stochastic and HARSI** (2026-12-28) take a metric, pairs and the names as one basket on the four
+      tools. Both pages already cut a pair's ratio by the date range. They offer a pair and the combined basket
+      daily bars alone (the basket's daily bars are loaded and nothing is resampled), so another frequency is
+      refused for either (`optimizerSubjects({ basketDaily: true })`); a metric runs on daily, weekly and monthly
+      bars, the page's three. The runs hand the pages' own loaders the Input Series and the basket, and their
+      sweeps the price beside a metric's series (`priceCloses`), as the pages do.
     - **Finished weeks and months on the projected bars** (the page changed, 2026-12-28). The page's own week
       resampler kept the week (month) still forming, so a cross made mid-week sat on the newest bar, moved a bar
       forward each day and could vanish, and a nightly screen saved on those bars posted it again each night (its

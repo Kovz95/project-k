@@ -29,12 +29,15 @@ export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", 
  *  frequency in their pair modes), both run on the price (a metric is ignored there, so here it is refused), and
  *  neither has a peer group (a relative basis reads a name's class). `relative`: whether the settings ask for one.
  *  `pairsAllDays`: the page reads a pair on every day both legs have, whatever its date range says (ROC did until
- *  its page was changed, 2026-12-28; no entry asks for it now, and a page found doing the same can). */
+ *  its page was changed, 2026-12-28; no entry asks for it now, and a page found doing the same can).
+ *  `basketDaily`: the page offers its combined basket daily bars alone, as it does a pair (Slow Stochastic and
+ *  HARSI: they load the basket's daily bars and resample nothing). */
 export const PAIRS_ALL_DAYS = "the page reads a pair on every day both legs have: its date range isn't applied to pairs";
-export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketBars?: string; pairsAllDays?: boolean } = {}) => {
+export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketDaily?: boolean; pairsAllDays?: boolean } = {}) => {
   const refuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row): string | undefined => {
     const what = kind === "pairs" ? "pairs run" : "a basket runs";
     if (kind === "pairs" && c.frequency !== "daily") return `pairs run on daily bars: the page offers no other frequency for them (asked for ${c.frequency})`;
+    if (kind === "basket" && o.basketDaily && c.frequency !== "daily") return `a basket runs on daily bars here: the page offers no other frequency for it (asked for ${c.frequency})`;
     if (metricOf(s)) return `${what} on the price: no metric with ${kind === "pairs" ? "them" : "it"} (the page ignores one there)`;
     if (o.relative?.(s)) return `${what} on its own returns: basis relative reads a name's workbook peers, and ${kind === "pairs" ? "a pair" : "a basket"} has none`;
     return undefined;
@@ -42,7 +45,7 @@ export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketBar
   const tail = o.relative ? "on the price (no metric) and its own returns (no relative basis)" : "on the price (no metric)";
   return {
     pairs: { limits: `daily bars only, ${tail}${o.pairsAllDays ? ", every day both legs have (no period)" : ""}`, refuse: refuse("pairs"), ...(o.pairsAllDays ? { noPeriod: PAIRS_ALL_DAYS } : {}) },
-    basket: { limits: `${o.basketBars ?? "any of the page's bars"}, ${tail}`, refuse: refuse("basket") },
+    basket: { limits: `${o.basketDaily ? "daily bars only" : "any of the page's bars"}, ${tail}`, refuse: refuse("basket") },
   };
 };
 /** The page's mode for what a run is asked about: its Pair Combo list, or its Basket (each name, or combined). */

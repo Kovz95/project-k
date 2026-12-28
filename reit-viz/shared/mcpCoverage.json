@@ -257,13 +257,17 @@
   ] },
   { "group": "Research", "page": "Slow Stochastic", "at": ["/slow-stoch-optimizer"], "does": [
     {"research": "slowstoch"},
-    {"nightly": "slow-stoch-signal"}
+    {"nightly": "slow-stoch-signal"},
+    {"what": "A metric as the input series, pairs and the names as one basket (the last two on daily bars, as the page offers them), on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "Hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "HARSI", "at": ["/harsi-optimizer"], "does": [
     {"research": "harsi"},
     {"nightly": "harsi-signal"},
     {"nightly": "harsi-deciles"},
-    {"what": "The pullback setup on a name or a pair", "is": "tool", "tools": ["harsi_setup"]}
+    {"what": "The pullback setup on a name or a pair", "is": "tool", "tools": ["harsi_setup"]},
+    {"what": "A metric as the input series, pairs and the names as one basket (the last two on daily bars, as the page offers them), on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "Hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "TVA", "at": ["/tva-optimizer"], "does": [
     {"research": "tva"},
