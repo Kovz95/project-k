@@ -1012,10 +1012,14 @@ export default function Oscillators() {
       // Only when not the default (absent = price / classic H/L), so price saves are unchanged.
       ...(pickedMetric ? { inputSelection: persistableInput(inputSelection) } : {}),
       ...(stochCloseOnly ? { stochCloseOnly: true } : {}),
+      // Pair Combo's own list (its legs, and any pairs set one by one): a saved screen, preset or workspace made in
+      // that mode reopens on these pairs, not on whatever legs this browser last held. Only in that mode: a state
+      // saved in another one leaves the picker as it is.
+      ...(mode === "pairCombo" ? { pairCombo: pairComboPicker.serialize() } : {}),
     }),
     // `results` stays in the deps so a completed run changes the serialize identity and gets pushed to the workspace (the payload itself is the slim snapshot).
     // eslint-disable-next-line react-hooks/exhaustive-deps
-    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, basketSourceId, basketRunMode, evalResult, evalSide, universePin.serialize, pickedMetric, inputSelection, stochCloseOnly]
+    [cf.filters, selectedTicker, subMode, stochSignalMode, targetReturn, mode, persistedSnapshot, results, expandedTicker, sortBy, returnMode, bandMin, bandMax, minHold, ewoDisplay, frequency, pairTickerA, pairTickerB, basketTickers, basketSourceId, basketRunMode, evalResult, evalSide, universePin.serialize, pickedMetric, inputSelection, stochCloseOnly, pairComboPicker.serialize]
   );
 
   const applyInputs = useCallback((saved: any) => {

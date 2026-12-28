@@ -8003,6 +8003,19 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
     // "Alert me" and the preset bar save that state less what belongs to a session: the pair list stays in.
     const presetInputs = page.slice(page.indexOf("const capturePresetInputs = useCallback(() => {"), page.indexOf("const applyPresetInputs"));
     assert.ok(presetInputs.includes("const all = captureState();") && !presetInputs.includes("pairCombo"), "the preset keeps the pair list");
+    // Oscillators and Combo had the same gap (a restore that reads a pair list nothing saved): each saves it in that mode alone.
+    const osc = fs.readFileSync("client/src/pages/Oscillators.tsx", "utf8"), combo = fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8");
+    for (const line of ['...(mode === "pairCombo" ? { pairCombo: pairComboPicker.serialize() } : {}),', "if (saved.pairCombo) pairComboPicker.hydrate(saved.pairCombo);", "universePin.serialize, pickedMetric, inputSelection, stochCloseOnly, pairComboPicker.serialize]"]) assert.ok(osc.includes(line), `Oscillators: ${line}`);
+    // Combo's picker is made after its saved state is defined, so both ways go through its ref.
+    for (const line of ['...(runMode === "pairCombo" && pairComboPickerRef.current?.serialize ? { pairCombo: pairComboPickerRef.current.serialize() } : {}),', "if (pairComboPickerRef.current?.hydrate && state.pairCombo) pairComboPickerRef.current.hydrate(state.pairCombo);", "pairComboPickerRef.current = pairCombo;"]) assert.ok(combo.includes(line), `Combo: ${line}`);
+    // Neither page's preset strips it.
+    assert.ok(!osc.slice(osc.indexOf("const presetCaptureInputs"), osc.indexOf("const presetCaptureInputs") + 600).includes("pairCombo") && !combo.slice(combo.indexOf("const captureInputsForPreset"), combo.indexOf("const captureInputsForPreset") + 900).includes("pairCombo"));
+    // Every optimizer page with a Pair Combo picker now saves its list: none restores one it never wrote.
+    for (const f of fs.readdirSync("client/src/pages").filter((x) => x.endsWith(".tsx"))) {
+      const src0 = fs.readFileSync(`client/src/pages/${f}`, "utf8");
+      if (!src0.includes("usePairComboPicker(") || !/\.hydrate\((state|saved|s)\.(pairCombo|pc)\)/.test(src0)) continue;
+      assert.match(src0, /(pairCombo|pc): [A-Za-z.?]*\.serialize\(\)/, `${f} saves the pair list its restore reads`);
+    }
     // The reopen state on names each on their own is what it was.
     const x = SCREENS.find((q) => q.key === "macross")!;
     assert.deepEqual(scopePreset(x, ["AAA", "BBB"], "daily"), { mode: "basket", basketTickers: ["AAA", "BBB"], basketMode: "stocks", frequency: "daily", inputSelection: { kind: "close", series: "close" } });

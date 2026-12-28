@@ -325,6 +325,10 @@ export default function ComboOptimizer() {
       inputSelection,
       colFilters: { results: cfResults.filters, screen: cfScreen.filters },
       universePin: universePin.serialize(),
+      // Pair Combo's own list (its legs, and any pairs set one by one): a saved screen, preset or workspace made in
+      // that mode reopens on these pairs, not on whatever legs this browser last held. Only in that mode. Read
+      // through the ref, as the restore below does: the picker is made further down the component.
+      ...(runMode === "pairCombo" && pairComboPickerRef.current?.serialize ? { pairCombo: pairComboPickerRef.current.serialize() } : {}),
     };
     return full;
   }, [selectedTicker, pairTickerA, pairTickerB, basketTickers, basketMode, runMode, horizon,
