@@ -22,8 +22,9 @@ import { isAutoBasketId } from "@/lib/autoBaskets";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import {
   useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageSize,
-  wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource, type WallSort,
+  wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource,
 } from "@/lib/walls";
+import { wallHasSlots, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched } from "@/lib/wallCardEdits";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { useGroupScope } from "@/lib/useGroupScope";
 import type { ScopeRow } from "@/lib/groupScope";
@@ -419,9 +420,9 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
 }) {
   const { tickers, pages } = useWallTickers(wall);
   const nameOf = useMemo(() => new Map(metas.map((m) => [m.ticker.toUpperCase(), m.name])), [metas]);
-  const patch = (p: Partial<Wall>) => upsertWall({ ...wall, ...p });
-  const patchTemplate = (p: Partial<Wall["template"]>) => patch({ template: { ...wall.template, ...p } });
-  const hasSlots = !!wall.slots && Object.keys(wall.slots).length > 0;
+  const patch = (p: Partial<Wall>) => upsertWall(wallPatched(wall, p));
+  const patchTemplate = (p: Partial<Wall["template"]>) => upsertWall(wallTemplatePatched(wall, p));
+  const hasSlots = wallHasSlots(wall);
   const confirmReflow = (what: string) => !hasSlots || window.confirm(`${what} re-flows every page and clears your manual slot arrangement. Continue?`);
 
   const src = wall.source;
@@ -441,14 +442,10 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
     else source = { kind: "basket", id: v.slice("basket:".length) };
     patch({ source, slots: undefined });
   };
-  const sortValue = !wall.sort || wall.sort.by === "source" ? "source" : wall.sort.by === "ticker" ? "ticker" : `metric:${wall.sort.dir}`;
+  const sortValue = wallSortValue(wall);
   const setSort = (v: string) => {
     if (!confirmReflow("Changing the sort")) return;
-    let sort: WallSort | undefined;
-    if (v === "source") sort = undefined;
-    else if (v === "ticker") sort = { by: "ticker", dir: "asc" };
-    else sort = { by: "metric", metric: wall.sort?.metric, dir: v.endsWith("desc") ? "desc" : "asc" };
-    patch({ sort, slots: undefined });
+    upsertWall(wallSorted(wall, v));
   };
 
   const metric = wall.template.metrics[0] ?? DEFAULT_WALL_METRIC;
@@ -512,7 +509,7 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
         </label>
         <label className="flex items-center gap-1 text-muted-foreground">
           layout
-          <select className="h-7 px-1 bg-background border border-border rounded text-xs" value={wall.layout} onChange={(e) => { if (confirmReflow("Changing the layout")) patch({ layout: e.target.value as GridLayout, pageSize: undefined, slots: undefined }); }} data-testid={`wall-layout-${wall.id}`}>
+          <select className="h-7 px-1 bg-background border border-border rounded text-xs" value={wall.layout} onChange={(e) => { if (confirmReflow("Changing the layout")) upsertWall(wallLaidOut(wall, e.target.value as GridLayout)); }} data-testid={`wall-layout-${wall.id}`}>
             {LAYOUTS.map((l) => <option key={l} value={l}>{l.replace("x", "×")}</option>)}
           </select>
         </label>
@@ -522,7 +519,7 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
             type="number" min={1} max={cols * rows}
             className="h-7 w-12 px-1 bg-background border border-border rounded text-xs"
             value={size}
-            onChange={(e) => { const n = Math.max(1, Math.min(cols * rows, parseInt(e.target.value, 10) || size)); if (confirmReflow("Changing the page size")) patch({ pageSize: n === cols * rows ? undefined : n, slots: undefined }); }}
+            onChange={(e) => { if (confirmReflow("Changing the page size")) upsertWall(wallPageSized(wall, e.target.value)); }}
             data-testid={`wall-pagesize-${wall.id}`}
           />
         </label>
@@ -537,7 +534,7 @@ function WallCard({ wall, metas, baskets, templates, arrange, onArrangeChange, n
           {wall.sort?.by === "metric" && (
             <MetricPicker
               value={wall.sort.metric ?? ""}
-              onChange={(m) => { if (confirmReflow("Changing the sort metric")) patch({ sort: { ...wall.sort!, metric: m || undefined }, slots: undefined }); }}
+              onChange={(m) => { if (confirmReflow("Changing the sort metric")) upsertWall(wallSortMetricSet(wall, m)); }}
               allowEmpty={`= tile (${metric})`}
               placeholder={`= tile (${metric})`}
               testId={`wall-sort-metric-${wall.id}`}

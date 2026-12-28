@@ -371,7 +371,8 @@
   { "group": "Walls", "page": "Walls", "at": ["/walls", "/wall/:wallId/overview", "/wall/:wallId/:page"], "does": [
     {"what": "Make a wall of charts from a list or a basket and save it to open, or delete one", "is": "tool", "tools": ["save_wall", "delete_saved"]},
     {"what": "A pairs wall: every A/B pair of a set of names, or of a basket's members", "is": "tool", "tools": ["save_wall"]},
-    {"what": "A wall's tiles arranged, sorted, overridden or given indicators; a group wall", "is": "todo", "step": "A1"},
+    {"what": "A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort", "is": "tool", "tools": ["edit_wall"]},
+    {"what": "A wall's tiles arranged by hand or overridden, or given indicators; a group wall", "is": "todo", "step": "A1"},
     {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
     {"nightly": "wall-scan"},
     {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}

@@ -8,7 +8,7 @@
 // a wall window renders is persisted by the window itself.
 import { useEffect, useMemo, useState } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
-import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
+import type { GridLayout } from "@/components/GridLayoutPicker";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getTickersRaw, type TickerMeta } from "@/lib/dataService";
 import { useExcludedTickers } from "@/lib/excludedTickers";
@@ -23,6 +23,7 @@ import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
 import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 import { useDataRev } from "@/lib/dataRefresh";
+import { wallPageSize } from "@/lib/wallCardEdits";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -212,11 +213,8 @@ export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
 // connector's save_wall builds a wall with too.
 export { WALLS_PREF_KEY, DEFAULT_WALL_METRIC, newWallId, seedWalls } from "@/lib/wallDefs";
 
-export function wallPageSize(wall: Wall): number {
-  if (wall.pageSize && wall.pageSize > 0) return wall.pageSize;
-  const { cols, rows } = parseGrid(wall.layout);
-  return cols * rows;
-}
+// Tiles a page, with the card's other edits, lives in lib/wallCardEdits (no React).
+export { wallPageSize };
 
 /** Resolve the wall's ticker list from its source (unsorted). `metas` = getTickers()
  *  (the FULL list) — so a "universe" source must drop the workbook exclusions

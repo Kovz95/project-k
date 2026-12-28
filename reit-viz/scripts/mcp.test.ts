@@ -71,7 +71,8 @@ import { MATRIX_LISTS_KEY, matrixListsWithSaved, type MatrixList } from "../clie
 import { CHART_KEYS, PAIRWISE_VIEW_OPENING, PAIR_TEMPLATES_KEY, pairTemplateOf, type PairTemplate } from "../client/src/lib/corrPairTemplates";
 import { BUILT_IN_VIEW_LABELS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS, PRESET_VIEWS, chartViewToSave } from "../client/src/lib/chartViews";
 import { WALLS_PREF_KEY, seedWalls, wallFromTickers, withUpsertedWall } from "../client/src/lib/wallDefs";
-import { WALL_LAYOUTS } from "../server/mcp/wallTools";
+import { WALL_LAYOUTS, WALL_SORTS } from "../server/mcp/wallTools";
+import { wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSorted, wallTemplatePatched } from "../client/src/lib/wallCardEdits";
 import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
 import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
@@ -2955,10 +2956,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or its settings changed, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -3762,7 +3763,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   if (wallsHad === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, wallsHad);
   // What lib/walls and the hand-offs do, read from their source: the tool's wall is theirs.
   {
-    const walls = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n"), bm = fs.readFileSync("client/src/components/BasketManager.tsx", "utf8"), grid = fs.readFileSync("client/src/components/GridLayoutPicker.tsx", "utf8");
+    const walls = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n"), bm = fs.readFileSync("client/src/components/BasketManager.tsx", "utf8"), grid = fs.readFileSync("client/src/lib/gridLayouts.ts", "utf8");
     for (const line of [
       "return upsertWall(wallFromTickers(name, tickers, opts, now, newWallId()));",
       "const { next, stamped } = withUpsertedWall(cache ?? [], wall, Date.now(), BOOT_DATA_MODE);\n  saveWalls(next);",
@@ -3771,8 +3772,86 @@ test("the tools that change something: only with the box ticked, each as the sit
       "saveServerPref(WALLS_PREF_KEY, { walls });",
     ]) assert.ok(walls.includes(line), line);
     assert.ok(bm.includes("{ source: { kind: \"basket\", id: basket.id } }"), "a basket's wall follows the basket");
-    assert.deepEqual([...WALL_LAYOUTS].sort(), [...new Set([...grid.matchAll(/layout: "(\d+x\d+)"/g)].map((m) => m[1]))].sort(), "the grids GridLayoutPicker offers");
+    assert.deepEqual([...WALL_LAYOUTS].sort(), [...new Set([...grid.matchAll(/layout: "(\d+x\d+)"/g)].map((m) => m[1]))].sort(), "the grids GridLayoutPicker offers (lib/gridLayouts)");
     assert.equal(WALLS_PREF_KEY, wallsKey);
+  }
+
+  // edit_wall: a wall's card on the Walls page, each control's edit (lib/wallCardEdits, which the card calls) in the
+  // card's order, saved as the card saves.
+  fresh();
+  {
+    const had = site.prefs.get(wallsKey);
+    const office = { id: "w-a", name: "Office", source: { kind: "list", tickers: ["AAA", "BBB"] }, layout: "4x2", template: { metrics: ["P/FFO FY2"], sync: true }, createdAt: 1, updatedAt: 1 };
+    const towers = { ...office, id: "w-b", name: "Towers" };
+    const put = (...w: Record<string, unknown>[]) => site.prefs.set(wallsKey, { walls: structuredClone(w) });
+    const stored = () => (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    put(office, towers);
+    assert.match((await run("edit_wall", { wall: "Nope", layout: "2x2" })).error!, /no wall is called "Nope": delete_saved \(kind wall\) lists them/);
+    assert.match((await run("edit_wall", { wall: "w-a", name: "towers" })).error!, /another wall is called "Towers" \(id w-b\): pick another name/);
+    assert.match((await run("edit_wall", { wall: "w-a", name: "  " })).error!, /the wall needs a name/);
+    assert.match((await run("edit_wall", { wall: "office", metric: "FFO FY9" })).error!, /metric: no workbook name has a series called "FFO FY9"/);
+    assert.match((await run("edit_wall", { wall: "office", per_page: 9 })).error!, /per_page: a 4x2 window has 8 slots/);
+    assert.match((await run("edit_wall", { wall: "office", sort_metric: "P/FFO FY2" })).error!, /sort_metric is a metric sort's own series/);
+    assert.match((await run("edit_wall", { wall: "office", sort: "metric:asc", sort_metric: "FFO FY9" })).error!, /sort_metric: no workbook name has a series called "FFO FY9"/);
+    assert.deepEqual(stored(), [office, towers], "nothing written for a refusal");
+    put(office, { ...towers, name: "office" });
+    assert.match((await run("edit_wall", { wall: "OFFICE", layout: "2x2" })).error!, /2 walls are called "OFFICE" \(ids w-a, w-b\): give the id/);
+    put(office, towers);
+    // A setting given as it is changes nothing.
+    const same = (await run("edit_wall", { wall: "office", layout: "4x2", sync_axis: true, crosshair: "window", sort: "source", per_page: 8, name: "Office" })).data;
+    assert.deepEqual([same.changed, same.id, same.settings.layout], [false, "w-a", "4x2"]);
+    assert.deepEqual(stored(), [office, towers], "nothing written");
+    // Every control at once, each as the card makes it, in the card's order.
+    const all = (await run("edit_wall", { wall: "office", name: " Office REITs ", metric: "Dividend Yield", overlay_close: true, sync_axis: false, crosshair: "all", layout: "3x3", per_page: 6, sort: "metric:desc", sort_metric: "P/FFO FY2" })).data;
+    let want: any = wallPatched(office as never, { name: "Office REITs" });
+    for (const p of [{ metrics: ["Dividend Yield"] }, { overlayClose: true }, { sync: false }, { crosshair: "all" as const }]) want = wallTemplatePatched(want, p);
+    want = wallSortMetricSet(wallSorted(wallPageSized(wallLaidOut(want, "3x3"), "6"), "metric:desc"), "P/FFO FY2");
+    const got = stored();
+    assert.equal(got.length, 2);
+    const asStored = (x: unknown) => JSON.parse(JSON.stringify(x));
+    assert.deepEqual(got[0], asStored(withUpsertedWall([office, towers] as never, want, got[0].updatedAt, "bloomberg").stamped), "the card's edits, stamped as a save stamps them");
+    assert.deepEqual(got[1], towers, "the other wall left alone");
+    assert.deepEqual([all.changed, all.was, all.now], [true,
+      { name: "Office", series: "P/FFO FY2", overlay_close: false, sync_axis: true, crosshair: "window", layout: "4x2", per_page: 8, sort: "source", arranged_by_hand: false },
+      { name: "Office REITs", series: "Dividend Yield", overlay_close: true, sync_axis: false, crosshair: "all", layout: "3x3", per_page: 6, sort: "metric:desc", sort_metric: "P/FFO FY2", arranged_by_hand: false }]);
+    assert.equal(all.open_it, `${base}/#/wall/w-a/overview`);
+    // Tiles a page at the layout's slot count is no size of its own; a metric sort's "" is the tile's series.
+    put({ ...office, pageSize: 6, sort: { by: "metric", dir: "asc", metric: "P/FFO FY2" } }, towers);
+    const full = (await run("edit_wall", { wall: "w-a", per_page: 8, sort_metric: "" })).data;
+    assert.deepEqual([stored()[0].pageSize, stored()[0].sort, full.now.sort_metric], [undefined, { by: "metric", dir: "asc" }, "the tile's"]);
+    // A wall arranged by hand: a re-flow is refused until asked, then clears the arrangement; a rename keeps it.
+    const arranged = { ...office, slots: { "0": ["BBB", "AAA"] } };
+    put(arranged, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", sort: "ticker" })).error!, /arranged by hand \(Arrange\).*give clear_arrangement: true/);
+    assert.deepEqual(stored()[0], arranged, "nothing written");
+    const renamed = (await run("edit_wall", { wall: "w-a", name: "Office two" })).data;
+    assert.deepEqual([renamed.changed, renamed.arrangement_cleared, stored()[0].slots, renamed.now.arranged_by_hand], [true, undefined, arranged.slots, true]);
+    const resorted = (await run("edit_wall", { wall: "w-a", sort: "ticker", clear_arrangement: true })).data;
+    assert.deepEqual([resorted.arrangement_cleared, stored()[0].slots, stored()[0].sort, resorted.was.arranged_by_hand, resorted.now.arranged_by_hand], [true, undefined, { by: "ticker", dir: "asc" }, true, false]);
+    // No walls stored yet: the page's seed, as the page lists it, is what is edited and saved.
+    site.prefs.delete(wallsKey);
+    const seeded = (await run("edit_wall", { wall: "coverage", layout: "2x2" })).data;
+    assert.deepEqual([seeded.changed, stored().length, stored()[0].id, stored()[0].layout], [true, 1, "coverage", "2x2"]);
+    if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+    // The card calls the moved edits, and its menus are the tool's choices.
+    const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8");
+    for (const line of [
+      "const patch = (p: Partial<Wall>) => upsertWall(wallPatched(wall, p));",
+      "const patchTemplate = (p: Partial<Wall[\"template\"]>) => upsertWall(wallTemplatePatched(wall, p));",
+      "const hasSlots = wallHasSlots(wall);",
+      "const sortValue = wallSortValue(wall);",
+      "if (!confirmReflow(\"Changing the sort\")) return;\n    upsertWall(wallSorted(wall, v));",
+      "if (confirmReflow(\"Changing the layout\")) upsertWall(wallLaidOut(wall, e.target.value as GridLayout));",
+      "if (confirmReflow(\"Changing the page size\")) upsertWall(wallPageSized(wall, e.target.value));",
+      "if (confirmReflow(\"Changing the sort metric\")) upsertWall(wallSortMetricSet(wall, m));",
+      "onChange={(m) => patchTemplate({ metrics: [m] })}",
+      "onChange={(e) => patchTemplate({ overlayClose: e.target.checked })}",
+      "onChange={(e) => patchTemplate({ sync: e.target.checked })}",
+    ]) assert.ok(page.replace(/\r\n/g, "\n").includes(line), line);
+    const sortMenu = page.slice(page.indexOf("data-testid={`wall-sort-${wall.id}`}"), page.indexOf("</select>", page.indexOf("data-testid={`wall-sort-${wall.id}`}")));
+    assert.deepEqual([...sortMenu.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]), [...WALL_SORTS]);
+    const crossMenu = page.slice(page.indexOf("data-testid={`wall-crosshair-${wall.id}`}"), page.indexOf("</select>", page.indexOf("data-testid={`wall-crosshair-${wall.id}`}")));
+    assert.deepEqual([...crossMenu.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]).sort(), ["all", "off", "window"]);
   }
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.

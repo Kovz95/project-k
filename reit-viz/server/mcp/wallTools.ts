@@ -2,7 +2,8 @@
 // "wall" hand-offs do (lib/wallDefs wallFromTickers and withUpsertedWall, which lib/walls' createWallFromTickers and
 // upsertWall call), so it is on the Walls page and opens at its overview. delete_saved's `wall` deletes one.
 import { z } from "zod";
-import type { GridLayout } from "@/components/GridLayoutPicker";
+import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
+import { wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched } from "@/lib/wallCardEdits";
 import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import type { Wall } from "@/lib/walls";
 import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
@@ -91,6 +92,89 @@ export function wallTools(k: Kit): void {
       saved: true, id: stamped.id, name: stamped.name, ...from, series: metric, layout: a.layout, ...(legs ? { pairs: true, tiles: pairKeysFromLegs(legs).length } : { tiles: tickers.length }),
       ...(without.length ? { without_the_series: without } : {}),
       ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : { open_it: "Chart Walls: it is listed there" }), walls_now: next.length,
+    };
+  }), true);
+  editWallTool(k);
+}
+
+/** The sort menu's choices (pages/Walls WallCard). */
+export const WALL_SORTS = ["source", "ticker", "metric:asc", "metric:desc"] as const;
+
+/** A wall's card settings as the connector shows them. */
+export const wallSettings = (w: Wall): Record<string, unknown> => ({
+  name: w.name, series: w.template?.metrics?.[0] ?? DEFAULT_WALL_METRIC, overlay_close: !!w.template?.overlayClose, sync_axis: w.template?.sync !== false,
+  crosshair: w.template?.crosshair ?? "window", layout: w.layout, per_page: wallPageSize(w), sort: wallSortValue(w),
+  ...(w.sort?.by === "metric" ? { sort_metric: w.sort.metric ?? "the tile's" } : {}), arranged_by_hand: wallHasSlots(w),
+});
+
+/** edit_wall: a wall's card on the Walls page, each control's edit (lib/wallCardEdits) in the card's order, saved as the
+ *  card saves (lib/walls upsertWall). */
+export function editWallTool(k: Kit): void {
+  const { tool, d, api, need, workbook } = k;
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  tool("edit_wall", {
+    title: "Change a chart wall",
+    description: "Change a wall's settings on Chart Walls, as its card on the Walls page does: `name`; the series each tile plots (`metric`: a stored series by its exact name, list_metrics has them, or close); `overlay_close` (+ close); `sync_axis`; `crosshair` (window, all, off); `layout`; `per_page` (tiles a page, up to the layout's slots); `sort` (source order, ticker A→Z, or the metric low or high first) and `sort_metric` (a metric sort's own series; empty = the tile's). A layout, tiles a page or sort re-flows every page, so on a wall arranged by hand (Arrange) it clears that arrangement, which the card asks about first: refused unless `clear_arrangement` is true. A setting given as it is changes nothing. `wall` is its id or exact name (delete_saved, kind wall, lists them). Its names and its tiles' own edits stay. It answers the settings before and after.",
+    inputSchema: {
+      wall: z.string().min(1).max(120), name: z.string().min(1).max(80).optional(), metric: z.string().min(1).max(80).optional(),
+      overlay_close: z.boolean().optional(), sync_axis: z.boolean().optional(), crosshair: z.enum(["window", "all", "off"]).optional(),
+      layout: z.enum(WALL_LAYOUTS).optional(), per_page: z.number().int().min(1).max(16).optional(), sort: z.enum(WALL_SORTS).optional(),
+      sort_metric: z.string().max(80).optional(), clear_arrangement: z.boolean().default(false),
+    },
+    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false, title: "Change a chart wall" },
+  }, (async (a: { wall: string; name?: string; metric?: string; overlay_close?: boolean; sync_axis?: boolean; crosshair?: "window" | "all" | "off"; layout?: GridLayout; per_page?: number; sort?: (typeof WALL_SORTS)[number]; sort_metric?: string; clear_arrangement: boolean }) => {
+    const walls = await storedWalls(api, need);
+    const byId = walls.find((w) => w.id === a.wall.trim());
+    const named = byId ? [byId] : walls.filter((w) => same(w.name, a.wall));
+    if (!named.length) throw new Error(`no wall is called "${a.wall}": delete_saved (kind wall) lists them`);
+    if (named.length > 1) throw new Error(`${named.length} walls are called "${a.wall}" (ids ${named.map((w) => w.id).join(", ")}): give the id`);
+    const was = named[0];
+    let w = was;
+    if (a.name !== undefined) {
+      const name = a.name.trim();
+      if (!name) throw new Error("the wall needs a name");
+      const twin = walls.find((x) => x.id !== was.id && same(x.name, name));
+      if (twin) throw new Error(`another wall is called "${twin.name}" (id ${twin.id}): pick another name`);
+      if (name !== w.name) w = wallPatched(w, { name });
+    }
+    const series = async (m: string, what: string) => {
+      if (m === "close") return;
+      const book = await workbook(api);
+      if (!book.some((n) => (n.metrics ?? []).includes(m))) throw new Error(`${what}: no workbook name has a series called "${m}": list_metrics has the exact names`);
+    };
+    if (a.metric !== undefined) {
+      const m = a.metric.trim();
+      await series(m, "metric");
+      if (m !== (w.template.metrics?.[0] ?? DEFAULT_WALL_METRIC)) w = wallTemplatePatched(w, { metrics: [m] });
+    }
+    if (a.overlay_close !== undefined && a.overlay_close !== !!w.template.overlayClose) w = wallTemplatePatched(w, { overlayClose: a.overlay_close });
+    if (a.sync_axis !== undefined && a.sync_axis !== (w.template.sync !== false)) w = wallTemplatePatched(w, { sync: a.sync_axis });
+    if (a.crosshair !== undefined && a.crosshair !== (w.template.crosshair ?? "window")) w = wallTemplatePatched(w, { crosshair: a.crosshair });
+    if (a.layout !== undefined && a.layout !== w.layout) w = wallLaidOut(w, a.layout);
+    if (a.per_page !== undefined) {
+      const { cols, rows } = parseGrid(w.layout);
+      if (a.per_page > cols * rows) throw new Error(`per_page: a ${w.layout} window has ${cols * rows} slots`);
+      if (a.per_page !== wallPageSize(w)) w = wallPageSized(w, String(a.per_page));
+    }
+    if (a.sort !== undefined && a.sort !== wallSortValue(w)) w = wallSorted(w, a.sort);
+    if (a.sort_metric !== undefined) {
+      if (w.sort?.by !== "metric") throw new Error("sort_metric is a metric sort's own series: give sort metric:asc or metric:desc too, or the wall's sort is by the metric already");
+      const m = a.sort_metric.trim();
+      if (m) await series(m, "sort_metric");
+      if ((m || undefined) !== w.sort.metric) w = wallSortMetricSet(w, m);
+    }
+    if (w === was) return { changed: false, id: was.id, settings: wallSettings(was), note: "every setting given is the wall's already: nothing written" };
+    const cleared = wallHasSlots(was) && !wallHasSlots(w);
+    if (cleared && !a.clear_arrangement) {
+      throw new Error("the wall is arranged by hand (Arrange), and a change to its layout, tiles a page or sort re-flows every page and clears that arrangement: ask the person, then give clear_arrangement: true");
+    }
+    const mode = String(need(await api.get("/api/data-mode"), "the site's data source")?.active ?? "bloomberg");
+    const now = Date.now();
+    const { next, stamped } = withUpsertedWall(walls, w, now, mode);
+    need(await api.post(wallsPrefPath, { value: { walls: next } }), "saving the wall");
+    return {
+      changed: true, id: stamped.id, was: wallSettings(was), now: wallSettings(stamped), ...(cleared ? { arrangement_cleared: true } : {}),
+      ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : {}),
     };
   }), true);
 }
