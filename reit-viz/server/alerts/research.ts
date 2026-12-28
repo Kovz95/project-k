@@ -202,6 +202,42 @@ const roc: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
+// ── ROC optimizer's Grid Search (/roc-optimizer, its Grid Search button): lib/rocEngine runRocGridItem + lib/rocSweep
+// runRocGridSweep, the page's own per-name run and sweep, every signal type at once over the configurations of a grid
+// size (lib/rocDefaults rocGridConfigs). spec: research-roc's, with `gridSize`. Each side is what the page's grid table
+// shows of it (Long and Short: signals, score, reached the target at 1M, 3M and 6M, the average return and the
+// profit factor at 3M), and the date of its last signal.
+const rocGrid: ResearchRun = async (spec) => {
+  const [eng, sw, D, ds, fr, input] = await Promise.all([
+    import("@/lib/rocEngine"), import("@/lib/rocSweep"), import("@/lib/rocDefaults"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  ]);
+  const dates = await ds.getDates();
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection };
+  const gridConfigs = D.rocGridConfigs(String(spec.gridSize));
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const lastOf = (xs: { date: string }[] | undefined) => (xs ?? []).reduce<string | null>((a, x) => (x.date && (a == null || x.date > a) ? x.date : a), null);
+  const sideOfGrid = (side: "long" | "short", sum: any, score: number, signals: number, when: { date: string }[] | undefined) => ({
+    side, signals, score: six(score),
+    ...(signals ? {
+      hit: Object.fromEntries(["1M", "3M", "6M"].map((h) => [h, six(sum?.hitRate?.[h])])), avg3M: six(sum?.avgReturn?.["3M"]), pf3M: six(sum?.profitFactor?.["3M"]), last: lastOf(when),
+    } : {}),
+  });
+  const rows = await boundedMap(spec.list as any[], async (m) => {
+    const got = await eng.runRocGridItem(m, settings, { dates, combinedBasket: spec.combinedBasket ?? null }, gridConfigs, async (p) => sw.runRocGridSweep(p));
+    if (!got) return { ticker: m.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
+    return {
+      ticker: got.ticker, grid: true, kept: got.topCombos.length,
+      bars: got.workingDates.length, from: got.workingDates[0] ?? null, to: got.workingDates.at(-1) ?? null,
+      combos: got.topCombos.slice(0, top).map((c) => ({
+        label: c.configLabel, config: c.config, best: c.bestSide === "bull" ? "long" : "short", score: six(c.bestScore),
+        sides: [sideOfGrid("long", c.bullSummary, c.bullScore, c.bullSignals, c.bullDates), sideOfGrid("short", c.bearSummary, c.bearScore, c.bearSignals, c.bearDates)],
+      })),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length, configs: gridConfigs.length };
+};
+
 // ── Slow Stochastic optimizer (/slow-stoch-optimizer), Optimize: lib/slowStochEngine loadSlowStochSeries +
 // lib/slowStochSweep runStochOptimizer, the page's own per-name load and sweep (one signal a run, on the quick,
 // standard or deep grid). spec: { list: metas, settings: SlowStochRunSettings without dateRange / variant, opts:
@@ -1326,6 +1362,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-rsi-regime": rsiRegime,
   "research-oscillators": oscillators,
   "research-roc": roc,
+  "research-roc-grid": rocGrid,
   "research-slow-stoch": slowStoch,
   "research-tva": tva,
   "research-dual-ma": dualMa,

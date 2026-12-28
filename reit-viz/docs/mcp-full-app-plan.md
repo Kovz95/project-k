@@ -546,7 +546,8 @@ Oscillators, ROC, Slow Stochastic and HARSI took hourly bars on Optimize and Eva
 page's own hourly load and its 7 bars a session; no page code changed.
 RSI Regime took H and D/H on Optimize (2026-12-28), through the page's own run; its Evaluate and Screen take neither,
 and say why. MA Slope took hourly bars on its four tools (2026-12-28), through its own loader; the first hourly
-Screen. Next: ROC's Grid Search, MA Slope's shootout, the other price series of Dual MA and TVA, Range, and PCA's run.
+Screen. ROC's Grid Search is `signal: grid` on research_optimize (2026-12-28), its per-name run moved out of the page.
+Next: MA Slope's shootout, the other price series of Dual MA and TVA, Range, and PCA's run.
 Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
 that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
 the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
@@ -1015,7 +1016,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 295: 269 covered, 0 partly, 5 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 295: 270 covered, 0 partly, 4 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1290,7 +1291,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 |  | Hourly bars (a single name's 60-minute bars from the price store, on the price) on Optimize and Evaluate; the Screen and the saved screen take none, as no nightly screen runs them (the page's Alert me refuses an hourly run) | ✅ `research_optimize`, `research_evaluate` |
-|  | The Grid Search | ☐ B5 |
+|  | The Grid Search, every signal type at once over a grid size, as `signal: grid` (lib/rocEngine runRocGridItem, the page's per-name run, moved out as it stood) | ✅ `research_optimize` |
 | **Reversion Scanner** `/scanner` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`signal-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
