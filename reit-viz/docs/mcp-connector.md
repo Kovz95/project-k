@@ -486,7 +486,7 @@ With `viz:write`:
   - The answer is a name's long and short ranges (two or three indicators' buckets), strongest first, each with the
     bars in it, its mean and median return, the lift over every bar's mean, when the name was last in it and whether
     it is in it now. With walk-forward each range is read again on the bars it wasn't found on (`unseen`).
-  - No date range and no target. The indicators are the six the page opens with; others are for B5.
+  - No date range and no target. The indicators are the six the page opens with unless others are asked (below).
   - `last_in_it` is the last bar in the range that already has an outcome, so it can be months old while
     `in_it_now` is true: the tool's text says so.
   - **Its other modes** (2026-12-28, B5). The page's Pair, Pair Combo, Pool and Basket runs were inline too: they are
@@ -503,6 +503,15 @@ With `viz:write`:
     - A metric or another price series (the page's Input Series) on a name and a pool of names, on Optimize and on the
       Screen and its saved screen (the page's Alert me is its Pool's). The page's restore read only the close and a
       metric back, so a workspace or a saved screen on hl2 reopened on the close: it reads the price series too now.
+  - **Its other indicators** (2026-12-28, B5). `indicators` on Optimize, the Screen and its saved screen: a list of
+    up to 12, each a kind from the page's Add menu (`INDICATOR_KINDS`, moved to `rangeDefaults.ts`, which
+    `rangeEngine` re-exports) with the editor's fields for it (periods, averages, the slope's lookback, HARSI's eight,
+    and the timeframe), each left out at the page's default. `rangeIndicatorsOf` makes the page's own Indicator
+    objects: its Add menu's `createIndicator` with the fields set, labelled as its Save labels one, under fixed ids
+    (`open-1`, …), so the same ask is the same spec. The six it opens with, however written, leave the spec as it was.
+    A field a kind doesn't read and fewer indicators than `combo_size` are refused (the latter in the page's words);
+    an average's own options (T3's, ALMA's, FRAMA's, LSMA's) stay at the page's defaults. A saved screen reopens with
+    the indicators asked, all selected. No page code changed.
 - **Pair Optimizer** (2026-12-26) is the fourteenth page, and the first whose rows are pairs. Its analysis of one
   pair was inline in the page: it is `runPairAnalysis` in `client/src/lib/pairOptEngine.ts` (only its exits changed:
   the page hands it its saved lists and its worker pool's sweep), and the scan's pair list is `scanPairsOf` there.

@@ -998,12 +998,13 @@ const valattrEvaluate: ResearchRun = async (spec) => {
 // - a pair each (its Pair, rangePairRun: the ratio of the legs' prices), or the pairs as one pool (its Pair Combo,
 //   rangePairComboItems);
 // - the names as one basket (its Basket › combined, rangeBasketRun).
-// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators). The input is the close unless a
+// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators), or those asked (`activeIndicators`,
+// the page's own Indicator objects: lib/rangeDefaults rangeIndicatorsOf). The input is the close unless a
 // metric or another price series is asked (the page's Input Series), which a name and a pool of names read.
 const range: ResearchRun = async (spec) => {
   const [eng, search, input, ds] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch"), import("@/lib/inputSeriesSelector"), import("@/lib/dataService")]);
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
-  const activeIndicators = eng.defaultIndicators();
+  const activeIndicators: any[] = spec.activeIndicators ?? eng.defaultIndicators();
   const inputSelection = spec.inputSelection ?? input.DEFAULT_INPUT_SELECTION;
   const settings = { ...spec.settings, inputSelection, activeIndicators };
   const list = spec.list as any[];

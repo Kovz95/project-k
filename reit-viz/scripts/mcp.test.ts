@@ -7865,7 +7865,7 @@ test("research_optimize, Range: the page's own single-run settings, its long and
   for (const [bad, why] of [
     [{ period: "5y" }, /range takes no period: the page has no date range/], [{ target_return_pct: 5 }, /range takes no target return: a range's return at the horizon/],
     [{ bins: 7 }, /range's settings: bins: one of 3, 4, 5, 10/], [{ combo_size: 4 }, /range's settings: combo_size: one of 2, 3/], [{ horizon_bars: 30 }, /range's settings: horizon_bars: one of 5, 10, 21, 42, 63, 126/],
-    [{ min_hits: 2 }, /range's settings: min_hits: /], [{ indicators: "rsi" }, /range's settings: no setting "indicators"/],
+    [{ min_hits: 2 }, /range's settings: min_hits: /], [{ indicators: "rsi" }, /range's settings: indicators: Expected array, received string/],
   ] as const) assert.match((await call({ tickers: ["AAA"], ...bad })).error!, why);
   assert.equal(site.tryPosts.length, before, "nothing reached the worker");
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
@@ -8460,8 +8460,9 @@ test("research_screen, MA Cross, Gap Fill, Fibonacci and MA Slope: each page's o
   // What MA Cross's four tools share loads the page's defaults module and nothing else of the client.
   assert.deepEqual([...fs.readFileSync("server/mcp/maCrossSettings.ts", "utf8").matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["zod", "@/lib/maCrossDefaults", "./researchInput"]);
   // The input series and the projected bars are one module for every page's entries, on the pages' own opening input.
-  assert.deepEqual([...fs.readFileSync("server/mcp/researchInput.ts", "utf8").matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["zod", "@/lib/optimizerInputDefaults", "@shared/metricChange"]);
-  assert.deepEqual(impureDefaults(["optimizerInputDefaults"]), [], "the input the optimizers open on loads types only");
+  // Range's indicators are its defaults module's (the page's Add menu and editor).
+  assert.deepEqual([...fs.readFileSync("server/mcp/researchInput.ts", "utf8").matchAll(/from "([^"]+)"/g)].map((m) => m[1]), ["zod", "@/lib/optimizerInputDefaults", "@shared/metricChange", "@/lib/rangeDefaults"]);
+  assert.deepEqual(impureDefaults(["optimizerInputDefaults", "rangeDefaults"]), [], "the input the optimizers open on, and Range's indicators, load types only");
   // A metric as the input series: the page's Input Series in the run's state, and the spec's own `metric`, as "Alert me" saves them.
   const onYield = (await call("macross", { signal: "price_cross", length: 20, metric: "Dividend Yield" })).data;
   assert.deepEqual([last().spec.metric, last().spec.settings.inputSelection, last().spec.screen, onYield.asked.metric, onYield.configuration], ["Dividend Yield", { kind: "workbook", metric: "Dividend Yield" }, { label: "Price × SMA 20", side: "long", signalType: "price_cross" }, "Dividend Yield", "Price × SMA 20 [long]"]);
@@ -8680,7 +8681,7 @@ test("research_screen, Range: the page's own saved spec for the pool search aske
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "range" } })) as { content: { text: string }[] }).content[0].text).screen;
   assert.deepEqual([pg.run_with, pg.every_run.fired, pg.every_run.period, pg.every_run.frequencies, Object.keys(pg.settings), pg.settings.bins.default, pg.settings.min_lift_pct.default],
     ["research_screen", "none: it lists the names whose newest bar sits in one of the top 25 long or short bands", "none: the page has no date range: it reads every bar each name has", ["daily", "weekly", "monthly"],
-      ["combo_size", "bins", "horizon_bars", "min_hits", "min_lift_pct", "metric", "price_series"], 5, 1.5]);
+      ["combo_size", "bins", "horizon_bars", "min_hits", "min_lift_pct", "indicators", "metric", "price_series"], 5, 1.5]);
   await c.close();
 });
 
@@ -12648,7 +12649,7 @@ test("research_optimize and research_screen, Range: pools, pairs and the basket,
     assert.deepEqual(last().spec.inputSelection, { kind: "workbook", metric: "P/FFO LTM" });
     const hl = (await run("research_optimize", { tickers: ["AAA", "BBB"], price_series: "hl2", pool: true, fresh: true })).data;
     assert.deepEqual([last().spec.inputSelection, hl.asked.price_series, hl.asked.pool], [{ kind: "ohlcv", series: "hl2" }, "hl2", true]);
-    assert.match(hl.price_series_note, /^hl2 is \(high \+ low\) \/ 2 of each bar, adjusted for dividends, read in place of the close: the page reads the six indicators and what followed \(a range's return\) on it$/);
+    assert.match(hl.price_series_note, /^hl2 is \(high \+ low\) \/ 2 of each bar, adjusted for dividends, read in place of the close: the page reads the indicators and what followed \(a range's return\) on it$/);
     // What the page doesn't do together is refused before anything runs.
     const before = site.tryPosts.length;
     for (const [args, why] of [
@@ -12661,7 +12662,7 @@ test("research_optimize and research_screen, Range: pools, pairs and the basket,
       [{ tickers: ["AAA", "BBB"], as_basket: true, price_series: "log" }, /^range: a basket runs on the closes: no price series with it/],
       [{ tickers: ["AAA"], metric: "P/FFO LTM", price_series: "hl2" }, /^range's settings: a metric or a price series, not both/],
       [{ tickers: ["AAA"], price_series: "typical" }, /range's settings: price_series: /],
-      [{ tickers: ["AAA"], indicators: "rsi" }, /range's settings: no setting "indicators"/],
+      [{ tickers: ["AAA"], indicators: "rsi" }, /range's settings: indicators: /],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, before, "nothing reached the worker");
 
@@ -12682,7 +12683,99 @@ test("research_optimize and research_screen, Range: pools, pairs and the basket,
   // research_pages: the new settings with their defaults, and what is still the page's alone.
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "range" } })) as { content: { text: string }[] }).content[0].text);
   assert.deepEqual([pg.optimize.settings.pool.default, pg.optimize.settings.metric.default, pg.optimize.settings.price_series.default, pg.optimize.not_offered, pg.screen.not_offered],
-    [false, "close", "close", "other indicators than the six the page opens with: the page itself runs those",
-      "other indicators than the six the page opens with: the page itself runs those. Its Alert me is its Pool's and its Basket stock by stock's, so there is no walk-forward split, no pair and no combined basket"]);
+    [false, "close", "close", "an average's own options (T3's factor and source, ALMA's offset and sigma, FRAMA's FC and SC, LSMA's offset), which stay at the page's defaults: the page itself sets those",
+      "an average's own options (T3's factor and source, ALMA's offset and sigma, FRAMA's FC and SC, LSMA's offset), which stay at the page's defaults: the page itself sets those. Its Alert me is its Pool's and its Basket stock by stock's, so there is no walk-forward split, no pair and no combined basket"]);
+  await c.close();
+});
+
+import { INDICATOR_KINDS as RANGE_KINDS, RANGE_OPENING_TOOL_INDICATORS, createIndicator as rangeCreateIndicator, rangeIndicatorsOf, rangeOpeningIndicators as rangeOpening, rangeScreenLabel as rangeLabel } from "@/lib/rangeDefaults";
+
+test("research_optimize and research_screen, Range on other indicators: the page's own Indicator objects, from its Add menu and editor", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (tool: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: tool, arguments: tool === "research_optimize" ? optimizeArgs("range", args) : { page: "range", ...args } }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  const asked = [
+    { kind: "rsi", period: 7 },
+    { kind: "harsi_stoch_k", rsi_length: 10, stoch_fit: 60, timeframe: "weekly" },
+    { kind: "ma_spread", fast_ma_type: "HMA", fast_period: 10, slow_ma_type: "KAMA", slow_period: 40 },
+  ];
+  const built = rangeIndicatorsOf(asked as never);
+  // The spec travels to the worker as JSON, which leaves out a field the page sets to undefined.
+  const sent = JSON.parse(JSON.stringify(built));
+  try {
+    site.tryOutcome = { ok: true, ms: 1, data: { asked: 1, rows: [] } };
+    // The six it opens with, by default or written out (each field left out at the page's default where it is one):
+    // the spec carries no indicators, and the worker reads the page's defaultIndicators as before.
+    const plain = (await run("research_optimize", { tickers: ["AAA"], fresh: true })).data;
+    assert.deepEqual(["activeIndicators" in last().spec, "indicators" in plain.asked], [false, false]);
+    await run("research_optimize", { tickers: ["AAA"], fresh: true, indicators: [{ kind: "rsi" }, { kind: "roc", period: 20 }, { kind: "stoch_k" }, { kind: "ma_slope", timeframe: "run" }, { kind: "price_vs_ma", period: 200 },
+      { kind: "ma_spread", fast_ma_type: "SMA", fast_period: 50, slow_ma_type: "SMA", slow_period: 200 }] });
+    assert.equal("activeIndicators" in last().spec, false, "the six it opens with, written out");
+
+    // Others: the page's own objects, made as its Add menu makes one (createIndicator) with the editor's fields set,
+    // labelled as its Save labels one; fixed ids, so the same ask is the same spec.
+    const r = (await run("research_optimize", { tickers: ["AAA"], indicators: asked, combo_size: 3, fresh: true })).data;
+    assert.deepEqual(last().spec.activeIndicators, sent);
+    assert.deepEqual(built.map((i) => [i.id, i.kind, i.label, i.fmt]), [["open-1", "rsi", "RSI(7)", "num0"], ["open-2", "harsi_stoch_k", "HARSI stoch_k (rsi 10, stoch 14) [W]", "num0"], ["open-3", "ma_spread", "HMA(10) / KAMA(40) spread", "pct"]]);
+    const strip = ({ id: _id, ...rest }: { id: string }) => rest;
+    assert.deepEqual(built.map(strip), [
+      rangeCreateIndicator("rsi", { period: 7 }),
+      rangeCreateIndicator("harsi_stoch_k", { harsi: { rsiLength: 10, stochFit: 60 }, timeframe: "weekly" }),
+      rangeCreateIndicator("ma_spread", { fastMaType: "HMA", fastPeriod: 10, slowMaType: "KAMA", slowPeriod: 40 }),
+    ].map(strip), "the page's Add menu with the editor's fields");
+    assert.deepEqual([built[1].harsi!.rsiLength, built[1].harsi!.stochLength, built[1].harsi!.stochFit, built[1].harsi!.candleLength], [10, 14, 60, 14], "a HARSI field left out is the page's default");
+    assert.deepEqual([r.asked.indicators, r.asked.combo_size, last().spec.settings.comboSize], [built.map((i) => i.label), 3, 3]);
+    assert.deepEqual(rangeIndicatorsOf(RANGE_OPENING_TOOL_INDICATORS).map(strip).map((i) => JSON.stringify(i, Object.keys(i).sort())), rangeOpening().map(strip).map((i) => JSON.stringify(i, Object.keys(i).sort())), "the default is the six it opens with");
+    // On a pool, a pair and the basket too: the indicators are the run's, whatever it is run on.
+    await run("research_optimize", { tickers: ["AAA", "BBB"], pool: true, indicators: asked, fresh: true });
+    assert.deepEqual([last().spec.pool, last().spec.activeIndicators], [true, sent]);
+
+    // What the page wouldn't run is refused before anything runs.
+    const before = site.tryPosts.length;
+    for (const [args, why] of [
+      [{ indicators: [{ kind: "rsi" }] }, /^range's settings: Select at least 2 indicators\. \(combo_size 2 makes each range of that many\)$/],
+      [{ indicators: [{ kind: "rsi" }, { kind: "roc" }], combo_size: 3 }, /^range's settings: Select at least 3 indicators\./],
+      [{ indicators: [{ kind: "rsi", ma_type: "EMA" }, { kind: "roc" }] }, /^range's settings: indicator 1 \(rsi\) doesn't read ma_type: it reads period, timeframe$/],
+      [{ indicators: [{ kind: "rsi" }, { kind: "harsi_rsi", period: 9 }] }, /^range's settings: indicator 2 \(harsi_rsi\) doesn't read period: it reads candle_length, candle_smoothing, rsi_length, rsi_smoothed, stoch_length, smooth_k, smooth_d, stoch_fit, timeframe$/],
+      [{ indicators: [{ kind: "macd" }, { kind: "roc" }] }, /^range's settings: indicators\.0\.kind: /],
+      [{ indicators: [{ kind: "rsi", period: 1 }, { kind: "roc" }] }, /^range's settings: indicators\.0\.period: /],
+      [{ indicators: [{ kind: "ma_slope", ma_type: "VWMA" }, { kind: "roc" }] }, /^range's settings: indicators\.0\.ma_type: /],
+      [{ indicators: [{ kind: "rsi", lookback: 3 }, { kind: "roc" }] }, /^range's settings: indicators\.0: no field "lookback"\. Its settings are /],
+      [{ indicators: [{ kind: "rsi" }, { kind: "roc", timeframe: "hourly" }] }, /^range's settings: indicators\.1\.timeframe: /],
+      [{ indicators: [] }, /^range's settings: indicators: /],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", { tickers: ["AAA"], ...args })).error ?? "", why, JSON.stringify(args));
+    assert.match((await run("research_optimize", { tickers: ["AAA"], indicators: new Array(13).fill({ kind: "rsi" }) })).error ?? "", /12/);
+    assert.equal(site.tryPosts.length, before, "nothing reached the worker");
+
+    // The Screen and its saved screen: the page's Alert me with these indicators, and the state its restore reads.
+    site.tryOutcome = { ok: true, ms: 1, hits: [] };
+    const s = (await run("research_screen", { tickers: ["AAA", "BBB"], settings: { indicators: asked, combo_size: 3 }, fresh: true })).data;
+    assert.deepEqual([last().screenId, last().spec.activeIndicators, last().spec.payload.features, last().spec.payload.comboSize, s.asked.indicators], ["range-bands", sent, sent, 3, built.map((i) => i.label)]);
+    await run("research_screen", { tickers: ["AAA", "BBB"], fresh: true });
+    assert.deepEqual(last().spec.activeIndicators, JSON.parse(JSON.stringify(rangeOpening())), "the six it opens with, as before");
+    assert.match((await run("research_screen", { tickers: ["AAA", "BBB"], settings: { indicators: [{ kind: "rsi" }] } })).error ?? "", /Select at least 2 indicators\./);
+    const scr = SCREENS.find((x) => x.key === "range")!;
+    const ask = scr.settings.parse({ indicators: asked, combo_size: 3 }) as never;
+    const ro = scr.reopen!(ask) as { indicators: unknown; selectedIds: string[]; comboSize: number };
+    assert.deepEqual([ro.indicators, ro.selectedIds, ro.comboSize], [built, ["open-1", "open-2", "open-3"], 3]);
+    assert.deepEqual([(scr.label as (s: never) => string)(ask), (scr.label as (s: never) => string)(scr.settings.parse({}) as never)], [rangeLabel(built, 21), rangeLabel(rangeOpening(), 21)]);
+  } finally { site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
+
+  // research_pages: the setting, its default and each field by what it takes.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "range" } })) as { content: { text: string }[] }).content[0].text);
+  for (const v of [pg.optimize, pg.screen]) {
+    const ind = v.settings.indicators;
+    assert.deepEqual([ind.type, ind.default, ind.each.kind.choices, ind.each.ma_type.choices.length, ind.each.timeframe.choices], ["a list of objects", RANGE_OPENING_TOOL_INDICATORS, RANGE_KINDS.map((k) => k.kind), 12, ["run", "weekly", "monthly"]]);
+    assert.match(ind.what, /^the indicators the ranges are made of, the page's Indicators panel: a list of 1 to 12 objects/);
+  }
+  assert.match(pg.optimize.sweeps, /The indicators \(`indicators`, by default the six the page opens with: RSI 14/);
   await c.close();
 });
