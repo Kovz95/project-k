@@ -6,7 +6,7 @@ import { deserializeClassFilters, serializeClassFilters } from "@/lib/classFilte
 import { ALL_CLASS_KEYS, type ClassKey } from "@/lib/classTaxonomy";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
 import type { SavedScope } from "@/lib/scopeResolve";
-import { setTileOverride, summarizeIndicators, wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
+import { setTileOverride, summarizeIndicators, swapSlots, wallHasSlots, wallPageCount, wallPageTickers, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
 import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import type { Wall } from "@/lib/walls";
 import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
@@ -227,6 +227,17 @@ export function wallTools(k: Kit): void {
     };
   }), true);
   editWallTool(k);
+  arrangeWallTool(k);
+}
+
+/** A stored wall by its id, else its exact name (case aside): the Walls page lists them by name. */
+export function wallNamed(walls: Wall[], ask: string): Wall {
+  const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const byId = walls.find((w) => w.id === ask.trim());
+  const named = byId ? [byId] : walls.filter((w) => same(w.name, ask));
+  if (!named.length) throw new Error(`no wall is called "${ask}": delete_saved (kind wall) lists them`);
+  if (named.length > 1) throw new Error(`${named.length} walls are called "${ask}" (ids ${named.map((w) => w.id).join(", ")}): give the id`);
+  return named[0];
 }
 
 /** The sort menu's choices (pages/Walls WallCard). */
@@ -261,11 +272,7 @@ export function editWallTool(k: Kit): void {
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false, title: "Change a chart wall" },
   }, (async (a: { wall: string; name?: string; metric?: string; overlay_close?: boolean; sync_axis?: boolean; crosshair?: "window" | "all" | "off"; layout?: GridLayout; per_page?: number; sort?: (typeof WALL_SORTS)[number]; sort_metric?: string; clear_arrangement: boolean; tile_series?: { ticker: string; metric: string }[]; clear_tiles?: string[] }) => {
     const walls = await storedWalls(api, need);
-    const byId = walls.find((w) => w.id === a.wall.trim());
-    const named = byId ? [byId] : walls.filter((w) => same(w.name, a.wall));
-    if (!named.length) throw new Error(`no wall is called "${a.wall}": delete_saved (kind wall) lists them`);
-    if (named.length > 1) throw new Error(`${named.length} walls are called "${a.wall}" (ids ${named.map((w) => w.id).join(", ")}): give the id`);
-    const was = named[0];
+    const was = wallNamed(walls, a.wall);
     let w = was;
     if (a.name !== undefined) {
       const name = a.name.trim();
@@ -351,6 +358,81 @@ export function editWallTool(k: Kit): void {
     return {
       changed: true, id: stamped.id, was: wallSettings(was), now: wallSettings(stamped), ...(cleared ? { arrangement_cleared: true } : {}),
       ...(Object.keys(tilesCleared).length ? { tiles_cleared: tilesCleared } : {}),
+      ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : {}),
+    };
+  }), true);
+}
+
+/** arrange_wall: the Walls card's Arrange grid (pages/Walls WallCard). A move is the grid's drag of a tile onto a slot
+ *  (lib/wallCardEdits swapSlots: the two swap, an empty slot takes it), on the pages the grid shows: the page's order
+ *  (lib/walls useWallTickers, read in the screens' worker: research-wall-order) laid out by wallPageTickers. `reset`
+ *  is the grid's "Reset to automatic" (the slots dropped), saved as the card saves. */
+export function arrangeWallTool(k: Kit): void {
+  const { tool, d, api, need } = k;
+  const { tryRun } = tryKit(k);
+  tool("arrange_wall", {
+    title: "Arrange a chart wall by hand",
+    description: "Arrange a wall's tiles by hand on Chart Walls, as its card's Arrange grid does. Each of `moves` drags a tile (`ticker`; on a pairs wall A/B) onto a slot (`page` and `slot`, from 1, slots read across each row of the page): the two swap, and an empty slot takes it. The pages are the wall's as the page orders them (its names, sort and tiles a page, read on the site as it stands now), and there is no page past the last, as in the grid. Arranged, every page keeps its slots until a change to the wall's names, layout, tiles a page or sort lays them out again (edit_wall asks first). `reset` is the grid's Reset to automatic: the arrangement made by hand is dropped. `wall` is its id or exact name (delete_saved, kind wall, lists them). It answers each page it touched, before and after.",
+    inputSchema: {
+      wall: z.string().min(1).max(120),
+      moves: z.array(z.object({ ticker: z.string().min(1).max(40), page: z.number().int().min(1), slot: z.number().int().min(1) }).strict()).min(1).max(50).optional(),
+      reset: z.boolean().default(false),
+    },
+    // Destructive: a reset drops an arrangement made by hand, and a move lays a page out again.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false, title: "Arrange a chart wall by hand" },
+  }, (async (a: { wall: string; moves?: { ticker: string; page: number; slot: number }[]; reset: boolean }, ctx: Ctx) => {
+    if (!a.moves === !a.reset) throw new Error("give moves (tiles onto slots) or reset (back to automatic), one of the two");
+    const walls = await storedWalls(api, need);
+    const was = wallNamed(walls, a.wall);
+    let w = was;
+    let pages: Record<string, unknown>[] = [];
+    if (a.reset) {
+      if (!wallHasSlots(was)) return { changed: false, id: was.id, note: "the wall isn't arranged by hand: nothing written" };
+      w = wallPatched(was, { slots: undefined });
+    } else {
+      const run = await tryRun("research-wall-order", { wall: was }, true, ctx);
+      if (run.status === "running") return { changed: false, running: true, note: "the site is busy with another run: call arrange_wall again with the same arguments" };
+      const tickers = ((run.data as { tickers?: string[] } | undefined)?.tickers ?? []) as string[];
+      const size = wallPageSize(was);
+      // The grid's cells (WallCard): each page's tiles padded to the page's slots, empty ones null.
+      const grid = (x: Wall) => Array.from({ length: wallPageCount(x, tickers) }, (_, p) => {
+        const row = wallPageTickers(x, tickers, p);
+        return Array.from({ length: size }, (_, i) => row[i] ?? null);
+      });
+      const before = grid(was);
+      const touched = new Set<number>();
+      for (const m of a.moves!) {
+        const tk = m.ticker.trim().toUpperCase();
+        const g = grid(w);
+        const p0 = g.findIndex((row) => row.includes(tk));
+        if (p0 < 0) {
+          throw new Error(tickers.includes(tk)
+            ? `${tk} has no slot in the wall's arrangement (it joined the wall after the arrangement was made, and the grid doesn't show it): reset it first`
+            : `${tk} is no tile of this wall${w.source.kind === "pairs" ? " (a pairs wall's tiles are A/B)" : ""}`);
+        }
+        if (m.page > g.length) throw new Error(`page ${m.page}: the wall has ${g.length} page${g.length === 1 ? "" : "s"}`);
+        if (m.slot > size) throw new Error(`slot ${m.slot}: a page has ${size} slots`);
+        const from = { page: p0, idx: g[p0].indexOf(tk) }, to = { page: m.page - 1, idx: m.slot - 1 };
+        // The grid's drop: a tile dropped on its own slot changes nothing.
+        if (from.page === to.page && from.idx === to.idx) continue;
+        w = swapSlots(w, tickers, from, to);
+        touched.add(from.page).add(to.page);
+      }
+      if (w === was) return { changed: false, id: was.id, note: "every tile given is on that slot already: nothing written" };
+      const after = grid(w);
+      pages = [...touched].sort((x, y) => x - y).map((p) => ({ page: p + 1, before: before[p], after: after[p] }));
+    }
+    // Saved onto the walls as they stand now, unless this wall changed while its order was read (its stamps aside: the
+    // page's first-run seed is stamped as it is read).
+    const bare = (x: Wall) => JSON.stringify({ ...x, createdAt: 0, updatedAt: 0 });
+    const nowWalls = await storedWalls(api, need);
+    const cur = nowWalls.find((x) => x.id === was.id);
+    if (!cur || bare(cur) !== bare(was)) throw new Error("the wall changed on the site while its order was read: call again");
+    const mode = String(need(await api.get("/api/data-mode"), "the site's data source")?.active ?? "bloomberg");
+    const { next, stamped } = withUpsertedWall(nowWalls, w, Date.now(), mode);
+    need(await api.post(wallsPrefPath, { value: { walls: next } }), "saving the wall");
+    return {
+      changed: true, id: stamped.id, ...(a.reset ? { arrangement_cleared: true } : { pages, arranged_by_hand: true }),
       ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : {}),
     };
   }), true);

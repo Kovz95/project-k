@@ -458,6 +458,39 @@ const dailyGroupRun: ResearchRun = async (spec) => {
 // reclassified workbook and the Global rows still listed), its members from the saved group (savedScopeFields, from
 // blank, applyScope), and the legs it stores (lib/walls wallGroupPairLegs), whose pairs are the tiles. Nothing is saved.
 // spec: { wall: a Wall, levels?: string[], geo?: boolean }.
+// The order a wall's tiles take on the Walls page (lib/walls useWallTickers), which its Arrange grid lays on pages: the
+// tiles as the page resolves them, with the page's baskets where the wall reads one (the saved lists, then the auto
+// baskets, built here as the browser builds them), sorted as the page sorts (a metric sort on lib/wallData's latest
+// values).
+const wallOrder: ResearchRun = async (spec) => {
+  const [W, DS, RO, EX, WD] = await Promise.all([
+    import("@/lib/walls"), import("@/lib/dataService"), import("@/lib/reclassificationOverrides"), import("@/lib/excludedTickers"),
+    import("@/lib/wallData"),
+  ]);
+  const wall = spec.wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const rawMetas = (await DS.getTickersRaw()) as any[];
+  await RO.whenOverridesHydrated();
+  const overrides = RO.loadOverrides();
+  const metas = W.wallMetas(rawMetas, overrides);
+  const needsGlobal = W.wallNeedsGlobal(wall);
+  const globalRows = W.wallGlobalRows(needsGlobal ? await W.wallGlobalRecords() : [], rawMetas, overrides);
+  const [excluded, excludedGlobal] = await Promise.all([EX.loadExcludedTickers("workbook"), EX.loadExcludedTickers("global")]);
+  // Only a basket's wall and a basket's pairs read the baskets.
+  let baskets: import("@/lib/useBaskets").Basket[] = [];
+  if (wall.source.kind === "basket" || (wall.source.kind === "pairs" && wall.source.basketId)) {
+    const [UB, AB] = await Promise.all([import("@/lib/useBaskets"), import("@/lib/autoBaskets")]);
+    const saved = await UB.loadSavedBaskets();
+    await DS.getTickers(); // waits for the reclassifications' first load (lib/reclassificationOverrides)
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+    baskets = [...saved, ...AB.getAutoBaskets()];
+  }
+  const raw = W.resolveWallTickers(wall, baskets, metas, W.wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
+  const metric = W.wallSortMetricOf(wall);
+  return { tickers: W.orderedWallTickers(wall, raw, baskets, metric ? await WD.fetchLatestValues(metric) : undefined) };
+};
+
 const wallTiles: ResearchRun = async (spec) => {
   const [W, DS, RO, EX, GS, CT] = await Promise.all([
     import("@/lib/walls"), import("@/lib/dataService"), import("@/lib/reclassificationOverrides"), import("@/lib/excludedTickers"),
@@ -1229,5 +1262,6 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-pca": pcaRun,
   "research-chart-state": chartState,
   "research-wall-tiles": wallTiles,
+  "research-wall-order": wallOrder,
   "research-daily-group": dailyGroupRun,
 };
