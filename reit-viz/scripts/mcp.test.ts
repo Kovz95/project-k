@@ -17,6 +17,7 @@ import { MA_CROSS_DEFAULTS, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
+import { DAILY_METHODS } from "../client/src/lib/dailyRank";
 import { NEW_PIPE, pipeJudgeSpec, withAddedStep, withStepInd, withUse } from "../client/src/lib/pairRankJudgeBuild";
 import { SCREENER_TEMPLATES, screenerPresetBody, stockScreenCondition, stockScreenIndicator, stockScreenTemplateConditions } from "../client/src/lib/stockScreenerDefaults";
 import { STARTER_JUDGES } from "../client/src/lib/pairRankPipe";
@@ -35,7 +36,9 @@ import { RANGE_DEFAULTS, rangeOpeningIndicators } from "../client/src/lib/rangeD
 import { DEFAULT_SR_CONFIG as LEVELS_SR_CONFIG } from "../client/src/lib/levelsDefaults";
 import { ATTR_PRESETS } from "../client/src/lib/attributionScreenDefaults";
 import { EVALUATE } from "../server/mcp/researchEvaluate";
-import { DEFAULT_SWEEP_SETTINGS as UNIVERSAL_SETTINGS } from "../client/src/lib/universalSweepDefaults";
+import { DEFAULT_SWEEP_SETTINGS as UNIVERSAL_SETTINGS, universalSweepSettings } from "../client/src/lib/universalSweepDefaults";
+import { SAVED_SCREENS_KEY, savedScreenOf, type SavedScreen } from "../client/src/lib/universalSavedScreens";
+import { emptyClassFilters } from "../client/src/lib/classFilterCore";
 import { PAIR_OPT_DEFAULTS } from "../client/src/lib/pairOptDefaults";
 import { ATL_DEFAULTS } from "../client/src/lib/autoTrendlineDefaults";
 import { PCA_DEFAULTS, pcaMinObsEff } from "../client/src/lib/pcaDefaults";
@@ -66,9 +69,11 @@ import { presetsWithSaved, type PagePreset } from "../client/src/lib/pagePresetL
 import { isModeScopedKey } from "../client/src/lib/dataModeBoot";
 import { TEMPLATE_PAGES } from "../server/mcp/pageTemplateKeys";
 import { MATRIX_LISTS_KEY, matrixListsWithSaved, type MatrixList } from "../client/src/lib/matrixLists";
+import { CHART_KEYS, PAIRWISE_VIEW_OPENING, PAIR_TEMPLATES_KEY, pairTemplateOf, type PairTemplate } from "../client/src/lib/corrPairTemplates";
 import { BUILT_IN_VIEW_LABELS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS, PRESET_VIEWS, chartViewToSave } from "../client/src/lib/chartViews";
 import { WALLS_PREF_KEY, seedWalls, wallFromTickers, withUpsertedWall } from "../client/src/lib/wallDefs";
-import { WALL_LAYOUTS } from "../server/mcp/wallTools";
+import { WALL_LAYOUTS, WALL_SORTS } from "../server/mcp/wallTools";
+import { setTileOverride, summarizeIndicators, swapSlots, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSorted, wallTemplatePatched } from "../client/src/lib/wallCardEdits";
 import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
 import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
@@ -259,7 +264,7 @@ const MACRO_CATALOG = [
 let server: http.Server;
 let dataDir = "";
 let clock = 1_800_000_000;
-const seriesCalls: { expression: string; n: number; last: string }[] = [];
+const seriesCalls: { expression: string; n: number; last: string; close: number[]; volume?: number[]; lack?: string }[] = [];
 const saCalls: { key: string; arg: any; args: any[] }[] = [];
 /** What the stand-in site holds and the tools that change something write to. */
 /** The import lines of the defaults modules given, and of the defaults modules those load, that load anything else:
@@ -400,7 +405,7 @@ const tryRuns = new TryRuns<unknown>(async (job) => {
   if (site.tryGate) await site.tryGate;
   // A chart's state is built by the worker's own run (server/alerts/research.ts), as on the site.
   const j = job as { screenId?: string; spec?: unknown };
-  if (j.screenId === "research-chart-state") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
+  if (j.screenId === "research-chart-state" || j.screenId === "research-wall-indicators") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
   if (j.screenId && site.tryData[j.screenId] !== undefined) return { ok: true, ms: 2000, data: site.tryData[j.screenId] };
   return site.tryOutcome;
 });
@@ -460,7 +465,7 @@ function mountSite(app: express.Express) {
   app.get("/api/abs-direction", (_req, res) => void res.json({ computedAt: "2026-12-23T22:40:00Z", rows: { AAA: [3, "++0+-", 12, "2026-12-23", 1] } }));
   app.get("/api/abs-direction/symbols", (req, res) => void res.json({ rows: String(req.query.s).includes("OFF") ? { OFF: [-5, "-----", 1, "2026-12-23", 0] } : {} }));
   app.get("/api/daily-ranks", (_req, res) => void res.json({ setups: [{
-    id: 1, name: "Office", list: ["AAA", "BBB"], spec: { groupLabel: "Office REITs", judging: { label: "Trend" }, within: null }, enabled: true,
+    id: 1, name: "Office", list: ["AAA", "BBB"], spec: { group: { kind: "workbook" }, groupLabel: "Office REITs", judging: { id: "trend", label: "Trend" }, within: null }, enabled: true,
     date: "2026-12-23", lists: 40, live: 12, last: { at: "2026-12-23T23:06:00Z", ok: true, status: "ranked 3", ms: 900 },
   }], big: "x".repeat(10) }));
   app.get("/api/daily-ranks/setups/:id/latest", (req, res) => (req.params.id !== "1" ? void res.status(404).json({ error: "unknown setup" }) : void res.json({
@@ -1149,7 +1154,9 @@ function mountSite(app: express.Express) {
         keys: [{ key: "div_yield", label: "Dividend Yield", kind: "over_close", names: 3 }, { key: "p_ffo_fy1", label: "P/FFO (FY1)", kind: "per_close", names: 1 }],
       }),
       "universe-actions.matchUniverse": () => ({ matched: (a as string[]).filter((t) => t !== "OFF").map((t) => ({ ticker: t, symbol: t === "AAA" ? "AAA.X" : t })), unmatched: (a as string[]).filter((t) => t === "OFF").map((t) => ({ ticker: t, tried: t })) }),
-      "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" } : {
+      "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" }
+        : (a.conditions as string[]).some((c) => c.startsWith("nope(")) ? { error: "condition 1: unknown indicator nope" }
+        : a.ticker === "FLAT0" ? { bars: [], series: [], scanStart: 0, conditions: [] } : {
         bars: Array.from({ length: 300 }, (_, i) => ({ time: new Date(Date.UTC(2025, 0, 1) + i * 86_400_000).toISOString(), open: 1, high: 1, low: 1, close: 1 + i / 100, volume: 0 })),
         series: [], scanStart: 0,
         // As the engine's trace: a reading for each indicator a test names, none for a price column or a number.
@@ -1426,9 +1433,13 @@ before(async () => {
       today: () => "2026-12-24",
       pause: async () => { if (site.lookHold) await site.lookHold; },
       // A stand-in for the engine: the close plus the number in the call, and a refusal the engine would give.
-      series: async (expression, bars) => {
-        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1] });
+      series: async (expression, bars, lack) => {
+        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1], close: [...bars.close], ...(bars.volume ? { volume: [...bars.volume] } : {}), ...(lack ? { lack } : {}) });
         if (/^nope\(/.test(expression)) throw new Error("unknown function nope");
+        // A line's closes standing in (the Alert indicator's "candles" lack): what reads highs, lows or volume is refused.
+        if (lack === "candles" && /^(atr|supertrend|vwap|mfi)\(/.test(expression)) throw new Error("it reads highs, lows, opens or volume, and this line has only closes");
+        // A value the engine can't give on one line and can on another: a z-score of a line that never moves.
+        if (/^zscore\(/.test(expression) && bars.close.every((c) => c === bars.close[0])) throw new Error("a line that never moves has no z-score");
         if (/volume/.test(expression) && !bars.volume) throw new Error("these bars have no volume");
         const k = Number(/\((\d+)/.exec(expression)?.[1] ?? 0);
         return bars.close.map((c) => c + k);
@@ -1658,7 +1669,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
     "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
     "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
-    "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
+    "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "scan_view_link", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
     "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
@@ -2952,10 +2963,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "arrange_wall", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column", "set_wall_indicators"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a Pullback in trend setup or a list of series on Correlation's Matrix tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list or a group \(or its settings changed, its tiles arranged by hand, the indicators its tiles draw set, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2965,7 +2976,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pullback_setup", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["arrange_wall", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "edit_wall", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column", "set_wall_indicators"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3197,19 +3208,37 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match((await run("save_list", { action: "rename", name: "nope", new_name: "x" })).error!, /no list named "nope"/);
 
   // ── save_daily_ranks_list: the spec the page's editor sends; a change of name alone sends none ──
+  // The group's members, as the nightly job's resolver reads them (research-daily-group, run for real in page-runs).
+  const member = (t: string, inWorkbook = true, sub = "Office REITs") => ({ t, name: t, inWorkbook, levels: { sector: "Real Estate", subindustry: sub } });
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("OFF1", false)] };
   site.runs.length = 0;
+  site.tryPosts.length = 0;
   const dr = (await run("save_daily_ranks_list", { name: "Watch ranked", group: "basket:watchlist", judging: "cheap", within: "subindustry", average_days: 1 })).data;
   assert.deepEqual(site.runs[0], { path: "/api/daily-ranks/setups", body: { name: "Watch ranked", spec: { group: { kind: "basket", id: watch.id }, groupLabel: "Watchlist", judging: { id: "cheap" }, within: "subindustry", smooth: 1 } } });
-  assert.deepEqual(dr, { saved: true, id: 2, name: "Watch ranked", on: true, group: "Watchlist", judging: "Cheaper outright", within: "subindustry", average_days: 1, ranking: "started now; daily_ranks reads it in a few minutes", running_now: 2 });
+  assert.deepEqual(site.tryPosts, [{ screenId: "research-daily-group", spec: { group: { kind: "basket", id: watch.id }, levels: [], geo: false }, fresh: true }], "the group's members read before the save, as the editor's preview reads them");
+  assert.deepEqual(dr, { saved: true, id: 2, name: "Watch ranked", on: true, group: "Watchlist", judging: "Cheaper outright", within: "subindustry", average_days: 1, names: 3, pairs: 3, within_groups: 1, note: "1 outside your workbook have no multiples or estimates, so this way of judging can't rank them", ranking: "started now; daily_ranks reads it in a few minutes", running_now: 2 });
   await run("save_daily_ranks_list", { name: "Book", group: "book:long", judging: "trend" });
-  assert.deepEqual(site.runs[1].body.spec, { group: { kind: "book", side: "long" }, groupLabel: "Long/Short Book: longs", judging: { id: "trend" }, within: null, smooth: 5 });
+  assert.deepEqual(site.runs[1].body.spec, { group: { kind: "book", side: "long" }, groupLabel: "Long/Short Book · Longs", judging: { id: "trend" }, within: null, smooth: 5 }, "the editor's own name for the group");
   const off = (await run("save_daily_ranks_list", { name: "Office", list: "office", on: false })).data;
   assert.deepEqual(site.runs[2], { path: "/api/daily-ranks/setups/1", body: { name: "Office", enabled: false } }, "nothing about the ranking changes, so no spec is sent and its history goes on");
   assert.deepEqual([off.on, off.changed, "history" in off], [false, true, false]);
   const rejudged = (await run("save_daily_ranks_list", { name: "Office", list: "Office", judging: "cheap" })).data;
   assert.deepEqual(site.runs[3].body.spec.judging, { id: "cheap" });
   assert.match(rejudged.history, /a new history starts/);
-  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook" })).error!, /a new list needs its `group` and its `judging`/);
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook" })).error!, /a new list needs its `group` \(or a `built_group`\) and its `judging`/);
+  // The editor's Save is held to its preview's counts.
+  const runsBefore = site.runs.length;
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB")] };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "trend" })).error!, /the group has 2 names: a list needs at least 3, so nothing was saved/);
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("CCC", true, "Retail REITs"), member("HELD", true, "Retail REITs")] };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "trend", within: "subindustry" })).error!, /the group has 4 names, 0 of them in subindustry groups of 3 or more: a list needs at least 3/);
+  site.tryData["research-daily-group"] = { members: Array.from({ length: 1001 }, (_, i) => member(`N${i}`)) };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "trend" })).error!, /the group has 1,001 names: the limit is 1,000; narrow it or give largest \(the page's Top N\), so nothing was saved/);
+  const harsiMax = DAILY_METHODS.find((m) => m.id === "harsi")!.maxNames!;
+  site.tryData["research-daily-group"] = { members: Array.from({ length: harsiMax + 1 }, (_, i) => member(`N${i}`)) };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "harsi" })).error!, new RegExp(`the limit is ${harsiMax.toLocaleString("en-US")} for .*, which reads every pair's own chart`));
+  assert.equal(site.runs.length, runsBefore, "nothing sent for a refusal");
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("OFF1", false)] };
   assert.match((await run("save_daily_ranks_list", { name: "x", group: "basket:nope", judging: "trend" })).error!, /no saved list "nope"/);
   assert.match((await run("save_daily_ranks_list", { name: "x", group: "tickers:AAA", judging: "trend" })).error!, /group is one of: workbook, book:all/);
   assert.match((await run("save_daily_ranks_list", { name: "x", list: "nope", on: true })).error!, /no Daily Ranks list "nope"/);
@@ -3241,6 +3270,77 @@ test("the tools that change something: only with the box ticked, each as the sit
   await run("save_daily_ranks_list", { name: "By mix", group: "workbook", composite: "mix" });
   assert.deepEqual(site.runs[0].body.spec, { group: { kind: "workbook" }, groupLabel: "Whole workbook", judging: { id: "saved", label: "Mix", specs: [{ id: "mom", weight: 2, sign: -1, params: { l1: 21 } }, { id: "rsi", weight: 1, sign: 1 }], combine: { rule: "vote", minAgree: 0.5, voteTau: 0.1 }, confMin: 0.5, tau: 0.1 }, within: null, smooth: 5 },
     "the editor's judging by a composite: the list's own copy of its judges");
+  // ── save_daily_ranks_list's built_group: the editor's Build a group (the group control from blank, its serialize, then
+  // lib/dailySetupChecks builtDailyGroup), each word held to what the group's pool holds ──
+  {
+    const GS = await import("@/lib/groupScope"), CF = await import("@/lib/classFilterCore");
+    const pool = (over: Record<string, unknown> = {}) => ({
+      members: [member("AAA"), member("BBB"), member("OFF1", false)],
+      levels: [{ key: "sector", label: "Sector" }, { key: "industry", label: "Industry" }, { key: "subindustry", label: "Subindustry" }],
+      values: { sector: ["Real Estate"], subindustry: ["Office REITs", "Retail REITs"] }, nations: ["United Kingdom", "United States"], exchanges: ["LSE", "NYSE"], ...over,
+    });
+    // The editor's way, by hand: the control's blank start (initialScopeState), its source switch (which clears the
+    // levels and the geography), each pick, typed names as addManual keeps them, serialize, and the editor's group memo.
+    const editorGroup = (src: "global" | "workbook", picks: Record<string, string[]>, nations: string[], exchanges: string[], limit: number | null, manual: string[]) => {
+      let st = GS.initialScopeState();
+      if (src !== st.source) st = { ...st, source: src, filters: CF.emptyClassFilters(), nations: new Set(), exchanges: new Set() };
+      for (const [k, v] of Object.entries(picks)) st.filters = { ...st.filters, [k]: new Set(v) };
+      st.nations = new Set(nations); st.exchanges = new Set(exchanges); st.limit = limit; st.manual = new Set(manual.map((m) => m.trim().toUpperCase()));
+      const ser = { source: st.source, filters: CF.serializeClassFilters(st.filters), nations: [...st.nations], exchanges: [...st.exchanges], manual: [...st.manual], limit: st.limit };
+      const filters = Object.fromEntries(Object.entries(ser.filters as Record<string, string[]>).filter(([, v]) => v.length));
+      return { kind: "filter", source: ser.source, filters, nations: ser.nations, exchanges: ser.exchanges, manual: ser.manual, limit: ser.limit };
+    };
+    site.tryData["research-daily-group"] = pool();
+    const runsAt = site.runs.length;
+    assert.match((await run("save_daily_ranks_list", { name: "G", group: "workbook", built_group: { levels: { sector: ["Real Estate"] } }, judging: "trend" })).error!, /give group or built_group, one of the two/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: {}, judging: "trend" })).error!, /a built group needs values at a level, countries, exchanges or names: the page's Build starts empty/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { names: ["A/B"] }, judging: "trend" })).error!, /not tickers: A\/B/);
+    assert.ok((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { region: ["Europe"] } }, judging: "trend" })).error, "a level the page doesn't have");
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { economy: ["Finance"] } }, judging: "trend" })).error!, /the workbook's levels are sector \(Sector\), industry \(Industry\), subindustry \(Subindustry\): not economy/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { subindustry: ["Office"] } }, judging: "trend" })).error!, /no name in the workbook has the subindustry "Office": "Office REITs" is close/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { from: "global", countries: ["France"] }, judging: "trend" })).error!, /no name in the Global Universe has the country "France"$/);
+    site.tryData["research-daily-group"] = pool({ members: [member("AAA")] });
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { sector: ["Real Estate"] } }, judging: "trend" })).error!, /the group has 1 names: a list needs at least 3/);
+    assert.equal(site.runs.length, runsAt, "nothing sent for a refusal");
+    // Another spelling is read as the pool spells it, and the group read again with it.
+    site.tryData["research-daily-group"] = pool();
+    site.tryPosts.length = 0;
+    const b1 = (await run("save_daily_ranks_list", { name: "Office build", built_group: { from: "global", levels: { sector: ["real estate"], subindustry: ["Office REITs", "Retail REITs"] }, countries: ["united states"], largest: 50, names: [" off9 "] }, judging: "trend" })).data;
+    const g1 = editorGroup("global", { sector: ["Real Estate"], subindustry: ["Office REITs", "Retail REITs"] }, ["United States"], [], 50, ["OFF9"]);
+    assert.deepEqual(site.runs.at(-1), { path: "/api/daily-ranks/setups", body: { name: "Office build", spec: { group: g1, groupLabel: "Real Estate +3 and 1 typed", judging: { id: "trend" }, within: null, smooth: 5 } } }, "the editor's group and its name for it");
+    const posts = site.tryPosts as { screenId: string; spec: Record<string, any> }[];
+    assert.deepEqual(posts.map((x) => [x.screenId, x.spec.group.filters.sector, x.spec.group.nations, x.spec.levels, x.spec.geo]), [
+      ["research-daily-group", ["real estate"], ["united states"], ["sector", "subindustry"], true],
+      ["research-daily-group", ["Real Estate"], ["United States"], [], false],
+    ], "read once as asked, then again with the pool's spellings");
+    assert.deepEqual(posts[1].spec.group, g1);
+    assert.deepEqual([b1.saved, b1.group, b1.names, b1.pairs, "note" in b1], [true, "Real Estate +3 and 1 typed", 3, 3, false], "trend reads no multiples, so the name off the workbook is ranked");
+    // Exact words: read once. Names alone.
+    site.tryPosts.length = 0;
+    await run("save_daily_ranks_list", { name: "Typed", built_group: { names: ["aaa", "BBB", "OFF1", "OFF9"] }, judging: "cheap" });
+    assert.deepEqual([site.tryPosts.length, site.runs.at(-1)!.body.spec.group, site.runs.at(-1)!.body.spec.groupLabel], [1, editorGroup("workbook", {}, [], [], null, ["aaa", "BBB", "OFF1", "OFF9"]), "AAA, BBB +2"]);
+    // Changing a list's group to a built one.
+    site.tryPosts.length = 0;
+    const rebuiltRun = await run("save_daily_ranks_list", { name: "Office", list: "Office", built_group: { levels: { subindustry: ["Retail REITs"] } } });
+    assert.equal(rebuiltRun.error, null);
+    const rebuilt = rebuiltRun.data;
+    assert.deepEqual([site.runs.at(-1)!.path, site.runs.at(-1)!.body.spec.group, site.runs.at(-1)!.body.spec.groupLabel], ["/api/daily-ranks/setups/1", editorGroup("workbook", { subindustry: ["Retail REITs"] }, [], [], null, []), "Retail REITs"]);
+    assert.match(rebuilt.history, /a new history starts/);
+    const editor = fs.readFileSync("client/src/components/dailyRanks/SetupEditor.tsx", "utf8");
+    for (const line of [
+      "return builtDailyGroup(scope.serialize());",
+      "const groupLabel = useMemo(() => dailyGroupLabel(group, basketName, was), [group, basketName, was]);",
+      "const basketName = useMemo(() => dailyBasketNames(baskets), [baskets]);",
+      "const inGroups = useMemo(() => dailyInGroups(members, within, members.length), [within, members]);",
+      "const { n, outside, readsWorkbook, pairs, limit, tooFew, tooMany } = dailyGroupFit(members, within, judging, preview.state === \"ok\", inGroups);",
+      "const canSave = !!spec && preview.state === \"ok\" && !tooFew && !tooMany && !saving;",
+      "resolveDailyGroup(JSON.parse(key))",
+      "useEffect(() => { if (scope.start !== \"blank\") scope.setStart(\"blank\"); }, [scope.start, scope.setStart]);",
+    ]) assert.ok(editor.replace(/\r\n/g, "\n").includes(line), `the Daily Ranks editor still reads: ${line}`);
+    assert.ok(fs.readFileSync("client/src/lib/useGroupScope.ts", "utf8").includes("const s = symbol.trim().toUpperCase();"), "typed names as addManual keeps them");
+    site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("OFF1", false)] };
+  }
+
   const compsListed = (await run("delete_saved", { kind: "pair_composite" })).data;
   assert.deepEqual(compsListed.saved.map((x: Record<string, unknown>) => [x.name, x.judges, x.combine]), [["Mix", 2, "vote"], ["Fade", JUDGE_PRESETS.find((p) => p.id === "reversion")!.specs.length, "mean"]]);
   const compGone = (await run("delete_saved", { kind: "pair_composite", which: "fade" })).data;
@@ -3482,8 +3582,8 @@ test("the tools that change something: only with the box ticked, each as the sit
   }, "each indicator as Charts keeps one added by hand");
   assert.deepEqual(chart, {
     saved: true, id: 8, name: "Trend", ticker: "AAA", timeframe: "daily", panes: ["price"], on_the_price: ["Heikin-Ashi", "SMA 200", "SMA 50", "rsi 14", "SMA 40W", "Alert stoch(14, 3)"],
-    engine_lines: ["stoch(14, 3)"], open_it: "Charts, the My Charts menu: it is listed under AAA", saved_charts: 2,
-  });
+    engine_lines: ["stoch(14, 3)"], open_it: `${base}/?chart=8#/`, listed: "Charts, the My Charts menu, under AAA", saved_charts: 2,
+  }, "its link opens it (lib/chartLinks), as the My Charts menu does");
 
   // A chart of that name is kept; replace overwrites it through Charts' own update, the name as it was.
   fresh();
@@ -3497,6 +3597,44 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual(update.state.indicatorsMap, { 1: { heikinAshi: { type: "EMA", period: 5 }, vwap: true } });
   assert.deepEqual([over.replaced, over.name, over.panes, over.on_the_price, over.saved_charts], [true, "Trend", ["price", "P/FFO FY2"], ["Heikin-Ashi EMA 5", "VWAP"], 2]);
 
+  // A pair: Charts' pair target "A/B" (lib/pairSymbol parsePairTicker, the page's rule). The engine checks each
+  // indicator on the pair's candles as Charts' indicators read them (lib/ratioCandles), from each leg's own bars: HELD's
+  // are the workbook's, the first 30 days' 22 weekdays, all of which AAA has. Its panes are A's series over B's.
+  fresh();
+  seriesCalls.length = 0;
+  const pairChart = (await run("save_chart", { name: "Pair", ticker: " aaa / held ", indicators: ["rsi(14)", "sma(4)_weekly"], panes: ["P/FFO FY2"] })).data;
+  assert.deepEqual(seriesCalls.map((c) => [c.expression, c.n, c.last]), [["rsi(14)", 22, "2024-01-30"], ["sma(4)", 5, "2024-01-30"]], "the days both legs have; the weekly one on each leg's own weeks");
+  assert.deepEqual([seriesCalls[0].close, seriesCalls[0].volume], [Array.from({ length: 22 }, (_, i) => (100 + i) / (51 + i)), Array(22).fill(0)], "A's close over B's, and no volume: a ratio trades nothing");
+  assert.deepEqual(seriesCalls[1].close, [104 / 55, 109 / 60, 114 / 65, 119 / 70, 121 / 72], "each leg's own week, divided");
+  const pairPost = site.tryPosts.at(-1) as { screenId: string; spec: Record<string, any> };
+  assert.deepEqual([pairPost.screenId, pairPost.spec.ticker, pairPost.spec.metrics], ["research-chart-state", "AAA/HELD", ["close", "P/FFO FY2"]]);
+  const [pairMade] = posted("/api/custom-charts") as { name: string; state: Record<string, any> }[];
+  assert.deepEqual([pairMade.name, pairMade.state.activeTicker, pairMade.state.panes.map((x: { id: number; label: string; ticker: string }) => [x.id, x.label, x.ticker])],
+    ["Pair", "AAA/HELD", [[1, "AAA/HELD \u2014 Price", "AAA/HELD"], [2, "AAA/HELD \u2014 P/FFO FY2", "AAA/HELD"]]]);
+  assert.deepEqual(pairMade.state.plottedSeries.map((x: Record<string, any>) => [x.ticker, x.metric, x.paneIndex, x.data]), [["AAA/HELD", "close", 1, []], ["AAA/HELD", "P/FFO FY2", 2, []]], "Charts fetches both legs when it is opened");
+  assert.deepEqual([pairChart.saved, pairChart.ticker, pairChart.panes, pairChart.open_it, pairChart.listed], [true, "AAA/HELD", ["price", "P/FFO FY2"], `${base}/?chart=${pairChart.id}#/`, "Charts, the My Charts menu, under AAA/HELD"]);
+  site.charts = site.charts.filter((c) => c.id !== pairChart.id);
+  // Charts reads its pair target by the rule save_chart reads (moved out of the page as it stood).
+  const dashSrc = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8");
+  assert.ok(dashSrc.includes('import { parsePairTicker } from "@/lib/pairSymbol";') && dashSrc.includes("export { parsePairTicker };") && !dashSrc.includes("function parsePairTicker"));
+
+  // Names compared: Charts' + Add stock (lib/comparedLayout), after the rest. Each has prices at the chart's bar size;
+  // one below that copies the indicators has them checked on its own bars. Its label is the page's: with the name.
+  fresh();
+  seriesCalls.length = 0;
+  site.tryPosts.length = 0;
+  const cmp = (await run("save_chart", { name: "Compared", ticker: "AAA", indicators: ["rsi(14)"], compare: [{ ticker: " bbb ", copy_indicators: true }, { ticker: "OFFX", mode: "overlay" }] })).data;
+  assert.deepEqual(seriesCalls.map((c) => [c.expression, c.n]), [["rsi(14)", 86], ["rsi(14)", 86]], "on the chart's name, then on the one below that copies it");
+  const cmpPost = site.tryPosts.at(-1) as { spec: Record<string, any> };
+  assert.deepEqual(cmpPost.spec.compared, [{ ticker: "BBB", mode: "below", copyIndicators: true, label: "BBB \u00b7 Beta Office Trust" }, { ticker: "OFFX", mode: "overlay", copyIndicators: false, label: "OFFX" }]);
+  const [cmpMade] = posted("/api/custom-charts") as { name: string; state: Record<string, any> }[];
+  assert.deepEqual(cmpMade.state.panes, [{ id: 1, label: "AAA \u2014 Price", ticker: "AAA", compare: true }, { id: 2, label: "BBB \u00b7 Beta Office Trust \u2014 Price", ticker: "BBB" }]);
+  assert.deepEqual(cmpMade.state.plottedSeries.map((x: Record<string, any>) => [x.id, x.ticker, x.paneIndex, x.data]), [["AAA:close:1", "AAA", 1, []], ["BBB:close:2", "BBB", 2, []], ["OFFX:close:3", "OFFX", 1, []]]);
+  assert.deepEqual(cmpMade.state.indicatorsMap[2], cmpMade.state.indicatorsMap[1], "the price pane's indicators, copied");
+  assert.deepEqual(cmp.compared, [{ ticker: "BBB", mode: "below", indicators: "copied" }, { ticker: "OFFX", mode: "overlay" }]);
+  assert.deepEqual((await run("list_charts", { search: "Compared" })).data.charts[0].panes, [{ plots: ["price", "OFFX price"], indicators: ["rsi(14)"] }, { plots: ["BBB price"], indicators: ["rsi(14)"] }], "list_charts names each");
+  site.charts = site.charts.filter((c) => c.id !== cmp.id);
+
   // What can't be drawn is refused before anything is saved.
   fresh();
   for (const [args, why] of [
@@ -3506,7 +3644,20 @@ test("the tools that change something: only with the box ticked, each as the sit
     [{ ticker: "AAA", indicators: ["sma(40)_daily"] }, /weekly or monthly bars/],
     [{ ticker: "AAA", indicators: ["valuation(key='p_ffo_fy1')"] }, /a valuation is a pane, not a line on the price.*p_ffo_fy1/],
     [{ ticker: "NOPE" }, /the site has no daily prices for NOPE/],
-    [{ ticker: "AAA/BBB" }, /a pair isn't saved as a chart yet/],
+    [{ ticker: "AAA/AAA" }, /AAA\/AAA is one name over itself/],
+    [{ ticker: "^GSPC/AAA" }, /isn't a pair Charts reads/],
+    [{ ticker: "BASKET:b1/AAA" }, /a basket leg isn't taken here/],
+    [{ ticker: "AAA/BBB", timeframe: "hourly" }, /from its legs' daily bars/],
+    [{ ticker: "AAA/BBB", vwap: true }, /a pair's candles have no volume/],
+    [{ ticker: "AAA/NOPE" }, /the site has no daily prices for AAA\/NOPE \(NOPE: no prices: FMP has none\)/],
+    [{ ticker: "AAA/OFF", panes: ["P/FFO FY2"] }, /OFF isn't a workbook name: a pair's pane is A's series over B's/],
+    [{ ticker: "AAA/CCC", panes: ["Dividend Yield"] }, /CCC has no series called "Dividend Yield"/],
+    [{ ticker: "AAA", compare: [{ ticker: "aaa" }] }, /AAA is already the main chart/],
+    [{ ticker: "AAA", compare: [{ ticker: "BBB" }, { ticker: "bbb", mode: "overlay" }] }, /BBB is in `compare` twice/],
+    [{ ticker: "AAA", compare: [{ ticker: "BBB/CCC" }] }, /"BBB\/CCC" in `compare` isn't a ticker/],
+    [{ ticker: "AAA", compare: [{ ticker: "BBB", mode: "overlay", copy_indicators: true }] }, /`copy_indicators` is for a name below/],
+    [{ ticker: "AAA", compare: [{ ticker: "NOPE" }] }, /the site has no daily prices for NOPE/],
+    [{ ticker: "AAA", indicators: ["volume_sma(5)"], compare: [{ ticker: "HELD", copy_indicators: true }] }, /the engine can't compute "volume_sma\(5\)" on HELD, which copies the chart's indicators: these bars have no volume/],
     [{ ticker: "OFF", panes: ["P/FFO FY2"] }, /OFF isn't a workbook name/],
     [{ ticker: "AAA", panes: ["P/Nothing"] }, /AAA has no series called "P\/Nothing"/],
   ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_chart", { name: "New one", ...args })).error!, why);
@@ -3518,12 +3669,108 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([listedCharts.saved_charts, listedCharts.where], [2, "Charts, the My Charts menu"]);
   assert.deepEqual(listedCharts.charts[0], {
     id: 8, name: "Trend", ticker: "AAA", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["Heikin-Ashi EMA 5", "VWAP"] }, { plots: ["P/FFO FY2"] }], data_source: "factset", updated: "t",
+    open_it: `${base}/?chart=8#/`,
   });
   assert.deepEqual(listedCharts.charts[1], {
     id: 7, name: "Office watch", ticker: "BBB", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["EMA 21", "rsi", "Fibonacci"] }], data_source: "factset", updated: "2026-12-02T00:00:00.000Z",
+    open_it: `${base}/?chart=7#/`,
   });
   assert.deepEqual((await run("list_charts", { ticker: "bbb" })).data.charts.map((c: { id: number }) => c.id), [7]);
   assert.deepEqual((await run("list_charts", { search: "TREND" })).data.matching, 1);
+
+  // Indicators on a metric pane, as Charts' hand-off puts a research run's on the metric it ran on (ChartArea →
+  // lib/handoffApply handoffTargetPane): each checked on the metric's line, closes alone, as the Alert indicator
+  // computes one there, and added to that pane as the hand-off adds them.
+  {
+    const [{ applyHandoffIndicators }, { conditionIndicators }] = await Promise.all([import("../client/src/lib/handoffApply"), import("../client/src/stock-alerts/viz/condition-indicators")]);
+    seriesCalls.length = 0;
+    const runsBefore = site.runs.length;
+    const studies = (await run("save_chart", { name: "Pane studies", ticker: "AAA", panes: ["P/FFO FY2"], indicators: ["rsi(14)"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(20)", " bbands(20, 2) ", "sma(20)", "ha_color()"] }] })).data;
+    const ffo = Array.from({ length: 40 }, (_, i) => 20 + ((10 - 20) * i) / 39);
+    assert.deepEqual(seriesCalls.filter((c) => c.lack).map((c) => [c.expression, c.n, c.lack]), [["sma(20)", 40, "candles"], ["bbands(20, 2)", 40, "candles"], ["ha_color()", 40, "candles"]], "each once, on the line");
+    assert.deepEqual(seriesCalls.find((c) => c.lack)!.close, ffo, "AAA's P/FFO FY2, a value a day");
+    const saved = site.runs.slice(runsBefore).filter((r) => r.path === "/api/custom-charts").map((r) => r.body as { state: Record<string, any> });
+    assert.equal(saved.length, 1);
+    const onPane = conditionIndicators(["sma(20)", "bbands(20, 2)", "ha_color()"]);
+    const want = applyHandoffIndicators({}, onPane.indicators);
+    assert.deepEqual(saved[0].state.indicatorsMap, { 1: applyHandoffIndicators({}, conditionIndicators(["rsi(14)"]).indicators).ind, 2: want.ind }, "the price pane's own, and the metric pane's as the hand-off adds them");
+    assert.deepEqual(saved[0].state.panes.map((x: { id: number; label: string }) => [x.id, x.label]), [[1, "AAA \u2014 Price"], [2, "AAA \u2014 P/FFO FY2"]]);
+    assert.deepEqual(studies.on_panes, { "P/FFO FY2": { drawn: want.labels, engine_lines: onPane.engine } });
+    assert.deepEqual(onPane.engine, ["ha_color()"], "Heikin-Ashi's colour is the engine's line beside Charts' switch");
+    site.charts.splice(site.charts.findIndex((c) => c.name === "Pane studies"), 1);
+    for (const [args, why] of [
+      [{ ticker: "AAA/BBB", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }] }, /`pane_indicators` are for one name's chart: Charts' hand-off puts none on a pair's panes/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "Dividend Yield", indicators: ["sma(5)"] }] }, /the chart has no pane of "Dividend Yield": name it in `panes` too/],
+      [{ ticker: "AAA", pane_indicators: [{ pane: "close", indicators: ["sma(5)"] }] }, /the price pane's indicators are `indicators`/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }, { pane: "P/FFO FY2", indicators: ["rsi(14)"] }] }, /"P\/FFO FY2" is in `pane_indicators` twice/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(20) > 3"] }] }, /"sma\(20\) > 3" is a test, not an indicator/],
+      [{ ticker: "AAA", timeframe: "weekly", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(4)_weekly"] }] }, /weekly bars aren't coarser than the chart's weekly bars/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["atr(14)"] }] }, /the engine can't compute "atr\(14\)" on AAA's P\/FFO FY2, a line of one value a bar \(no highs, lows, opens or volume\): it reads highs/],
+      [{ ticker: "HELD", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }] }, /HELD has no P\/FFO FY2 values to draw an indicator on/],
+      // The engine computes CCI on closes, but Charts' CCI draws on candles only (no worksOnCloseOnly): on a line, nothing.
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)", "cci(20)"] }] }, /Charts draws "cci\(20\)" on candles only, and the P\/FFO FY2 pane is a line: it would draw nothing there, so nothing was saved/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_chart", { name: "Pane refusal", ...args })).error!, why);
+    assert.equal(site.runs.slice(runsBefore).filter((r) => r.path === "/api/custom-charts").length, 1, "no refusal saved anything");
+    // Charts' hand-off, as ChartArea calls it, and as the saved chart is built.
+    const area = fs.readFileSync("client/src/components/ChartArea.tsx", "utf8").replace(/\r\n/g, "\n");
+    const built = fs.readFileSync("client/src/lib/savedChart.ts", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "const seriesByPane = useMemo(() => seriesByPaneOf(panes, plottedSeries), [plottedSeries, panes]);",
+      "const target = handoffTargetPane(panes, seriesByPane, activeTicker, handoff.series);",
+      "const { ind, applied, labels } = applyHandoffIndicators(indicatorsMapRef.current[target.id] ?? {}, handoff.indicators,",
+    ]) assert.ok(area.includes(line), line);
+    for (const line of [
+      "const target = handoffTargetPane(panes, seriesByPaneOf(panes, series), ticker, { kind: \"metric\", metric: pi.metric });",
+      "const a = applyHandoffIndicators(indicatorsMap[target.id] ?? {}, r.indicators);",
+    ]) assert.ok(built.includes(line), line);
+    // ChartPane's rule on a pane without candles: a registry indicator draws only on closes it can read alone.
+    const pane = fs.readFileSync("client/src/components/ChartPane.tsx", "utf8").replace(/\r\n/g, "\n");
+    assert.ok(pane.includes(`        const regBars: OhlcBar[] = own
+          ? own.bars.filter((b) => Number.isFinite(b.close))
+          : ohlcBars.length > 0
+            ? (freqSources && eff ? freqSources.ohlc(eff) : ohlcBars)
+            : regDef.worksOnCloseOnly`), "ChartPane's registry bars");
+  }
+
+  // scan_view_link: the view the Scanner's chart icon opens (viz/scan-charts scanChartSpec, the page's own), carried
+  // whole in a link (lib/chartLinks), each chart read once as the view reads it (scanner-actions.getIndicatorSeries).
+  {
+    const [{ scanChartSpec }, { scanViewFromSearch }] = await Promise.all([import("../client/src/stock-alerts/viz/scan-charts"), import("../client/src/lib/chartLinks")]);
+    const runsBefore = site.runs.length;
+    for (const [args, why] of [
+      [{ ticker: "AAA" }, /give `conditions` \(one timeframe\) or `groups` \(several\), one of the two/],
+      [{ ticker: "AAA", conditions: ["rsi(14) < 30"], groups: [{ timeframe: "daily", conditions: ["rsi(14) < 30"] }] }, /one of the two/],
+      [{ ticker: "AAA/AAA", conditions: ["rsi(14) < 30"] }, /AAA\/AAA is one name over itself/],
+      [{ ticker: "BASKET:b1/AAA", conditions: ["rsi(14) < 30"] }, /a basket leg isn't taken here/],
+      [{ ticker: "OFF", conditions: ["rsi(14) < 30"] }, /not in the alert price database: OFF/],
+      [{ ticker: "AAA/BAD", conditions: ["rsi(14) < 30"] }, /Daily: no price data for BAD/],
+      [{ ticker: "AAA", conditions: ["nope(1) > 0"], timeframe: "weekly" }, /Weekly: condition 1: unknown indicator nope/],
+      [{ ticker: "FLAT0", conditions: ["rsi(14) < 30"] }, /Daily: no price history for FLAT0/],
+      [{ ticker: "AAA", conditions: Array.from({ length: 30 }, (_, i) => `close > sma(${i + 1}) + ${"9".repeat(160)}`) }, /the view is too long for a link \([0-9]+ characters, at most 6000\)/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("scan_view_link", args)).error!, why);
+    saCalls.length = 0;
+    const flat = (await run("scan_view_link", { ticker: " aaa ", conditions: ["rsi(14) < 30"], timeframe: "weekly", label: " Dip " })).data;
+    const q = (o: Record<string, unknown>) => ({ timeframe: "1d", mixed: false, conditions: [], combinationLogic: "AND", groups: [], groupLogic: "AND", lookbackDays: 0, ...o }) as any;
+    const read = (link: string) => ({ ...scanViewFromSearch(new URL(link).search)!, createdAt: 0 });
+    assert.deepEqual(read(flat.open_it), scanChartSpec(q({ timeframe: "1wk", conditions: ["rsi(14) < 30"] }), { ticker: "AAA.X", matchDate: null }, { label: " Dip ", now: 0 }), "the page's own view, as Charts reads the link");
+    assert.ok(flat.open_it.startsWith(`${base}/?scanview=`) && flat.open_it.endsWith("#/"));
+    assert.deepEqual(saCalls.filter((c) => c.key === "scanner-actions.getIndicatorSeries").map((c) => c.arg), [{ ticker: "AAA.X", timeframe: 3, conditions: ["rsi(14) < 30"], maxBars: 300 }], "read as the view reads a chart");
+    const newest = new Date(Date.UTC(2025, 0, 1) + 299 * 86_400_000).toISOString().slice(0, 10);
+    assert.deepEqual(flat, { open_it: flat.open_it, name: "AAA.X", label: "Dip", charts: [{ timeframe: "weekly", tests: ["rsi(14) < 30"], newest_bar: newest }], saved: "nothing: the link carries the view" });
+    // A pair, with timeframe groups: one chart per timeframe, finest first, on the ratio's bars.
+    saCalls.length = 0;
+    const grouped = (await run("scan_view_link", { ticker: "AAA/BBB", groups: [{ timeframe: "daily", conditions: ["close > sma(50)"] }, { timeframe: "hourly", conditions: ["rsi(14) < 30", "close > sma(20)"], logic: "OR" }], group_logic: "OR", match_date: "2025-06-02", lookback_bars: 5 })).data;
+    const want = scanChartSpec(q({ mixed: true, groups: [{ timeframe: "1d", conditions: ["close > sma(50)"], logic: "AND" }, { timeframe: "1h", conditions: ["rsi(14) < 30", "close > sma(20)"], logic: "OR" }], groupLogic: "OR", lookbackDays: 5 }),
+      { ticker: "AAA.X", ticker2: "BBB", isRatio: true, matchDate: "2025-06-02" }, { now: 0 });
+    assert.deepEqual(read(grouped.open_it), want);
+    assert.deepEqual(saCalls.filter((c) => c.key === "scanner-actions.getIndicatorSeries").map((c) => [c.arg.ticker, c.arg.ticker2, c.arg.timeframe, c.arg.conditions]), [["AAA.X", "BBB", 1, ["rsi(14) < 30", "close > sma(20)"]], ["AAA.X", "BBB", 2, ["close > sma(50)"]]]);
+    assert.deepEqual([grouped.name, grouped.charts.map((c: { timeframe: string }) => c.timeframe), grouped.group_logic, grouped.matched_on], ["AAA.X/BBB", ["hourly", "daily"], "OR", "2025-06-02"]);
+    assert.equal(site.runs.length, runsBefore, "nothing saved");
+    // Charts opens it over its layout, as it opens the chart icon's hand-off; the icon builds its view the same way.
+    const dash = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8").replace(/\r\n/g, "\n");
+    assert.ok(dash.includes("useState<ScanChartSpec | null>(() => scanViewFromSearch(window.location.search) ?? peekScanChart());"));
+    assert.ok(fs.readFileSync("client/src/stock-alerts/viz/scan-chart/scan-chart-link.tsx", "utf8").includes("const spec = scanChartSpec(scan, row, { label: scan.label });"));
+  }
 
   // rename_chart: Charts' rename box (ChartArea → Dashboard renameCustomChartMut): the trimmed name, posted to the
   // rename route; nothing else of the chart changes.
@@ -3656,8 +3903,8 @@ test("the tools that change something: only with the box ticked, each as the sit
   const wallsKey = "walls:v1", wallsHad = site.prefs.get(wallsKey);
   site.prefs.delete(wallsKey);
   assert.match((await run("save_wall", { name: " ", tickers: ["AAA"] })).error!, /the wall needs a name/);
-  assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], list: "My Office" })).error!, /give the names as `tickers` or a saved basket as `list` \(one of the two\)/);
-  assert.match((await run("save_wall", { name: "W" })).error!, /one of the two/);
+  assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], list: "My Office" })).error!, /give the names as `tickers`, a saved basket as `list` or a classification `group` \(one of the three\)/);
+  assert.match((await run("save_wall", { name: "W" })).error!, /one of the three/);
   assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], metric: "FFO FY9" })).error!, /no workbook name has a series called "FFO FY9"/);
   assert.match((await run("save_wall", { name: "W", list: "Nope" })).error!, /no saved basket is called "Nope"/);
   assert.match((await run("save_wall", { name: "W", tickers: ["AAA", "a/b"] })).error!, /not tickers: A\/B/);
@@ -3678,6 +3925,143 @@ test("the tools that change something: only with the box ticked, each as the sit
   const wallsThen = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
   assert.deepEqual([wallsThen.length, wallsThen[2].source, wallsThen[2].template, wallsThen[2].layout], [3, { kind: "basket", id: "b1" }, { metrics: ["P/FFO FY2"], sync: true }, "3x3"], "a basket's own button: the basket, live");
   assert.deepEqual([basketWall.basket, basketWall.live, basketWall.tiles, basketWall.walls_now], ["My Office", true, 2, 3]);
+  // A pairs wall: every A/B pair of the names, as the Book's makes one (no names of its own, the legs in order), or
+  // of a basket's members, live, as the Walls page's "pairs of a basket" source.
+  assert.match((await run("save_wall", { name: "P", tickers: ["AAA", "aaa"], pairs: true })).error!, /a pairs wall needs two names at least/);
+  assert.match((await run("save_wall", { name: "P", tickers: Array.from({ length: 41 }, (_, i) => `N${i}`), pairs: true })).error!, /41 names make 820 pairs: give 40 names at most/);
+  const pairsWall = (await run("save_wall", { name: "Office pairs", tickers: ["ccc", "AAA", "BBB"], pairs: true, metric: "Dividend Yield" })).data;
+  const wallsPairs = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+  assert.deepEqual(wallsPairs[3], withUpsertedWall(wallsThen as never, wallFromTickers("Office pairs", [], { metric: "Dividend Yield", source: { kind: "pairs", legs: ["CCC", "AAA", "BBB"] }, layout: "4x2" }, wallsPairs[3].createdAt, wallsPairs[3].id), wallsPairs[3].createdAt, "bloomberg").stamped);
+  assert.deepEqual([pairsWall.pairs, pairsWall.tiles, pairsWall.names, pairsWall.without_the_series], [true, 3, 3, ["CCC"]], "CCC/AAA, CCC/BBB, AAA/BBB: CCC has no yield");
+  const basketPairs = (await run("save_wall", { name: "Office basket pairs", list: "My Office", pairs: true })).data;
+  const wallsBp = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+  const office = (site.baskets as { id: string; tickers: string[] }[]).find((x) => x.id === "b1")!;
+  assert.deepEqual(wallsBp[4].source, { kind: "pairs", legs: office.tickers.map((t) => t.toUpperCase()), basketId: "b1" });
+  assert.deepEqual([basketPairs.pairs, basketPairs.basket, basketPairs.live, basketPairs.tiles], [true, "My Office", true, 1]);
+  {
+    const book = fs.readFileSync("client/src/components/book/BookFind.tsx", "utf8"), page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8");
+    assert.ok(book.includes('createWallFromTickers(`Book · ${side === "short" ? `longs ÷ ${r.t}` : `${r.t} ÷ shorts`}`, [], {') && book.includes('source: { kind: "pairs", legs: legsOrder, excluded },'), "the Book's pairs wall");
+    assert.ok(page.includes('else if (v.startsWith("pairs-basket:")) source = { kind: "pairs", legs: src.kind === "pairs" ? src.legs : [], basketId: v.slice("pairs-basket:".length) };'), "the Walls page's pairs of a basket");
+  }
+  // A group wall: the Walls page's Group source, the group as its editor stores it (pages/Walls WallGroupEditor, through
+  // lib/useGroupScope), read the Walls page's way in the screens' worker (research-wall-tiles; the run itself is held to
+  // the page in page-runs), each word held to what the group's pool holds.
+  {
+    const GS = await import("@/lib/groupScope"), CF = await import("@/lib/classFilterCore");
+    const tilesOf = (over: Record<string, unknown> = {}) => ({
+      tickers: ["AAA", "BBB", "OFF1"], priceOnly: ["OFF1"],
+      levels: [{ key: "sector", label: "Sector" }, { key: "industry", label: "Industry" }, { key: "subindustry", label: "Subindustry" }],
+      values: { sector: ["Real Estate", "Utilities"], industry: ["Equity REITs"], subindustry: ["Office REITs", "Retail REITs"] },
+      nations: ["United Kingdom", "United States"], exchanges: ["LSE", "NYSE"], ...over,
+    });
+    // The page's way: the source switch's blank group (pages/Walls setSource "class"), hydrated from blank, the
+    // control's source switch (it clears the levels and the geography), each pick, serialize, then the editor's onChange.
+    const pageScope = (src: "global" | "workbook", picks: Record<string, string[]>, nations: string[], exchanges: string[], limit: number | null, manual: string[]) => {
+      let st = { ...GS.initialScopeState(), ...GS.savedScopeFields({ source: "global", filters: {}, nations: [], exchanges: [], limit: null, manual: [], start: "blank" }) };
+      if (src !== st.source) st = { ...st, source: src, filters: CF.emptyClassFilters(), nations: new Set(), exchanges: new Set() };
+      for (const [k, v] of Object.entries(picks)) st.filters = { ...st.filters, [k]: new Set(v) };
+      st.nations = new Set(nations); st.exchanges = new Set(exchanges); st.limit = limit; st.manual = new Set(manual.map((m) => m.trim().toUpperCase()));
+      const ser = { source: st.source, filters: CF.serializeClassFilters(st.filters), nations: [...st.nations], exchanges: [...st.exchanges], manual: [...st.manual], limit: st.limit };
+      return { source: ser.source, filters: ser.filters, nations: ser.nations, exchanges: ser.exchanges, limit: ser.limit, ...(ser.manual.length ? { manual: ser.manual } : {}) };
+    };
+    site.tryData["research-wall-tiles"] = tilesOf();
+    const wallsBefore = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    assert.match((await run("save_wall", { name: "G", tickers: ["AAA"], group: { levels: { sector: ["Real Estate"] } } })).error!, /one of the three/);
+    assert.match((await run("save_wall", { name: "G", group: {} })).error!, /a blank group has no names/);
+    assert.ok((await run("save_wall", { name: "G", group: { levels: { sector: [] } } })).error, "a level with no values");
+    assert.ok((await run("save_wall", { name: "G", group: { levels: { region: ["Europe"] } } })).error, "a level the page doesn't have");
+    assert.match((await run("save_wall", { name: "G", group: { names: ["A/B"] } })).error!, /not tickers: A\/B/);
+    assert.match((await run("save_wall", { name: "G", group: { levels: { economy: ["Finance"] } } })).error!, /the Global Universe's levels are sector \(Sector\), industry \(Industry\), subindustry \(Subindustry\): not economy/);
+    assert.match((await run("save_wall", { name: "G", group: { levels: { subindustry: ["Office"] } } })).error!, /no name in the Global Universe has the subindustry "Office": "Office REITs" is close/);
+    assert.match((await run("save_wall", { name: "G", group: { levels: { sector: ["Real"] }, countries: ["France"] } })).error!, /the sector "Real": "Real Estate" is close/);
+    assert.match((await run("save_wall", { name: "G", group: { countries: ["France"] } })).error!, /no name in the Global Universe has the country "France"$/);
+    assert.match((await run("save_wall", { name: "G", group: { exchanges: ["ls"] } })).error!, /the exchange "ls": "LSE" is close/);
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [] });
+    assert.match((await run("save_wall", { name: "G", group: { levels: { sector: ["Utilities"] } } })).error!, /no name is in that group in the Global Universe: nothing was saved/);
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [], nations: ["United States"] });
+    assert.match((await run("save_wall", { name: "G", group: { from: "workbook", countries: ["United States"] } })).error!, /in the workbook \(a workbook group's countries and exchanges are the workbook's own: from global reads the Global Universe's\)/);
+    assert.equal((site.prefs.get(wallsKey) as { walls: unknown[] }).walls, wallsBefore, "nothing written for a refusal");
+    // Another spelling of a value is read as the pool spells it, and the group read again with it.
+    site.tryData["research-wall-tiles"] = tilesOf();
+    site.tryPosts.length = 0;
+    const g1 = (await run("save_wall", { name: "Office group", group: { levels: { sector: ["real estate"], subindustry: ["Office REITs", "Office REITs"] }, countries: ["united states"], largest: 25, names: [" off9"] } })).data;
+    const wallsG = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const made = wallsG.at(-1)!;
+    const scope1 = pageScope("global", { sector: ["Real Estate"], subindustry: ["Office REITs"] }, ["United States"], [], 25, ["OFF9"]);
+    assert.deepEqual(made, withUpsertedWall(wallsBefore as never, wallFromTickers("Office group", [], { metric: "P/FFO FY2", source: { kind: "class", scope: scope1 as never }, layout: "4x2" }, made.createdAt, made.id), made.createdAt, "bloomberg").stamped, "the page's group wall: a new wall, its source the group as the editor stores it");
+    const posts = site.tryPosts as { screenId: string; spec: Record<string, any> }[];
+    assert.deepEqual(posts.map((x) => [x.screenId, x.spec.wall.source.scope.filters.sector, x.spec.wall.source.scope.nations, x.spec.levels, x.spec.geo]), [
+      ["research-wall-tiles", ["real estate"], ["united states"], ["sector", "subindustry"], true],
+      ["research-wall-tiles", ["Real Estate"], ["United States"], ["sector", "subindustry"], true],
+    ], "read once as asked, then again with the pool's spellings");
+    assert.deepEqual(posts[1].spec.wall.source.scope, scope1);
+    assert.deepEqual([g1.saved, g1.id, g1.live, g1.tiles, g1.series, g1.layout], [true, made.id, true, 3, "P/FFO FY2", "4x2"]);
+    assert.deepEqual(g1.group, { from: "global", levels: { sector: ["Real Estate"], subindustry: ["Office REITs"] }, countries: ["United States"], largest: 25, names: ["OFF9"] });
+    assert.deepEqual(g1.without_the_series, { without_the_series: 1, of_them_price_only: 1, names: ["OFF1"] }, "a name off the workbook plots prices only");
+    // Exact words: read once. A workbook group, on the price.
+    site.tryPosts.length = 0;
+    const g2 = (await run("save_wall", { name: "Retail book", metric: "close", layout: "3x3", group: { from: "workbook", levels: { subindustry: ["Retail REITs"] } } })).data;
+    const made2 = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls.at(-1)!;
+    assert.deepEqual(made2.source, { kind: "class", scope: pageScope("workbook", { subindustry: ["Retail REITs"] }, [], [], null, []) });
+    assert.deepEqual([site.tryPosts.length, g2.tiles, g2.without_the_series, g2.group], [1, 3, undefined, { from: "workbook", levels: { subindustry: ["Retail REITs"] } }]);
+    assert.deepEqual((await run("save_wall", { name: "retail BOOK", group: { levels: { sector: ["Utilities"] } } })).data.already_there.id, made2.id, "a twin is kept before the group is read");
+    // A group's pairs wall: the page's "pairs of a group" source, its group as the editor stores it and the legs the
+    // editor publishes (the run's, which page-runs holds to the editor's own pool and members).
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: ["AAA/BBB", "AAA/OFF1", "BBB/OFF1"], priceOnly: ["OFF1"], legs: ["AAA", "BBB", "OFF1"], total: 3 });
+    site.tryPosts.length = 0;
+    const wallsP = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const gpRun = await run("save_wall", { name: "Office group pairs", pairs: true, group: { levels: { subindustry: ["office reits"] } } });
+    assert.equal(gpRun.error, null);
+    const gp = gpRun.data;
+    const madeP = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls.find((w) => w.name === "Office group pairs")!;
+    const scopeP = pageScope("global", { subindustry: ["Office REITs"] }, [], [], null, []);
+    // The page's way: the source switch (setSource "pairs-class": no legs, a blank global group), the editor's onChange
+    // ({ ...src, scope }), then its onMembers ({ ...src, legs }).
+    let srcP: Record<string, unknown> = { kind: "pairs", legs: [], scope: { source: "global", filters: {} } };
+    srcP = { ...srcP, scope: scopeP };
+    srcP = { ...srcP, legs: ["AAA", "BBB", "OFF1"] };
+    assert.deepEqual(madeP, withUpsertedWall(wallsP as never, wallFromTickers("Office group pairs", [], { metric: "P/FFO FY2", source: srcP as never, layout: "4x2" }, madeP.createdAt, madeP.id), madeP.createdAt, "bloomberg").stamped, "the wall as the page stores it");
+    assert.deepEqual((site.tryPosts as { screenId: string; spec: Record<string, any> }[]).map((x) => [x.screenId, x.spec.wall.source.kind, x.spec.wall.source.legs, x.spec.wall.source.scope.filters.subindustry]), [
+      ["research-wall-tiles", "pairs", [], ["office reits"]], ["research-wall-tiles", "pairs", [], ["Office REITs"]],
+    ], "read as a pairs group, then again with the pool's spelling");
+    assert.deepEqual([gp.saved, gp.pairs, gp.tiles, gp.legs, gp.names_in_group, gp.note, gp.live], [true, true, 3, 3, 3, "3 names → 3 pairs (every unordered A/B).", true], "the editor's note on the legs");
+    assert.deepEqual(gp.without_the_series, { without_the_series: 1, of_them_price_only: 1, names: ["OFF1"] }, "a leg off the workbook plots prices only");
+    const big = Array.from({ length: 90 }, (_, i) => `N${i}`);
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [], legs: big, total: 120 });
+    const gp2 = (await run("save_wall", { name: "Big pairs", pairs: true, metric: "close", group: { levels: { sector: ["Real Estate"] } } })).data;
+    assert.deepEqual([gp2.tiles, gp2.legs, gp2.note], [4005, 90, "120 names in the group: pairing the largest 90 by market cap (4,005 pairs). Narrow the group to pair them all."], "the page pairs the largest 90; the tool's own 40-name cap is for names it is given");
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [], legs: ["AAA"], total: 1 });
+    assert.match((await run("save_wall", { name: "One pair", pairs: true, group: { levels: { sector: ["Real Estate"] } } })).error!, /one name is in that group in the Global Universe: a pairs wall needs two at least, so nothing was saved/);
+    delete site.tryData["research-wall-tiles"];
+    const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8"), hook = fs.readFileSync("client/src/lib/useGroupScope.ts", "utf8");
+    for (const line of [
+      'else if (v === "class") source = { kind: "class", scope: src.kind === "pairs" && src.scope ? src.scope : { source: "global", filters: {} } };',
+      "if (saved) hydrate({ ...saved, nations: saved.nations ?? [], exchanges: saved.exchanges ?? [], limit: saved.limit ?? null, manual: saved.manual ?? [], start: \"blank\" });",
+      "const next: SavedScope = { source: s.source, filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit, ...(s.manual.length ? { manual: s.manual } : {}) };",
+      "{wall.source.kind === \"class\" && <WallGroupEditor wall={wall} metas={metas} tileCount={tickers.length} metric={metric} onChange={(scope) => patch({ source: { kind: \"class\", scope }, slots: undefined })} />}",
+      'else if (v === "pairs-class") source = { kind: "pairs", legs: [], scope: src.kind === "class" ? src.scope : src.kind === "pairs" && src.scope ? src.scope : { source: "global", filters: {} } };',
+      "onChange={(scope) => patch({ source: { ...src, scope }, slots: undefined })}",
+      "onMembers={(legs) => patch({ source: { ...src, legs }, slots: undefined })} />",
+      "return wallGroupPairLegs(group.members);",
+      "if (ranked.legs.join(\" \") !== pairsLegs.join(\" \")) onMembers(ranked.legs);",
+      "const group = useGroupScope(metas as ScopeRow[], `wall-${wall.id}`);",
+      "useEffect(() => { getTickers().then(setMetas).catch(() => setMetas([])); }, []);",
+    ]) assert.ok(page.includes(line), line);
+    for (const line of ["filters: serializeClassFilters(filters),", "setFilters(emptyClassFilters());\n    setNations(new Set());\n    setExchanges(new Set());\n  }, []);", "if (s) setManual((m) => new Set(m).add(s));"]) {
+      assert.ok(hook.replace(/\r\n/g, "\n").includes(line), line);
+    }
+    // The Walls page's resolution, whose pieces the worker's run calls (lib/walls useWallTickers).
+    const walls = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "const metas = useMemo(() => wallMetas(rawMetas, overrides), [rawMetas, overrides]);",
+      "const needsGlobal = wallNeedsGlobal(wall);",
+      "const globalRows = useMemo(() => wallGlobalRows(rawGlobalRows, rawMetas, overrides), [rawGlobalRows, rawMetas, overrides]);",
+      "wallGlobalRecords()\n      .then((recs) => { if (alive) setGlobalRows(recs); })",
+      "const raw = resolveWallTickers(wall, baskets, metas, wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);",
+      "return [...metas, ...wallPriceOnlyMetas(wall, metas, globalRows)];",
+    ]) assert.ok(walls.includes(line), line);
+  }
+  site.prefs.set(wallsKey, { walls: wallsThen });
   site.prefs.set(wallsKey, { walls: "broken" });
   assert.match((await run("save_wall", { name: "X", tickers: ["AAA"] })).error!, /the walls aren't a list: left as they are/);
   site.prefs.set(wallsKey, { walls: wallsThen });
@@ -3689,7 +4073,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   if (wallsHad === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, wallsHad);
   // What lib/walls and the hand-offs do, read from their source: the tool's wall is theirs.
   {
-    const walls = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n"), bm = fs.readFileSync("client/src/components/BasketManager.tsx", "utf8"), grid = fs.readFileSync("client/src/components/GridLayoutPicker.tsx", "utf8");
+    const walls = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n"), bm = fs.readFileSync("client/src/components/BasketManager.tsx", "utf8"), grid = fs.readFileSync("client/src/lib/gridLayouts.ts", "utf8");
     for (const line of [
       "return upsertWall(wallFromTickers(name, tickers, opts, now, newWallId()));",
       "const { next, stamped } = withUpsertedWall(cache ?? [], wall, Date.now(), BOOT_DATA_MODE);\n  saveWalls(next);",
@@ -3698,8 +4082,318 @@ test("the tools that change something: only with the box ticked, each as the sit
       "saveServerPref(WALLS_PREF_KEY, { walls });",
     ]) assert.ok(walls.includes(line), line);
     assert.ok(bm.includes("{ source: { kind: \"basket\", id: basket.id } }"), "a basket's wall follows the basket");
-    assert.deepEqual([...WALL_LAYOUTS].sort(), [...new Set([...grid.matchAll(/layout: "(\d+x\d+)"/g)].map((m) => m[1]))].sort(), "the grids GridLayoutPicker offers");
+    assert.deepEqual([...WALL_LAYOUTS].sort(), [...new Set([...grid.matchAll(/layout: "(\d+x\d+)"/g)].map((m) => m[1]))].sort(), "the grids GridLayoutPicker offers (lib/gridLayouts)");
     assert.equal(WALLS_PREF_KEY, wallsKey);
+  }
+
+  // edit_wall: a wall's card on the Walls page, each control's edit (lib/wallCardEdits, which the card calls) in the
+  // card's order, saved as the card saves.
+  fresh();
+  {
+    const had = site.prefs.get(wallsKey);
+    const office = { id: "w-a", name: "Office", source: { kind: "list", tickers: ["AAA", "BBB"] }, layout: "4x2", template: { metrics: ["P/FFO FY2"], sync: true }, createdAt: 1, updatedAt: 1 };
+    const towers = { ...office, id: "w-b", name: "Towers" };
+    const put = (...w: Record<string, unknown>[]) => site.prefs.set(wallsKey, { walls: structuredClone(w) });
+    const stored = () => (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    put(office, towers);
+    assert.match((await run("edit_wall", { wall: "Nope", layout: "2x2" })).error!, /no wall is called "Nope": delete_saved \(kind wall\) lists them/);
+    assert.match((await run("edit_wall", { wall: "w-a", name: "towers" })).error!, /another wall is called "Towers" \(id w-b\): pick another name/);
+    assert.match((await run("edit_wall", { wall: "w-a", name: "  " })).error!, /the wall needs a name/);
+    assert.match((await run("edit_wall", { wall: "office", metric: "FFO FY9" })).error!, /metric: no workbook name has a series called "FFO FY9"/);
+    assert.match((await run("edit_wall", { wall: "office", per_page: 9 })).error!, /per_page: a 4x2 window has 8 slots/);
+    assert.match((await run("edit_wall", { wall: "office", sort_metric: "P/FFO FY2" })).error!, /sort_metric is a metric sort's own series/);
+    assert.match((await run("edit_wall", { wall: "office", sort: "metric:asc", sort_metric: "FFO FY9" })).error!, /sort_metric: no workbook name has a series called "FFO FY9"/);
+    assert.deepEqual(stored(), [office, towers], "nothing written for a refusal");
+    put(office, { ...towers, name: "office" });
+    assert.match((await run("edit_wall", { wall: "OFFICE", layout: "2x2" })).error!, /2 walls are called "OFFICE" \(ids w-a, w-b\): give the id/);
+    put(office, towers);
+    // A setting given as it is changes nothing.
+    const same = (await run("edit_wall", { wall: "office", layout: "4x2", sync_axis: true, crosshair: "window", sort: "source", per_page: 8, name: "Office" })).data;
+    assert.deepEqual([same.changed, same.id, same.settings.layout], [false, "w-a", "4x2"]);
+    assert.deepEqual(stored(), [office, towers], "nothing written");
+    // Every control at once, each as the card makes it, in the card's order.
+    const all = (await run("edit_wall", { wall: "office", name: " Office REITs ", metric: "Dividend Yield", overlay_close: true, sync_axis: false, crosshair: "all", layout: "3x3", per_page: 6, sort: "metric:desc", sort_metric: "P/FFO FY2" })).data;
+    let want: any = wallPatched(office as never, { name: "Office REITs" });
+    for (const p of [{ metrics: ["Dividend Yield"] }, { overlayClose: true }, { sync: false }, { crosshair: "all" as const }]) want = wallTemplatePatched(want, p);
+    want = wallSortMetricSet(wallSorted(wallPageSized(wallLaidOut(want, "3x3"), "6"), "metric:desc"), "P/FFO FY2");
+    const got = stored();
+    assert.equal(got.length, 2);
+    const asStored = (x: unknown) => JSON.parse(JSON.stringify(x));
+    assert.deepEqual(got[0], asStored(withUpsertedWall([office, towers] as never, want, got[0].updatedAt, "bloomberg").stamped), "the card's edits, stamped as a save stamps them");
+    assert.deepEqual(got[1], towers, "the other wall left alone");
+    assert.deepEqual([all.changed, all.was, all.now], [true,
+      { name: "Office", series: "P/FFO FY2", overlay_close: false, sync_axis: true, crosshair: "window", layout: "4x2", per_page: 8, sort: "source", arranged_by_hand: false },
+      { name: "Office REITs", series: "Dividend Yield", overlay_close: true, sync_axis: false, crosshair: "all", layout: "3x3", per_page: 6, sort: "metric:desc", sort_metric: "P/FFO FY2", arranged_by_hand: false }]);
+    assert.equal(all.open_it, `${base}/#/wall/w-a/overview`);
+    // Tiles a page at the layout's slot count is no size of its own; a metric sort's "" is the tile's series.
+    put({ ...office, pageSize: 6, sort: { by: "metric", dir: "asc", metric: "P/FFO FY2" } }, towers);
+    const full = (await run("edit_wall", { wall: "w-a", per_page: 8, sort_metric: "" })).data;
+    assert.deepEqual([stored()[0].pageSize, stored()[0].sort, full.now.sort_metric], [undefined, { by: "metric", dir: "asc" }, "the tile's"]);
+    // A wall arranged by hand: a re-flow is refused until asked, then clears the arrangement; a rename keeps it.
+    const arranged = { ...office, slots: { "0": ["BBB", "AAA"] } };
+    put(arranged, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", sort: "ticker" })).error!, /arranged by hand \(Arrange\).*give clear_arrangement: true/);
+    assert.deepEqual(stored()[0], arranged, "nothing written");
+    const renamed = (await run("edit_wall", { wall: "w-a", name: "Office two" })).data;
+    assert.deepEqual([renamed.changed, renamed.arrangement_cleared, stored()[0].slots, renamed.now.arranged_by_hand], [true, undefined, arranged.slots, true]);
+    const resorted = (await run("edit_wall", { wall: "w-a", sort: "ticker", clear_arrangement: true })).data;
+    assert.deepEqual([resorted.arrangement_cleared, stored()[0].slots, stored()[0].sort, resorted.was.arranged_by_hand, resorted.now.arranged_by_hand], [true, undefined, { by: "ticker", dir: "asc" }, true, false]);
+    // A tile's own series, as the card's tile overrides row sets it (its other own settings kept).
+    put({ ...office, tileOverrides: { BBB: { overlayClose: true } } }, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "CCC", metric: "P/FFO FY2" }] })).error!, /tile_series: CCC is no tile of this wall$/);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "aaa", metric: "FFO FY9" }] })).error!, /tile_series AAA: no workbook name has a series called "FFO FY9"/);
+    const own = (await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "aaa", metric: "Dividend Yield" }, { ticker: "BBB", metric: "P/FFO FY2" }] })).data;
+    assert.deepEqual(stored()[0].tileOverrides, { AAA: { metrics: ["Dividend Yield"] }, BBB: { overlayClose: true, metrics: ["P/FFO FY2"] } });
+    assert.deepEqual([own.changed, own.was.tiles_own_series, own.now.tiles_own_series], [true, undefined, { AAA: "Dividend Yield", BBB: "P/FFO FY2" }]);
+    assert.equal((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA", metric: "Dividend Yield" }] })).data.changed, false, "a tile's series as it is");
+    // A tile's own settings cleared, as the row's × does (lib/wallCardEdits setTileOverride with none): its series,
+    // + close, indicators and view all go.
+    const ind = { maLines: { sma: [{ period: 20 }, { period: 50 }] }, rsi: true, hiddenSubCharts: ["x"] };
+    put({ ...office, tileOverrides: { AAA: { metrics: ["Dividend Yield"] }, BBB: { overlayClose: true, indicators: ind, view: { logScale: true } } } }, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", clear_tiles: ["CCC"] })).error!, /clear_tiles: CCC has no settings of its own on this wall \(the tiles with their own are AAA, BBB\)/);
+    assert.match((await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"], tile_series: [{ ticker: "aaa", metric: "P/FFO FY2" }] })).error!, /AAA is in tile_series and clear_tiles: give it one of the two/);
+    const cl = (await run("edit_wall", { wall: "w-a", clear_tiles: ["bbb", "BBB"] })).data;
+    const pageCleared = setTileOverride({ ...office, tileOverrides: { AAA: { metrics: ["Dividend Yield"] }, BBB: { overlayClose: true, indicators: ind, view: { logScale: true } } } } as never, "BBB", null);
+    assert.deepEqual(stored()[0].tileOverrides, pageCleared.tileOverrides, "the row's × as the card presses it");
+    assert.deepEqual(stored()[0].tileOverrides, { AAA: { metrics: ["Dividend Yield"] } });
+    assert.deepEqual(cl.tiles_cleared, { BBB: { series: "the wall's", overlay_close: true, indicators: summarizeIndicators(ind as never), view: true } });
+    assert.deepEqual(summarizeIndicators(ind as never), ["SMA×2", "RSI"], "the card's own label for them");
+    put({ ...office, tileOverrides: { AAA: { indicators: { hiddenSubCharts: ["x"] } } } }, towers);
+    assert.deepEqual((await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"] })).data.tiles_cleared, { AAA: { series: "the wall's", indicators: "own indicators" } }, "the card's words where its label is empty");
+    await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"] });
+    assert.equal("tileOverrides" in stored()[0], false, "the last one cleared leaves none");
+    assert.match((await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"] })).error!, /AAA has no settings of its own on this wall \(no tile has its own\)/);
+    // On a pairs wall a tile is A/B, and a pair taken off the wall is none.
+    put({ ...office, source: { kind: "pairs", legs: ["AAA", "BBB", "CCC"], excluded: ["AAA/CCC"] } }, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA", metric: "P/FFO FY2" }] })).error!, /AAA is no tile of this wall \(a pairs wall's tiles are A\/B\)/);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA/CCC", metric: "P/FFO FY2" }] })).error!, /AAA\/CCC is no tile of this wall/);
+    await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "bbb/ccc", metric: "P/FFO FY2" }] });
+    assert.deepEqual(stored()[0].tileOverrides, { "BBB/CCC": { metrics: ["P/FFO FY2"] } });
+    // A basket's wall: the basket's members.
+    put({ ...office, source: { kind: "basket", id: "b1" } }, towers);
+    const b1 = (site.baskets as { id: string; tickers: string[] }[]).find((x) => x.id === "b1")!;
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "ZZZ", metric: "P/FFO FY2" }] })).error!, /ZZZ is no tile of this wall/);
+    await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: b1.tickers[0], metric: "P/FFO FY2" }] });
+    assert.deepEqual(Object.keys(stored()[0].tileOverrides), [b1.tickers[0].toUpperCase()]);
+    // No walls stored yet: the page's seed, as the page lists it, is what is edited and saved.
+    site.prefs.delete(wallsKey);
+    const seeded = (await run("edit_wall", { wall: "coverage", layout: "2x2" })).data;
+    assert.deepEqual([seeded.changed, stored().length, stored()[0].id, stored()[0].layout], [true, 1, "coverage", "2x2"]);
+    if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+    // The card calls the moved edits, and its menus are the tool's choices.
+    const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8");
+    for (const line of [
+      "const patch = (p: Partial<Wall>) => upsertWall(wallPatched(wall, p));",
+      "onClick={() => upsertWall(setTileOverride(wall, tk, null))}",
+      "{o.indicators ? ` · ${summarizeIndicators(o.indicators).join(\", \") || \"own indicators\"}` : \"\"}",
+      "const patchTemplate = (p: Partial<Wall[\"template\"]>) => upsertWall(wallTemplatePatched(wall, p));",
+      "const hasSlots = wallHasSlots(wall);",
+      "const sortValue = wallSortValue(wall);",
+      "if (!confirmReflow(\"Changing the sort\")) return;\n    upsertWall(wallSorted(wall, v));",
+      "if (confirmReflow(\"Changing the layout\")) upsertWall(wallLaidOut(wall, e.target.value as GridLayout));",
+      "if (confirmReflow(\"Changing the page size\")) upsertWall(wallPageSized(wall, e.target.value));",
+      "if (confirmReflow(\"Changing the sort metric\")) upsertWall(wallSortMetricSet(wall, m));",
+      "onChange={(m) => patchTemplate({ metrics: [m] })}",
+      "onChange={(e) => patchTemplate({ overlayClose: e.target.checked })}",
+      "onChange={(e) => patchTemplate({ sync: e.target.checked })}",
+      "upsertWall(wallTileSeriesSet(wall, addTk, addMetric));",
+    ]) assert.ok(page.replace(/\r\n/g, "\n").includes(line), line);
+    const sortMenu = page.slice(page.indexOf("data-testid={`wall-sort-${wall.id}`}"), page.indexOf("</select>", page.indexOf("data-testid={`wall-sort-${wall.id}`}")));
+    assert.deepEqual([...sortMenu.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]), [...WALL_SORTS]);
+    const crossMenu = page.slice(page.indexOf("data-testid={`wall-crosshair-${wall.id}`}"), page.indexOf("</select>", page.indexOf("data-testid={`wall-crosshair-${wall.id}`}")));
+    assert.deepEqual([...crossMenu.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]).sort(), ["all", "off", "window"]);
+  }
+
+  // arrange_wall: the card's Arrange grid. A move is its drag of a tile onto a slot (swapSlots), on the pages the grid
+  // shows (the page's order, read in the worker, laid out by wallPageTickers); reset is its Reset to automatic.
+  fresh();
+  {
+    const had = site.prefs.get(wallsKey);
+    const names = Array.from({ length: 10 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`);
+    const office = { id: "w-a", name: "Office", source: { kind: "list", tickers: names }, layout: "4x2", template: { metrics: ["P/FFO FY2"], sync: true }, createdAt: 1, updatedAt: 1 };
+    const towers = { ...office, id: "w-b", name: "Towers", source: { kind: "list", tickers: ["AAA"] } };
+    const put = (...w: Record<string, unknown>[]) => site.prefs.set(wallsKey, { walls: structuredClone(w) });
+    const stored = () => (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const order = [...names];
+    site.tryData["research-wall-order"] = { tickers: order };
+    put(office, towers);
+    const tries = site.tryPosts.length;
+    assert.match((await run("arrange_wall", { wall: "office" })).error!, /give moves \(tiles onto slots\) or reset \(back to automatic\), one of the two/);
+    assert.match((await run("arrange_wall", { wall: "office", reset: true, moves: [{ ticker: "T01", page: 1, slot: 2 }] })).error!, /one of the two/);
+    assert.match((await run("arrange_wall", { wall: "Nope", reset: true })).error!, /no wall is called "Nope"/);
+    assert.deepEqual((await run("arrange_wall", { wall: "office", reset: true })).data, { changed: false, id: "w-a", note: "the wall isn't arranged by hand: nothing written" });
+    assert.equal(site.tryPosts.length, tries, "a reset reads no order");
+    assert.match((await run("arrange_wall", { wall: "office", moves: [{ ticker: "ZZZ", page: 1, slot: 1 }] })).error!, /ZZZ is no tile of this wall$/);
+    assert.match((await run("arrange_wall", { wall: "office", moves: [{ ticker: "T01", page: 3, slot: 1 }] })).error!, /page 3: the wall has 2 pages/);
+    assert.match((await run("arrange_wall", { wall: "office", moves: [{ ticker: "T01", page: 1, slot: 9 }] })).error!, /slot 9: a page has 8 slots/);
+    assert.deepEqual((await run("arrange_wall", { wall: "office", moves: [{ ticker: "t03", page: 1, slot: 3 }] })).data.changed, false, "a tile on its own slot");
+    assert.equal(stored()[0].slots, undefined);
+    assert.deepEqual(site.tryPosts.at(-1), { screenId: "research-wall-order", spec: { wall: office }, fresh: true }, "the page's order, read fresh");
+    // T09 onto page 1 slot 1 swaps with T01; then T10 onto an empty slot takes it. Held to the grid's drags.
+    const moved = (await run("arrange_wall", { wall: "office", moves: [{ ticker: "t09", page: 1, slot: 1 }, { ticker: "T10", page: 2, slot: 8 }] })).data;
+    const byHand = swapSlots(swapSlots(office as never, order, { page: 1, idx: 0 }, { page: 0, idx: 0 }), order, { page: 1, idx: 1 }, { page: 1, idx: 7 });
+    assert.deepEqual(stored()[0].slots, byHand.slots);
+    const e = null;
+    assert.deepEqual(stored()[0].slots, { 0: ["T09", "T02", "T03", "T04", "T05", "T06", "T07", "T08"], 1: ["T01", e, e, e, e, e, e, "T10"] });
+    assert.deepEqual([moved.changed, moved.arranged_by_hand, moved.pages], [true, true, [
+      { page: 1, before: ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08"], after: ["T09", "T02", "T03", "T04", "T05", "T06", "T07", "T08"] },
+      { page: 2, before: ["T09", "T10", e, e, e, e, e, e], after: ["T01", e, e, e, e, e, e, "T10"] },
+    ]]);
+    assert.deepEqual(stored()[1], towers, "the other walls as they were");
+    // Arranged: the next move starts from the arrangement, and a tile that joined after it has no slot.
+    await run("arrange_wall", { wall: "w-a", moves: [{ ticker: "T10", page: 1, slot: 2 }] });
+    assert.deepEqual(stored()[0].slots, { 0: ["T09", "T10", "T03", "T04", "T05", "T06", "T07", "T08"], 1: ["T01", e, e, e, e, e, e, "T02"] });
+    site.tryData["research-wall-order"] = { tickers: [...order, "T11"] };
+    assert.match((await run("arrange_wall", { wall: "w-a", moves: [{ ticker: "T11", page: 1, slot: 1 }] })).error!, /T11 has no slot in the wall's arrangement .*: reset it first/);
+    site.tryData["research-wall-order"] = { tickers: order };
+    // A pairs wall's tiles are A/B.
+    put({ ...office, source: { kind: "pairs", legs: ["AAA", "BBB"] } }, towers);
+    site.tryData["research-wall-order"] = { tickers: ["AAA/BBB"] };
+    assert.match((await run("arrange_wall", { wall: "w-a", moves: [{ ticker: "AAA", page: 1, slot: 2 }] })).error!, /AAA is no tile of this wall \(a pairs wall's tiles are A\/B\)/);
+    site.tryData["research-wall-order"] = { tickers: order };
+    // The wall changed on the site while its order was read: nothing written.
+    put(office, towers);
+    let open!: () => void;
+    site.tryGate = new Promise<void>((r) => { open = r; });
+    const jobsBefore = site.tryJobs.length;
+    const pending = run("arrange_wall", { wall: "w-a", moves: [{ ticker: "T09", page: 1, slot: 1 }] });
+    // Held at its first run, after it read the wall: a fixed wait loses that race on a busy machine.
+    while (site.tryJobs.length === jobsBefore) await new Promise((r) => setTimeout(r, 5));
+    put({ ...office, name: "Office (renamed)", updatedAt: 2 }, towers);
+    open();
+    site.tryGate = null;
+    assert.match((await pending).error!, /the wall changed on the site while its order was read: call again/);
+    assert.equal(stored()[0].slots, undefined);
+    // Reset to automatic: the slots dropped, as the grid's button patches the card.
+    put({ ...office, slots: { 0: ["T02", "T01"] } }, towers);
+    const reset = (await run("arrange_wall", { wall: "office", reset: true })).data;
+    assert.deepEqual([reset.changed, reset.arrangement_cleared, "slots" in stored()[0]], [true, true, false], "the store keeps JSON: the slots are gone");
+    assert.deepEqual({ ...stored()[0], updatedAt: 1 }, { ...office, dataMode: stored()[0].dataMode });
+    // No walls stored yet: the page's seed is what is arranged and saved.
+    site.prefs.delete(wallsKey);
+    site.tryData["research-wall-order"] = { tickers: names.slice(0, 9) };
+    const seeded = (await run("arrange_wall", { wall: "coverage", moves: [{ ticker: "T09", page: 1, slot: 1 }] })).data;
+    assert.deepEqual([seeded.changed, stored().length, stored()[0].id, stored()[0].slots[0][0], stored()[0].slots[1][0]], [true, 1, "coverage", "T09", "T01"]);
+    delete site.tryData["research-wall-order"];
+    if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+    // The grid as the card draws it: the hook's order, wallPageTickers' rows padded to the page, the drag's swap, the
+    // Reset button's patch.
+    const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8").replace(/\r\n/g, "\n");
+    const lib = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "const { tickers, pages } = useWallTickers(wall);",
+      "if (from.page !== to.page || from.idx !== to.idx) upsertWall(swapSlots(wall, tickers, from, to));",
+      "const row = wallPageTickers(wall, tickers, p);\n              const cells = Array.from({ length: size }, (_, i) => row[i] ?? null);",
+      "{Array.from({ length: pages }, (_, p) => {",
+      "onClick={() => patch({ slots: undefined })}",
+    ]) assert.ok(page.includes(line), line);
+    for (const line of [
+      "return orderedWallTickers(wall, raw, baskets, sortMetric && latest?.metric === sortMetric ? latest.map : undefined);",
+      "const pages = wall ? wallPageCount(wall, tickers) : 1;",
+      "const sortMetric = wallSortMetricOf(wall);",
+    ]) assert.ok(lib.includes(line), line);
+  }
+
+  // set_wall_indicators: the wall page's Indicators panel. On every tile it is the panel's apply to all
+  // (lib/wallCardEdits wallIndicatorsForAll); on tiles, an edit on one (lib/walls applyTileEdit, the wall's own while
+  // Sync is on). The calls become indicators as a saved chart's do, in the worker's own run, and each is checked on the
+  // tiles' lines, a tile's first series as closes, told it lacks candles.
+  fresh();
+  {
+    const [{ applyHandoffIndicators }, { conditionIndicators }, { wallIndicatorsForAll }, { applyTileEdit, effectiveTileTemplate }] = await Promise.all([
+      import("../client/src/lib/handoffApply"), import("../client/src/stock-alerts/viz/condition-indicators"), import("../client/src/lib/wallCardEdits"),
+      import("../client/src/lib/walls"),
+    ]);
+    const ind = (exprs: string[], base = {}) => applyHandoffIndicators(base, conditionIndicators(exprs).indicators);
+    const had = site.prefs.get(wallsKey);
+    const desk = {
+      id: "w-d", name: "Desk", source: { kind: "list", tickers: ["AAA", "BBB", "CCC", "OFFX"] }, layout: "2x2",
+      template: { metrics: ["P/FFO FY2"], sync: true, indicators: ind(["sma(50)"]).ind },
+      tileOverrides: { BBB: { metrics: ["P/FFO FY2"], indicators: ind(["rsi(14)"]).ind }, CCC: { indicators: ind(["ema(9)"]).ind } },
+      createdAt: 1, updatedAt: 1,
+    };
+    const put = (...w: Record<string, unknown>[]) => site.prefs.set(wallsKey, { walls: structuredClone(w) });
+    const stored = () => (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const bare = (w: Record<string, unknown>) => ({ ...w, createdAt: 0, updatedAt: 0, dataMode: undefined });
+    site.tryData["research-wall-order"] = { tickers: ["AAA", "BBB", "CCC", "OFFX"] };
+    put(desk);
+    for (const [args, why] of [
+      [{ wall: "desk" }, /give `indicators`, or `replace: true` with none/],
+      [{ wall: "nope", indicators: ["sma(5)"] }, /no wall is called "nope"/],
+      [{ wall: "desk", indicators: ["sma(20) > 3"] }, /"sma\(20\) > 3" is a test, not an indicator/],
+      [{ wall: "desk", indicators: ["sma(4)_weekly"] }, /a tile's indicators are on the tile's own bars \(its C \/ W \/ M chip sets them\)/],
+      [{ wall: "desk", indicators: ["valuation(key='p_ffo_fy1')"] }, /a valuation is a series, not an indicator on a tile/],
+      [{ wall: "desk", indicators: ["sma(5)", "cci(20)"] }, /Charts draws "cci\(20\)" on candles only, and a wall's tiles are lines/],
+      [{ wall: "desk", indicators: ["atr(14)"] }, /the engine can't compute "atr\(14\)" on the wall's tiles, lines of one value a bar \(no highs, lows, opens or volume\): it reads highs/],
+      [{ wall: "desk", indicators: ["sma(5)"], tiles: ["ZZZ"] }, /ZZZ is no tile of this wall$/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("set_wall_indicators", args)).error!, why);
+    assert.deepEqual(bare(stored()[0]), bare(desk), "no refusal wrote anything");
+
+    // Every tile: added beside the wall's own, the tiles' own indicators dropped, a tile's series kept.
+    seriesCalls.length = 0;
+    const all = (await run("set_wall_indicators", { wall: "DESK", indicators: ["sma(20)", " zscore(20) ", "sma(20)"] })).data;
+    const want = ind(["sma(20)", "zscore(20)"], desk.template.indicators);
+    assert.deepEqual(bare(stored()[0]), bare(wallIndicatorsForAll(desk as any, want.ind) as any));
+    assert.deepEqual(stored()[0].tileOverrides, { BBB: { metrics: ["P/FFO FY2"] } }, "BBB keeps its own series");
+    assert.deepEqual(seriesCalls.map((c) => [c.expression, c.n, c.lack]), [["sma(20)", 40, "candles"], ["sma(20)", 40, "candles"], ["sma(20)", 40, "candles"], ["zscore(20)", 40, "candles"], ["zscore(20)", 40, "candles"], ["zscore(20)", 40, "candles"]], "each call on AAA's, BBB's and CCC's lines; OFFX has none");
+    assert.deepEqual(seriesCalls[0].close, Array.from({ length: 40 }, (_, i) => 20 + ((10 - 20) * i) / 39), "AAA's P/FFO FY2");
+    assert.deepEqual([all.changed, all.on, all.indicators, all.tiles_reset, all.unchecked_tiles, all.not_drawn_on], [true, "every tile", want.labels, ["BBB", "CCC"], 1, { "zscore(20)": { CCC: "a line that never moves has no z-score" } }]);
+    const again = (await run("set_wall_indicators", { wall: "desk", indicators: ["sma(20)"] })).data;
+    assert.deepEqual(again, { changed: false, id: "w-d", note: "the tiles draw these already: nothing written" });
+
+    // A tile: an edit on that tile, `replace` making its indicators exactly these.
+    put(desk);
+    seriesCalls.length = 0;
+    const one = (await run("set_wall_indicators", { wall: "desk", tiles: [" aaa "], indicators: ["rsi(14)"], replace: true })).data;
+    assert.deepEqual(bare(stored()[0]), bare(applyTileEdit(desk as any, "AAA", { indicators: ind(["rsi(14)"]).ind }) as any));
+    assert.deepEqual([one.on, one.tiles_reset, seriesCalls.map((c) => c.expression)], [["AAA"], undefined, ["rsi(14)"]], "checked on AAA's line alone");
+    assert.deepEqual(effectiveTileTemplate(stored()[0] as any, "BBB").indicators, desk.tileOverrides.BBB.indicators, "the other tiles untouched");
+    // Added to what the tile draws now (its own, else the wall's).
+    put(desk);
+    await run("set_wall_indicators", { wall: "desk", tiles: ["BBB"], indicators: ["sma(10)"] });
+    assert.deepEqual(stored()[0].tileOverrides.BBB, { metrics: ["P/FFO FY2"], indicators: ind(["sma(10)"], desk.tileOverrides.BBB.indicators).ind });
+
+    // Sync on: an edit on a tile is the wall's own, so every tile on every page follows it.
+    const synced = { ...desk, template: { ...desk.template, syncEdits: true } };
+    put(synced);
+    assert.match((await run("set_wall_indicators", { wall: "desk", tiles: ["AAA", "BBB"], indicators: ["sma(5)"] })).error!, /the wall's Sync is on, so an edit on any tile is every tile's: give one tile, or no `tiles`/);
+    const viaSync = (await run("set_wall_indicators", { wall: "desk", tiles: ["AAA"], indicators: ["sma(5)"] })).data;
+    assert.deepEqual(bare(stored()[0]), bare(applyTileEdit(synced as any, "AAA", { indicators: ind(["sma(5)"], desk.template.indicators).ind }) as any));
+    assert.deepEqual([viaSync.sync, viaSync.tiles_reset], ["the wall's Sync is on: the edit is the wall's own, so every tile on every page draws it", ["BBB", "CCC"]]);
+
+    // None, replacing: no indicators on any tile, nothing for the engine to check.
+    put(desk);
+    seriesCalls.length = 0;
+    const cleared = (await run("set_wall_indicators", { wall: "desk", replace: true })).data;
+    assert.deepEqual([cleared.indicators, stored()[0].template.indicators, stored()[0].tileOverrides, seriesCalls.length], ["none", {}, { BBB: { metrics: ["P/FFO FY2"] } }, 0]);
+
+    // The wall changed on the site while its tiles were read: nothing written.
+    put(desk);
+    let open!: () => void;
+    site.tryGate = new Promise<void>((r) => { open = r; });
+    const jobsBefore = site.tryJobs.length;
+    const pending = run("set_wall_indicators", { wall: "desk", indicators: ["sma(5)"] });
+    // Held at its first run, after it read the wall: a fixed wait loses that race on a busy machine.
+    while (site.tryJobs.length === jobsBefore) await new Promise((r) => setTimeout(r, 5));
+    put({ ...desk, name: "Desk (renamed)", updatedAt: 2 });
+    open();
+    site.tryGate = null;
+    assert.match((await pending).error!, /the wall changed on the site while its tiles were read: call again/);
+    assert.deepEqual(stored()[0].template.indicators, { ...desk.template.indicators }, "the renamed wall as the site wrote it");
+    delete site.tryData["research-wall-order"];
+    if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+
+    // The page's own: its panel's apply to all and an edit on a tile, and tiles drawn as lines (no candles, no name's).
+    const page = fs.readFileSync("client/src/pages/WallPage.tsx", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "upsertWall(wallIndicatorsForAll(wall, ind));",
+      "upsertWall(applyTileEdit(wall, tk, { indicators: ind }));",
+      "onApplyToAllPanes={applyIndicatorsToAll}",
+      "onChangeIndicators={(paneId, ind) => setTileIndicators(paneId, ind)}",
+      "pageTickers.forEach((tk, i) => { if (tk) m[i + 1] = effectiveTileTemplate(wall, tk).indicators; });",
+      "ohlcData={null}\n                  activeTicker={null}",
+    ]) assert.ok(page.includes(line), line);
+    assert.ok(fs.readFileSync("client/src/components/IndicatorsPanel.tsx", "utf8").includes("export { cloneIndicators };"), "the panel's clone is the module's");
   }
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.
@@ -4132,6 +4826,131 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/driverScanRun.ts"), "utf8"), /export const BASKET_SPEC_PREFIX = "BASKET:";/);
   assert.equal(isModeScopedKey(MATRIX_LISTS_KEY), false, "one list for both data sources");
   site.prefs.delete(MATRIX_LISTS_KEY);
+
+  // save_pair_template: Correlation › Pairwise's Templates Save (pages/Correlation.tsx saveCurrentTemplate →
+  // lib/corrPairTemplates): the template the tab's own Save makes of its opening state, with what was asked.
+  const ptHad = site.prefs.get(PAIR_TEMPLATES_KEY);
+  site.prefs.delete(PAIR_TEMPLATES_KEY);
+  const ptStored = () => site.prefs.get(PAIR_TEMPLATES_KEY) as PairTemplate[];
+  assert.match((await run("save_pair_template", { name: " ", a: "AAA", b: "MACRO:DGS10" })).error!, /the template needs a name/);
+  assert.match((await run("save_pair_template", { name: "X", a: "AAA:Made Up", b: "MACRO:DGS10" })).error!, /leg a: no workbook name has a series called "Made Up"/);
+  assert.match((await run("save_pair_template", { name: "X", a: "AAA", b: "BBB:Nope" })).error!, /leg b: no workbook name/);
+  assert.match((await run("save_pair_template", { name: "X", a: "AAA", b: "MACRO:NOPE" })).error!, /no macro series "NOPE" in the site's catalog/);
+  assert.match((await run("save_pair_template", { name: "X", a: "BASKET:zz", b: "AAA" })).error!, /no saved basket "zz"/);
+  assert.match((await run("save_pair_template", { name: "X", a: "A/B", b: "AAA" })).error!, /not a series: A\/B/);
+  assert.ok((await run("save_pair_template", { name: "X", a: "AAA", b: "BBB", transform_a: { kind: "macd", period: 12 } })).error, "a transform the tab doesn't offer");
+  assert.ok((await run("save_pair_template", { name: "X", a: "AAA", b: "BBB", transform_b: { kind: "rsi", period: 1 } })).error, "a period the tab doesn't take");
+  assert.equal(site.prefs.get(PAIR_TEMPLATES_KEY), undefined, "nothing refused is saved");
+  const ptFirst = (await run("save_pair_template", {
+    name: " Yield vs rates ", a: "aaa:Dividend Yield", b: "macro:DGS10", transform_a: { kind: "zscore", period: 60 }, mode: "levels", frequency: "weekly", window: 52, lag: 3, sample: "5y", extra_window: 26,
+  })).data;
+  const ptAt = Number(ptStored()[0].id.slice("tpl-".length));
+  assert.ok(Number.isInteger(ptAt) && ptAt > 1.7e12, "tpl-<the time>, the tab's id");
+  assert.deepEqual(ptStored(), [pairTemplateOf({
+    specA: "AAA:Dividend Yield", specB: "MACRO:DGS10", corrTransformA: { kind: "zscore", period: 60 }, corrTransformB: null, corrMode: "levels", corrFreq: "weekly", corrWindow: "52", corrLag: "3",
+    visibleWindows: new Set([60, 252]), customWindow: "26", customWindowOn: true, visibleCorrCharts: new Set(CHART_KEYS), corrLayout: "2x2", corrPanesVisible: 4, corrTimeRange: "1Y",
+    corrSample: "5y", corrChange: {}, indicatorsMap: {},
+  }, "Yield vs rates", ptAt)], "the tab's own Save, on its opening chart choices");
+  assert.deepEqual([ptStored()[0].metricA, ptStored()[0].macroA, ptStored()[0].metricB, ptStored()[0].macroB], ["Dividend Yield", null, null, "MACRO:DGS10"], "a stock leg keeps its metric, a macro leg itself");
+  assert.deepEqual([ptFirst.saved, ptFirst.template.a, ptFirst.template.b, ptFirst.template.transform_a, ptFirst.template.extra_window, ptFirst.templates_now], [true, "Dividend Yield", "MACRO:DGS10", "zscore(60)", "26", 1]);
+  const ptPlain = (await run("save_pair_template", { name: "Plain", a: "BBB", b: "basket:my office" })).data;
+  const ptPlainRow = ptStored()[1];
+  assert.deepEqual(
+    [ptPlainRow.metricA, ptPlainRow.macroA, ptPlainRow.metricB, ptPlainRow.macroB, ptPlainRow.corrMode, ptPlainRow.corrFreq, ptPlainRow.corrWindow, ptPlainRow.corrLag, ptPlainRow.corrSample, ptPlainRow.customWindow, ptPlainRow.customWindowOn, ptPlainRow.transformA, ptPlainRow.transformB, ptPlainRow.indicators, ptPlainRow.corrChange],
+    ["close", null, null, null, "returns", "daily", "60", "0", "all", "90", false, null, null, {}, {}],
+    "the tab as it opens (PAIRWISE_DEFAULTS), a bare ticker its close, a basket leg left as the open pair's",
+  );
+  assert.equal(ptPlain.template.b, "the pair's own leg (a basket)");
+  const ptTwin = (await run("save_pair_template", { name: "Plain", a: "CCC", b: "DDD" })).data;
+  assert.deepEqual([ptTwin.saved, ptTwin.already_there.id, ptStored().length], [false, ptPlainRow.id, 2], "the same name is kept unless replace");
+  const ptCase = (await run("save_pair_template", { name: "PLAIN", a: "CCC", b: "DDD" })).data;
+  assert.deepEqual([ptCase.saved, ptStored().length], [true, 3], "another case is another name, as the tab matches them");
+  assert.equal(new Set(ptStored().map((t) => t.id)).size, 3, "each its own id");
+  const ptOver = (await run("save_pair_template", { name: "Plain", a: "CCC:P/FFO FY2", b: "DDD", lag: 900 })).error;
+  assert.ok(ptOver, "a lag past the tab's 500 is refused");
+  const ptReplaced = (await run("save_pair_template", { name: "Plain", a: "CCC:P/FFO FY2", b: "DDD", lag: -500, replace: true })).data;
+  assert.deepEqual([ptReplaced.saved, ptReplaced.replaced.id, ptStored().map((t) => t.name), ptStored()[2].metricA, ptStored()[2].corrLag], [true, ptPlainRow.id, ["Yield vs rates", "PLAIN", "Plain"], "P/FFO FY2", "-500"], "replaced, and last, as the tab's Save leaves it");
+  const ptKept = ptStored();
+  site.prefs.set(PAIR_TEMPLATES_KEY, { not: "a list" });
+  assert.match((await run("save_pair_template", { name: "Y", a: "AAA", b: "BBB" })).error!, /aren't a list: left as they are/);
+  assert.match((await run("delete_saved", { kind: "pair_template" })).error!, /aren't a list: left as they are/);
+  site.prefs.set(PAIR_TEMPLATES_KEY, ptKept);
+  // delete_saved, kind pair_template: the tab's ×.
+  assert.deepEqual((await run("delete_saved", { kind: "pair_template" })).data.saved.map((t: { name: string }) => t.name), ["Yield vs rates", "PLAIN", "Plain"]);
+  assert.ok((await run("delete_saved", { kind: "pair_template", which: "plain" })).error, "two of one label (case aside): the id tells them apart");
+  const ptGone = (await run("delete_saved", { kind: "pair_template", which: ptKept[0].id })).data;
+  assert.deepEqual([ptGone.deleted, ptGone.was.name, ptGone.was.a, ptGone.left, ptStored().map((t) => t.name)], [true, "Yield vs rates", "Dividend Yield", 2, ["PLAIN", "Plain"]]);
+  if (ptHad === undefined) site.prefs.delete(PAIR_TEMPLATES_KEY); else site.prefs.set(PAIR_TEMPLATES_KEY, ptHad);
+  {
+    const corr = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/Correlation.tsx"), "utf8").replace(/\r\n/g, "\n");
+    for (const bit of [
+      "const tpl = pairTemplateOf({", "}, name, Date.now());", "const next = withPairTemplate(pairTemplates, tpl);", "const next = pairTemplatesWithout(prev, id);", "saveServerPref(PAIR_TEMPLATES_KEY, list);",
+      "useState<Set<number>>(new Set(PAIRWISE_VIEW_OPENING.visibleWindows));", "useState<Set<string>>(() => new Set(CHART_KEYS));", "useState<GridLayout>(PAIRWISE_VIEW_OPENING.corrLayout);",
+      "useState<number | \"all\">(PAIRWISE_VIEW_OPENING.corrPanesVisible);", "initialHandoff?.timeRange ?? PAIRWISE_VIEW_OPENING.corrTimeRange", "handoffCustom ?? PAIRWISE_VIEW_OPENING.customWindow",
+      "const [corrTransformA, setCorrTransformA] = useState<LegTransform | null>(null);", "const [indicatorsMap, setIndicatorsMap] = useState<Record<number, ActiveIndicators>>({});",
+      "return metric ? { a: { metric, mode: h!.changeA! } } : {};", "{ value: \"hourly\", label: \"1H\" },", "{ value: \"quarterly\", label: \"Q\" },",
+    ]) assert.ok(corr.includes(bit), bit);
+    assert.deepEqual(PAIRWISE_VIEW_OPENING, { visibleWindows: [60, 252], customWindow: "90", corrLayout: "2x2", corrPanesVisible: 4, corrTimeRange: "1Y" }, "as the page opened before they moved");
+    assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/corrPairTemplates.ts"), "utf8"), /const BASKET_LEG_PREFIX = "BASKET:";/, "lib/driverScanRun's BASKET_SPEC_PREFIX");
+    assert.equal(isModeScopedKey(PAIR_TEMPLATES_KEY), false, "one list for both data sources");
+  }
+
+  // save_universal_screen: the Universal Hit-Rate screener's "Save screen" (pages/UniversalScreener.tsx saveScreen →
+  // lib/universalSavedScreens), on research_screen's reading of the page's settings; nothing runs.
+  const usHad = site.prefs.get(SAVED_SCREENS_KEY);
+  site.prefs.delete(SAVED_SCREENS_KEY);
+  const usStored = () => site.prefs.get(SAVED_SCREENS_KEY) as SavedScreen[];
+  const usRuns = site.tryPosts.length;
+  const usUntimed = (x: SavedScreen) => ({ ...x, universe: x.universe ? { ...x.universe, savedAt: "" } : x.universe });
+  assert.match((await run("save_universal_screen", { name: " ", tickers: ["AAA"] })).error!, /the screen needs a name/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], settings: { signals: ["rsi"] } })).error!, /signals isn't taken here/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], settings: { families: ["pair"] } })).error!, /families: one or more of technical/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], settings: { nope: 1 } })).error!, /no setting "nope"/);
+  assert.match((await run("save_universal_screen", { name: "X", tickers: ["AAA"], frequency: "monthly", settings: { horizon: "1W" } })).error!, /monthly bars have no 1W horizon/);
+  assert.equal(site.prefs.get(SAVED_SCREENS_KEY), undefined, "nothing refused is saved");
+  const usFirst = (await run("save_universal_screen", { name: " Weekly hits ", tickers: ["aaa", "BBB", "ccc", "AAA"], frequency: "weekly", settings: { horizon: "3M", hit_rate_pct: 65, families: ["technical", "valuation"] } })).data;
+  const usRow = usStored()[0];
+  const usAt = Number(usRow.id.slice("scr-".length));
+  assert.ok(Number.isInteger(usAt) && usAt > 1.7e12, "scr-<the time>, the page's id");
+  assert.match(usRow.universe!.savedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual(usStored().map(usUntimed), [usUntimed(savedScreenOf({
+    settings: universalSweepSettings({ barMode: "weekly", horizon: "3M", hitRatePct: 65, targetPct: UNIVERSAL_SETTINGS.targetPct, families: ["technical", "valuation"] }),
+    universeMode: "global", classifyDim: "sector", classifyVal: "", basketId: "", globalDim: "sector", globalDimVal: "", globalStart: "blank",
+    classFilters: emptyClassFilters(), classSearch: "", manualTickers: ["AAA", "BBB", "CCC"], geoNations: [], geoExchanges: [], colFilters: {}, universeTickers: ["AAA", "BBB", "CCC"],
+  }, "Weekly hits", usAt))], "the page's own Save: the names typed on its Global scope from blank, and pinned");
+  assert.deepEqual([usFirst.saved, usFirst.screen.names, usFirst.screen.bars, usFirst.screen.scope, usFirst.bars, usFirst.settings.hit_rate_pct, usFirst.screens_now], [true, 3, "weekly", "global", "weekly", 65, 1]);
+  assert.equal(site.tryPosts.length, usRuns, "nothing ran");
+  const usPlain = (await run("save_universal_screen", { name: "Office", list: "My Office" })).data;
+  const usPlainRow = usStored()[1];
+  assert.deepEqual([usPlain.saved, usPlainRow.settings.barMode, usPlainRow.settings.horizon, usPlainRow.manualTickers, usPlainRow.universe!.tickers],
+    [true, "daily", UNIVERSAL_SETTINGS.horizon, site.baskets.find((b) => b.name === "My Office")!.tickers, site.baskets.find((b) => b.name === "My Office")!.tickers], "a list's names as they are today, on the page's opening settings");
+  const usTwin = (await run("save_universal_screen", { name: "Office", tickers: ["AAA"] })).data;
+  assert.deepEqual([usTwin.saved, usTwin.already_there.id, usStored().length], [false, usPlainRow.id, 2], "the same name is kept unless replace");
+  const usOver = (await run("save_universal_screen", { name: "Office", tickers: ["DDD"], replace: true })).data;
+  assert.deepEqual([usOver.saved, usOver.replaced.id, usStored().map((x) => x.name), usStored()[1].manualTickers], [true, usPlainRow.id, ["Weekly hits", "Office"], ["DDD"]], "replaced, and last, as the page's Save leaves it");
+  assert.notEqual(usStored()[1].id, usPlainRow.id);
+  const usKept = usStored();
+  site.prefs.set(SAVED_SCREENS_KEY, { not: "a list" });
+  assert.match((await run("save_universal_screen", { name: "Y", tickers: ["AAA"] })).error!, /aren't a list: left as they are/);
+  assert.match((await run("delete_saved", { kind: "universal_screen" })).error!, /aren't a list: left as they are/);
+  site.prefs.set(SAVED_SCREENS_KEY, usKept);
+  // delete_saved, kind universal_screen: the page's ×.
+  assert.deepEqual((await run("delete_saved", { kind: "universal_screen" })).data.saved.map((x: { name: string; names: number }) => [x.name, x.names]), [["Weekly hits", 3], ["Office", 1]]);
+  const usGone = (await run("delete_saved", { kind: "universal_screen", which: "weekly hits" })).data;
+  assert.deepEqual([usGone.deleted, usGone.was.id, usGone.left, usStored().map((x) => x.name)], [true, usRow.id, 1, ["Office"]]);
+  if (usHad === undefined) site.prefs.delete(SAVED_SCREENS_KEY); else site.prefs.set(SAVED_SCREENS_KEY, usHad);
+  {
+    const uni = fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/pages/UniversalScreener.tsx"), "utf8").replace(/\r\n/g, "\n");
+    for (const bit of [
+      "const snap = savedScreenOf({", "}, name, Date.now());", "const next = withSavedScreen(savedScreens, snap);", "const next = savedScreensWithout(prev, id);", "saveServerPref(SAVED_SCREENS_KEY, list);",
+      "const [classifyDim, setClassifyDim] = useState(UNIVERSAL_SCOPE_OPENING.classifyDim);", "const [globalDim, setGlobalDim] = useState(UNIVERSAL_SCOPE_OPENING.globalDim);",
+      // Typed names on Global from blank are exactly the names (lib/classFilterCore's blank rule), and the pin keeps them.
+      "const blankGlobal = universeMode === \"global\" && globalStart === \"blank\" && !globalDimVal;", "if (isTemplateUniverse(s.universe)) universePin.use(s.name, s.universe, mode ?? \"live\");",
+      "setManualTickers(new Set(Array.isArray(s.manualTickers) ? s.manualTickers : []));",
+    ]) assert.ok(uni.includes(bit), bit);
+    assert.match(fs.readFileSync(path.join(import.meta.dirname, "..", "client/src/lib/classFilterCore.ts"), "utf8"), /if \(opts\?\.blank && !hasClassFilters\(filters\) && !search && !opts\.geoActive\) \{\r?\n\s+return manualTickers\.size \? rows\.filter\(\(r\) => manualTickers\.has\(r\.ticker\)\) : \[\];/);
+    assert.equal(isModeScopedKey(SAVED_SCREENS_KEY), false, "one list for both data sources");
+  }
 
   // save_ranking_template: the Ranking page's own body.
   fresh();
