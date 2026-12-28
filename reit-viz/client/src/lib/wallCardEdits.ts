@@ -5,6 +5,7 @@
 import type { TileOverride, Wall, WallSort, WallTileTemplate } from "@/lib/walls";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
 import type { ActiveIndicators } from "@/components/ChartPane";
+import { cloneIndicators } from "@/lib/indicatorClone";
 
 /** Tiles a page: the wall's own, else every slot of its layout. */
 export function wallPageSize(wall: Wall): number {
@@ -122,4 +123,16 @@ export function swapSlots(wall: Wall, ordered: string[], from: { page: number; i
   a[from.idx] = b[to.idx] ?? null;
   b[to.idx] = tmp;
   return { ...wall, slots };
+}
+
+/** The wall page's Indicators panel "apply to all" (pages/WallPage applyIndicatorsToAll, moved out as it stood): the
+ *  indicators become the wall's own (`template.indicators`), and every tile's own indicators are dropped; a tile keeps
+ *  its other settings. */
+export function wallIndicatorsForAll(wall: Wall, ind: ActiveIndicators): Wall {
+    const overrides: Record<string, TileOverride> = {};
+    for (const [tk, o] of Object.entries(wall.tileOverrides ?? {})) {
+      const { indicators: _drop, ...rest } = o;
+      if (rest.metrics?.length || rest.overlayClose != null || rest.view) overrides[tk] = rest;
+    }
+    return { ...wall, template: { ...wall.template, indicators: cloneIndicators(ind) }, tileOverrides: Object.keys(overrides).length ? overrides : undefined };
 }

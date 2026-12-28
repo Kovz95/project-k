@@ -12,7 +12,7 @@ import type { Wall } from "@/lib/walls";
 import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
 import { MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import { tryKit, type Kit } from "./siteTools";
-import type { Api, ApiAnswer, Ctx } from "./tools";
+import type { Api, ApiAnswer, Bars, Ctx } from "./tools";
 
 /** The grids a wall's window takes (components/GridLayoutPicker GridLayout; the type-check fails on one missing). */
 export const WALL_LAYOUTS = ["1x1", "2x1", "1x2", "2x2", "3x2", "2x3", "3x3", "4x2", "2x4", "4x4"] as const satisfies readonly GridLayout[];
@@ -228,6 +228,7 @@ export function wallTools(k: Kit): void {
   }), true);
   editWallTool(k);
   arrangeWallTool(k);
+  setWallIndicatorsTool(k);
 }
 
 /** A stored wall by its id, else its exact name (case aside): the Walls page lists them by name. */
@@ -433,6 +434,103 @@ export function arrangeWallTool(k: Kit): void {
     need(await api.post(wallsPrefPath, { value: { walls: next } }), "saving the wall");
     return {
       changed: true, id: stamped.id, ...(a.reset ? { arrangement_cleared: true } : { pages, arranged_by_hand: true }),
+      ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : {}),
+    };
+  }), true);
+}
+
+/** A wall's indicators (the wall page's Indicators panel): on every tile, its apply to all, or on tiles, an edit on one. */
+export function setWallIndicatorsTool(k: Kit): void {
+  const { tool, d, api, need } = k;
+  const { tryRun } = tryKit(k);
+  tool("set_wall_indicators", {
+    title: "Set a chart wall's indicators",
+    description: [
+      "Set the indicators a wall's tiles draw on Chart Walls, as the wall page's Indicators panel does. `indicators` are alert-engine calls (sma(50), rsi(14), bbands(20, 2); list_indicators has them), each Charts' own indicator where the two agree, else the engine's line (`engine_lines`).",
+      "With no `tiles` they go on every tile, as the panel's apply to all: they become the wall's own, and a tile's own indicators are dropped (`tiles_reset`). With `tiles` (on a pairs wall A/B) they go on those only, as an edit on one tile does; while the wall's Sync is on, that edit is every tile's.",
+      "They are added beside what the tiles draw now, unless `replace: true`, which makes them exactly these (none given: no indicators).",
+      "A tile is a line, one value a bar, so each call is checked on the tiles' lines as the engine computes one there: one that reads highs, lows, opens or volume, or that Charts draws on candles only, is refused and nothing is saved. A tile it can't be drawn on is named (`not_drawn_on`).",
+    ].join(" "),
+    inputSchema: {
+      wall: z.string().min(1).max(120),
+      indicators: z.array(z.string().min(1).max(200)).max(8).default([]),
+      tiles: z.array(z.string().min(1).max(40)).min(1).max(50).optional(),
+      replace: z.boolean().default(false),
+    },
+    // Destructive: on every tile it drops a tile's own indicators, and `replace` drops what the tiles drew.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false, title: "Set a chart wall's indicators" },
+  }, (async (a: { wall: string; indicators: string[]; tiles?: string[]; replace: boolean }, ctx: Ctx) => {
+    const exprs = [...new Set(a.indicators.map((e) => e.trim()).filter(Boolean))];
+    if (!exprs.length && !a.replace) throw new Error("give `indicators`, or `replace: true` with none to take the tiles' indicators off");
+    for (const e of exprs) {
+      if (/[<>]|[=!]=/.test(e.replace(/'[^']*'|"[^"]*"/g, ""))) throw new Error(`"${e}" is a test, not an indicator: give the call alone (sma(50), not close > sma(50))`);
+      if (/_(weekly|monthly)\s*$/i.test(e)) throw new Error(`"${e}": a tile's indicators are on the tile's own bars (its C / W / M chip sets them): give the call without _weekly or _monthly`);
+    }
+    if (exprs.length && !d.series) throw new Error("the indicator engine isn't running on the server, so the indicators can't be checked: nothing was saved");
+    const walls = await storedWalls(api, need);
+    const was = wallNamed(walls, a.wall);
+    const sync = !!was.template.syncEdits;
+    const asked = a.tiles ? [...new Set(a.tiles.map((t) => t.trim().toUpperCase()))] : undefined;
+    if (asked && sync && asked.length > 1) throw new Error("the wall's Sync is on, so an edit on any tile is every tile's: give one tile, or no `tiles` (every tile)");
+    const busy = { changed: false, running: true, note: "the site is busy with another run: call set_wall_indicators again with the same arguments" };
+    const order = await tryRun("research-wall-order", { wall: was }, true, ctx);
+    if (order.status === "running") return busy;
+    const tickers = ((order.data as { tickers?: string[] } | undefined)?.tickers ?? []) as string[];
+    for (const tk of asked ?? []) {
+      if (!tickers.includes(tk)) throw new Error(`${tk} is no tile of this wall${was.source.kind === "pairs" ? " (a pairs wall's tiles are A/B)" : ""}`);
+    }
+    const run = await tryRun("research-wall-indicators", { wall: was, tiles: asked, expressions: exprs, replace: a.replace, lines: asked ?? tickers }, true, ctx);
+    if (run.status === "running") return busy;
+    const r = run.data as {
+      wall: Wall; labels: string[]; engine: string[]; omitted: string[]; valuations: string[]; onCandlesOnly: string[]; lines: Record<string, string>;
+    };
+    if (r.valuations.length) throw new Error(`a valuation is a series, not an indicator on a tile: plot it as the tiles' series (edit_wall's \`metric\` or \`tile_series\`) (${r.valuations.join(", ")})`);
+    if (r.onCandlesOnly.length) throw new Error(`Charts draws ${r.onCandlesOnly.map((e) => `"${e}"`).join(", ")} on candles only, and a wall's tiles are lines: it would draw nothing there, so nothing was saved`);
+
+    // The engine's check, on each tile's line: the first series it plots (a pair's tile on its first leg's, the same kind
+    // of line), its values as closes, told it lacks candles. A tile whose line the site has no stored series of isn't checked.
+    const notOn: Record<string, Record<string, string>> = {};
+    let unchecked = 0;
+    if (exprs.length) {
+      const byMetric = new Map<string, Awaited<ReturnType<typeof k.trailing>>>();
+      const lineOf = new Map<string, Bars | null>();
+      for (const [tile, metric] of Object.entries(r.lines)) {
+        if (!byMetric.has(metric)) byMetric.set(metric, await k.trailing(api, metric, 17 * 252));
+        const s2 = byMetric.get(metric)![tile.split("/")[0]];
+        const pts = (s2?.dates ?? []).map((day, i) => ({ day, v: s2!.values[i] })).filter((x) => Number.isFinite(x.v));
+        const vs = pts.map((x) => x.v);
+        lineOf.set(tile, pts.length ? { dates: pts.map((x) => x.day), open: vs, high: vs, low: vs, close: vs } : null);
+      }
+      unchecked = [...lineOf.values()].filter((b) => !b).length;
+      for (const expression of exprs) {
+        const fails: Record<string, string> = {};
+        let ok = 0;
+        for (const [tile, bars] of lineOf) {
+          if (!bars) continue;
+          try { await d.series!(expression, bars, "candles"); ok++; } catch (e) { fails[tile] = (e as Error).message; }
+        }
+        const failed = Object.keys(fails);
+        if (!ok && failed.length) throw new Error(`the engine can't compute "${expression}" on the wall's tiles, lines of one value a bar (no highs, lows, opens or volume): ${fails[failed[0]]}`);
+        if (failed.length) notOn[expression] = Object.fromEntries(failed.slice(0, 20).map((t) => [t, fails[t]]));
+      }
+    }
+
+    const w = r.wall;
+    const bare = (x: Wall) => JSON.stringify({ ...x, createdAt: 0, updatedAt: 0 });
+    if (bare(w) === bare(was)) return { changed: false, id: was.id, note: "the tiles draw these already: nothing written" };
+    const nowWalls = await storedWalls(api, need);
+    const cur = nowWalls.find((x) => x.id === was.id);
+    if (!cur || bare(cur) !== bare(was)) throw new Error("the wall changed on the site while its tiles were read: call again");
+    const mode = String(need(await api.get("/api/data-mode"), "the site's data source")?.active ?? "bloomberg");
+    const { next, stamped } = withUpsertedWall(nowWalls, w, Date.now(), mode);
+    need(await api.post(wallsPrefPath, { value: { walls: next } }), "saving the wall");
+    const reset = Object.entries(was.tileOverrides ?? {}).filter(([tk, o]) => o.indicators && !w.tileOverrides?.[tk]?.indicators).map(([tk]) => tk);
+    return {
+      changed: true, id: stamped.id, on: asked ?? "every tile",
+      ...(asked && sync ? { sync: "the wall's Sync is on: the edit is the wall's own, so every tile on every page draws it" } : {}),
+      indicators: exprs.length ? r.labels : "none", ...(r.engine.length ? { engine_lines: r.engine } : {}), ...(r.omitted.length ? { not_drawn: r.omitted } : {}),
+      ...(reset.length ? { tiles_reset: reset } : {}), ...(Object.keys(notOn).length ? { not_drawn_on: notOn } : {}),
+      ...(unchecked ? { unchecked_tiles: unchecked, unchecked_why: "the site has no stored series of their line: the engine's note shows under such a tile's indicator row if it can't draw there" } : {}),
       ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : {}),
     };
   }), true);
