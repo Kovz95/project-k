@@ -26,7 +26,7 @@ import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_RANK_BY, comboR
 import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, RANGE_HORIZONS, rangeFreqMode } from "@/lib/rangeDefaults";
 import { GROUP_BY_OPTIONS, PAIR_OPT_DEFAULTS, PAIR_SIGNALS, PAIR_SPREADS } from "@/lib/pairOptDefaults";
 import { ATL_CROSS_KINDS, ATL_DEFAULTS, ATL_HORIZONS, ATL_N_MAX, ATL_N_MIN, parseNList } from "@/lib/autoTrendlineDefaults";
-import { PCA_CLUSTERS, PCA_COMPONENTS, PCA_DEFAULTS, PCA_MIN_OBS_FLOOR, PCA_MODE_VALUES, PCA_RET_FREQS, PCA_STANDARDIZE, pcaMinObsEff } from "@/lib/pcaDefaults";
+import { PCA_CLUSTERS, PCA_COMPONENTS, PCA_DEFAULTS, PCA_GROUP_RUN_NAMES, PCA_MIN_OBS_FLOOR, PCA_MODE_VALUES, PCA_RET_FREQS, PCA_STANDARDIZE, pcaMinObsEff } from "@/lib/pcaDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_THRESHOLD_MODES, MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
@@ -921,7 +921,7 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "pca", kind: "research-pca",
-    sweeps: "Not a sweep: one principal-component analysis of the whole group given, by the page's workbook-sized run. `factors` finds the common factors in the names' returns (PC1 is usually the market) and answers each name's loading on the first `components`. `clustering` groups the names by those loadings into `clusters` groups. `residual` regresses each name on the first `components` factors and answers the s-score of its cumulative residual (plus: it has run ahead of its factors) with its half-life, largest s-score first. `fundamentals` is a PCA of a snapshot of `metrics` across the names: each name's score on each component, and each metric's loading. The answer says how much of the variance each component explains. `frequency` is the returns' (weekly lines up names on different calendars); fundamentals reads no returns. The window is the one every name kept shares (the answer gives its dates), so one short history shortens it for all: a higher `min_obs` drops such a name.",
+    sweeps: "Not a sweep: one principal-component analysis of the whole group given, by the page's own runs. Workbook names, " + PCA_GROUP_RUN_NAMES + " at most, run on the page itself; a name outside the workbook, or more names, go to its group run (the store's closes over its last three years; a name too short to cover the group's usual history is left out and named, so it doesn't shorten everyone's window). `metric` decomposes a workbook metric's daily changes in place of price returns, on workbook names only, as the page does. `factors` finds the common factors in the names' returns (PC1 is usually the market) and answers each name's loading on the first `components`. `clustering` groups the names by those loadings into `clusters` groups. `residual` regresses each name on the first `components` factors and answers the s-score of its cumulative residual (plus: it has run ahead of its factors) with its half-life, largest s-score first. `fundamentals` is a PCA of a snapshot of `metrics` across the names: each name's score on each component, and each metric's loading. The answer says how much of the variance each component explains. `frequency` is the returns' (weekly lines up names on different calendars); fundamentals reads no returns. The window is the one every name kept shares (the answer gives its dates), so one short history shortens it for all: a higher `min_obs` drops such a name.",
     defaults: { frequency: PCA_DEFAULTS.retFreq },
     frequencies: PCA_RET_FREQS,
     noPeriod: "the page has no date range: it reads the window every name kept has prices for",
@@ -934,6 +934,8 @@ export const OPTIMIZE: OptimizePage[] = [
       standardize: z.enum(PCA_STANDARDIZE).default(PCA_DEFAULTS.standardizeMode),
       clusters: z.number().int().min(PCA_CLUSTERS.min).max(PCA_CLUSTERS.max).default(PCA_DEFAULTS.kClusters),
       metrics: z.string().min(1).max(600).default("page"),
+      metric: z.string().min(1).max(80).default("close"),
+      change: z.enum(["own", "pct", "level"]).default("own"),
     }).strict(),
     doc: {
       mode: "factors (each name's loadings), clustering (names grouped by loadings), residual (each name's s-score against its factors) or fundamentals (a snapshot of metrics)",
@@ -942,27 +944,36 @@ export const OPTIMIZE: OptimizePage[] = [
       standardize: "correlation (each name's returns scaled to one volatility) or covariance (volatile names weigh more); fundamentals is always correlation",
       clusters: "with mode: clustering, how many groups",
       metrics: "with mode: fundamentals, the metrics as a comma list of names from list_metrics, or `page` for the six the page opens with",
+      metric: "the page's Series: close (price returns), or a workbook metric by its exact name from list_metrics, whose daily changes are decomposed in place of returns (workbook names only; a metric that updates quarterly or barely moves is refused, as on the page). Not with fundamentals",
+      change: "with a metric: own (the metric's own change, as the page opens on it), pct (a % change) or level (in its unit)",
     },
     classified: false,
-    notOffered: "names outside the workbook (the page's group run), a metric's changes in place of price returns, and the charts (scree, scatter, factor series): the page itself runs those",
+    notOffered: "the charts (scree, scatter, factor series): the page itself draws those",
     refuse: (s, names) => (names
       ? (names.length < 3 ? `it needs at least 3 names, and ${names.length} ${names.length === 1 ? "was" : "were"} given` : undefined)
+      : s.mode === "fundamentals" && metricOf(s) ? "fundamentals reads a snapshot of metrics (`metrics`), not a series' changes: no `metric` with it"
+      : s.change !== "own" && !metricOf(s) ? "`change` is a metric's: the price's returns are always a % change"
       : s.mode === "fundamentals" && listOf(s.metrics, "page").length === 1 ? "fundamentals needs at least 2 metrics" : undefined),
-    // What pages/PCA.tsx run hands pcaWorkbookRun, here the page's defaults (lib/pcaDefaults) with what was asked.
-    // No metrics named: the worker reads the ones the page opens with from the workbook.
+    // What pages/PCA.tsx run hands its runs, here the page's defaults (lib/pcaDefaults) with what was asked; the worker
+    // picks the run as the page does. No metrics named: the worker reads the ones the page opens with from the
+    // workbook. A metric is the page's Series (metricView of the metric and its change).
     spec: (c, s) => ({
       settings: {
         mode: s.mode, selectedMetrics: listOf(s.metrics, "page"), weeklyRet: c.frequency === "weekly", minObsEff: pcaMinObsEff(s.min_obs, c.frequency === "weekly"),
         numComponents: s.components, standardizeMode: s.standardize, kClusters: s.clusters,
       },
+      ...(metricOf(s) ? { metric: metricOf(s), ...(s.change !== "own" ? { change: s.change } : {}) } : {}),
     }),
     asked: (s) => ({
       mode: s.mode, components: s.components,
       ...(s.mode === "fundamentals" ? { metrics: listOf(s.metrics, "page").length ? listOf(s.metrics, "page") : "the page's own" } : { min_obs: s.min_obs, standardize: s.standardize }),
+      ...(metricOf(s) ? { metric: metricOf(s), change: s.change === "own" ? "the metric's own" : s.change } : {}),
       ...(s.mode === "clustering" ? { clusters: s.clusters } : {}),
     }),
     summary: (sum) => ({
       group: {
+        // Which of the page's runs ran: its own (workbook), its group run, or a metric's changes.
+        run: sum.run === "group" ? "the page's group run" : sum.run === "metric" ? `the changes of ${sum.metric}` : "the page's own (workbook names)",
         names_in: sum.names, observations: sum.observations, ...(sum.from ? { from: sum.from, to: sum.to } : {}),
         variance_explained_pct: (sum.variance as unknown[]).map((v) => pct(v, 3)), cumulative_pct: (sum.cumulative as unknown[]).map((v) => pct(v, 3)),
         ...(sum.clusterSizes ? { names_in_each_cluster: sum.clusterSizes } : {}),

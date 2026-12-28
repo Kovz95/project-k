@@ -105,6 +105,19 @@ g.fetch = async (u: any, init?: { body?: unknown }) => {
   // The macro catalog's series (lib/macroStatic fetchMacroSeries), filled by the test that reads them.
   if (p === "/api/macro/catalog") return json(Object.values(macroSeries).map((x) => x.meta));
   if (p === "/api/macro/series") return json(Object.fromEntries(String(url.searchParams.get("ids")).split(",").filter((id) => macroSeries[id]).map((id) => [id, macroSeries[id]])));
+  // The price store's bars for a group run (server/yahooPrices.ts, POST /api/yahoo-prices/bars): the names a test put
+  // in storeBars, from `since`; any other name is missing.
+  if (p === "/api/yahoo-prices/bars") {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { tickers: string[]; since?: string };
+    const results: Record<string, { dates: string[]; adjCloses: number[] }> = {}, missing: string[] = [];
+    for (const t2 of body.tickers) {
+      const b = storeBars[t2];
+      if (!b) { missing.push(t2); continue; }
+      const keep = b.dates.map((d, k) => k).filter((k) => !body.since || b.dates[k] >= body.since);
+      results[t2] = { dates: keep.map((k) => b.dates[k]), adjCloses: keep.map((k) => b.closes[k]) };
+    }
+    return json({ results, missing });
+  }
   const hourlyOf = /^\/api\/intraday\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (hourlyOf && url.searchParams.get("interval") === "60m") return intraday[hourlyOf] ? json(intraday[hourlyOf]) : json({ error: "no hourly prices: FMP has none" }, 404);
   return json({ error: "not stubbed" }, 404);
@@ -114,6 +127,9 @@ const macroSeries: Record<string, { data: { time: string; value: number }[]; met
  *  them away again. */
 const storeVolumes: Record<string, number[]> = {};
 const noWorkbookVolume = new Set<string>();
+/** Names the price store holds and the workbook doesn't, as a group run's bar loader reads them: a test fills them,
+ *  and takes them away again. */
+const storeBars: Record<string, { dates: string[]; closes: number[] }> = {};
 /** Names the site answers at /api/ticker/:t but lists nowhere (not in /api/tickers), each with its own highs: a test
  *  fills them, and takes them away again. */
 const offList: Record<string, { close: number[]; high: number[] }> = {};
@@ -1434,11 +1450,10 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
 
   // Factors, on the five names with the whole history: the run's rows are the page's own run's loadings.
   const five = list.slice(0, 5);
-  const f = await runP({ list: [...five, list[6]], settings: pcaSettings() });
+  const f = await runP({ list: five, settings: pcaSettings() });
   const direct = (await pcaWorkbookRun(five.map((m) => m.ticker), pcaSettings() as any, { sectorByTicker: {} }))!.result;
   assert.deepEqual(names(f), direct.pointLabels);
-  assert.deepEqual(f.rows.at(-1), { ticker: "ZZZ", none: true, why: "not a workbook name: the page runs other names in its group run" });
-  assert.equal(f.asked, 6);
+  assert.deepEqual([f.asked, f.summary.run], [5, "workbook"]);
   f.rows.slice(0, 5).forEach((x: any, i: number) => { assert.equal(x.loadings.length, PCD.numComponents); x.loadings.forEach((v: number, c: number) => near(v, direct.pca.loadings[i][c])); assert.equal(x.cluster, undefined); assert.equal("sScore" in x, false); });
   assert.deepEqual([f.summary.mode, f.summary.names, f.summary.observations, f.summary.from, f.summary.to, f.summary.components, f.summary.variance.length], ["factors", 5, axis.length - 1, axis[1], axis.at(-1), 3, 5]);
   near(f.summary.cumulative.at(-1), 1);
@@ -1489,7 +1504,7 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
   const bar = await runP({ list: [...five, list[5]], settings: pcaSettings({ minObsEff: 500 }) });
   assert.deepEqual([names(bar).length, bar.summary.observations, bar.rows.at(-1)], [5, axis.length - 1, { ticker: "NEW", none: true }]);
   // The page's own refusal, as it words it.
-  await assert.rejects(runP({ list: [list[0], list[1], list[6]], settings: pcaSettings() }), /Need at least 3 tickers in the universe\./);
+  await assert.rejects(runP({ list: [list[0], list[1]], settings: pcaSettings() }), /Need at least 3 tickers in the universe\./);
 
   // Fundamentals: a snapshot of the metrics across the names: each name's scores, each metric's loadings.
   const metrics = ["P/FFO LTM", "Dividend Yield", "FFO FY2"];
@@ -1499,7 +1514,7 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
   fu.rows.slice(0, dfu.pointLabels.length).forEach((x: any, i: number) => x.scores.forEach((v: number, c: number) => near(v, dfu.pca.scores[i][c])));
   assert.deepEqual([fu.summary.metrics, fu.summary.from, fu.summary.observations, fu.summary.metricLoadings.length], [metrics, null, dfu.pointLabels.length, 3]);
   fu.summary.metricLoadings.forEach((row: number[], v: number) => row.forEach((x, c) => near(x, dfu.pca.loadings[v][c])));
-  assert.deepEqual(fu.rows.filter((x: any) => x.none), [...dfu.dropped.map((ticker) => ({ ticker, none: true, why: "over half its metrics are missing" })), { ticker: "ZZZ", none: true, why: "not a workbook name: the page runs other names in its group run" }]);
+  assert.deepEqual(fu.rows.filter((x: any) => x.none), [...dfu.dropped.map((ticker) => ({ ticker, none: true, why: "over half its metrics are missing" })), { ticker: "ZZZ", none: true, why: "not a workbook name: fundamentals reads the workbook" }]);
   // No metrics named: the ones the page opens with, read from the workbook as the page reads them. This site's
   // workbook lists none, so the run says what the page says.
   await assert.rejects(runP({ list, settings: pcaSettings({ mode: "fundamentals" }) }), /Select at least 2 fundamental metrics\./);
@@ -1507,6 +1522,109 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
   assert.ok(worker.includes("df.pcaDefaultMetrics(df.DEFAULT_FUNDAMENTAL_METRICS.filter((m: string) => dm.isMetricBacked(m, (x: string) => metricSet.has(x))))"));
   assert.ok(page.includes("const present = DEFAULT_FUNDAMENTAL_METRICS.filter((m) => isMetricBacked(m, (s) => metricSet.has(s)));") && page.includes("pcaDefaultMetrics(present)"), "the page's own rule");
 
+});
+
+test("research-pca's other runs are the page's: its group run (a name outside the workbook) and its run on a metric's changes", async () => {
+  const runP = (await import("../server/alerts/research")).RESEARCH["research-pca"] as (spec: any) => Promise<any>;
+  const { pcaGroupCompute } = await import("@/lib/pcaGroupRun");
+  const { pcaGroupGiven, pcaGroupResult, pcaMetricRun, METRIC_MIN_COVERAGE } = await import("@/lib/pcaRun");
+  const { PCA_GROUP_RUN_NAMES } = await import("@/lib/pcaDefaults");
+  const { metricView } = await import("@/lib/metricView");
+  const { GROUP_PCA_BARS } = await import("@/lib/pcaMath");
+  const { sinceForWindow } = await import("@/lib/yahooBars");
+  const near = (x: number, y: number, tol = 5e-6) => assert.ok(Math.abs(x - y) <= tol * Math.max(1, Math.abs(y)), `${x} against ${y}`);
+  const named = (ts: string[]) => ts.map((ticker) => ({ ticker, name: ticker }));
+  const kept = (r: any) => r.rows.filter((x: any) => !x.none);
+  const five = named(["AAA", "BBB", "T1", "SOLO", "NOVOL"]);
+  // The store's names, built from the workbook's walks (no draw from the site's random walk, which later tests read):
+  // OFF1 has the whole history, SHORT 200 bars (under the group's usual history), GONE stopped 30 bars ago; ZZZ it
+  // doesn't hold.
+  storeBars.OFF1 = { dates: axis.slice(), closes: series.BBB.map((v, k) => v * (1 + 0.02 * Math.sin(k / 13))) };
+  storeBars.SHORT = { dates: axis.slice(-200), closes: series.AAA.slice(-200).map((v, k) => v * (1.1 + 0.01 * Math.cos(k / 7))) };
+  storeBars.GONE = { dates: axis.slice(0, -30), closes: series.SOLO.slice(0, -30).map((v, k) => v * (1 + 0.015 * Math.sin(k / 5))) };
+  try {
+    const others = ["OFF1", "SHORT", "GONE", "ZZZ"];
+    const ask = (over: Record<string, unknown> = {}) => ({ given: [] as any[], ids: others.map((t) => ({ id: t, label: t })), since: sinceForWindow(GROUP_PCA_BARS), origin: BASE,
+      minObs: PCD.minObs, numComponents: PCD.numComponents, kClusters: PCD.kClusters, standardizeMode: PCD.standardizeMode as "correlation", mode: "factors" as const, returns: "daily" as const, ...over });
+
+    // A name outside the workbook sends the run to the page's group run: the workbook names' closes as the page
+    // gathers them, the others' from the store, the page's worker's run, and the page's reading of its answer.
+    const res = await runP({ list: named([...five.map((m) => m.ticker), ...others]), settings: pcaSettings({ mode: "residual", numComponents: 2 }) });
+    const given = await pcaGroupGiven(five.map((m) => m.ticker));
+    assert.deepEqual(given.map((x) => x.label), five.map((m) => m.ticker), "the workbook names in the order asked");
+    const out = await pcaGroupCompute(ask({ given, mode: "residual", numComponents: 2 }));
+    const d = pcaGroupResult(out, { mode: "residual", numComponents: 2 }, {});
+    assert.deepEqual([out.tickers, out.missing, out.tooShort, out.stale, out.bars], [[...five.map((m) => m.ticker), "OFF1"], ["ZZZ"], ["SHORT"], ["GONE"], GROUP_PCA_BARS]);
+    assert.deepEqual([res.summary.run, res.summary.names, res.summary.observations, res.summary.from, res.summary.to], ["group", 6, GROUP_PCA_BARS - 1, axis.at(-GROUP_PCA_BARS + 1), axis.at(-1)]);
+    assert.equal(kept(res)[0].ticker, d.residualTicker, "the name the page's residual chart opens on is first");
+    for (const x of kept(res)) {
+      const r = d.result.residuals!.find((y) => y.ticker === x.ticker)!;
+      if (Number.isFinite(r.residualZ)) near(x.sScore, r.residualZ); else assert.equal(x.sScore, null);
+      x.betas.forEach((b: number, c: number) => near(b, r.betas[c]));
+    }
+    // A name left out says why, in the page's words.
+    assert.deepEqual(res.rows.filter((x: any) => x.none), [
+      { ticker: "SHORT", none: true, why: "a short history, which would shrink everyone's window" },
+      { ticker: "GONE", none: true, why: "stopped trading" },
+      { ticker: "ZZZ", none: true, why: "no prices" },
+    ]);
+
+    // Counted again from the site's closes: the first factor is the top eigenvector of the six names' return
+    // correlations over the group run's window (its last three years), the store's closes for OFF1.
+    const six6 = [...five.map((m) => series[m.ticker]), storeBars.OFF1.closes].map((c) => c.slice(-GROUP_PCA_BARS));
+    const f = await runP({ list: named([...five.map((m) => m.ticker), "OFF1"]), settings: pcaSettings() });
+    assert.deepEqual([f.summary.run, kept(f).map((x: any) => x.ticker)], ["group", [...five.map((m) => m.ticker), "OFF1"]]);
+    const rets = six6.map((c) => c.slice(1).map((v, k) => Math.log(v / c[k])));
+    const mean = (a: number[]) => a.reduce((p, q) => p + q, 0) / a.length;
+    const z = rets.map((r) => { const m = mean(r), sd = Math.sqrt(mean(r.map((v) => (v - m) ** 2))); return r.map((v) => (v - m) / sd); });
+    const corr = z.map((a) => z.map((b) => mean(a.map((v, k) => v * b[k]))));
+    const v1 = kept(f).map((x: any) => x.loadings[0] as number), lambda = f.summary.variance[0] * 6;
+    corr.forEach((row, i) => near(row.reduce((p, c, k) => p + c * v1[k], 0), lambda * v1[i], 1e-4));
+    // Weekly: week-end closes over the same window.
+    const wk = await runP({ list: named([...five.map((m) => m.ticker), "OFF1"]), settings: pcaSettings({ weeklyRet: true, minObsEff: pcaMinObsEff(PCD.minObs, true) }) });
+    assert.ok(wk.summary.run === "group" && Math.abs(wk.summary.observations - GROUP_PCA_BARS / 5) < 4, `${wk.summary.observations} weeks`);
+    // Fundamentals stays the workbook's, and a name outside it says so.
+    const fu = await runP({ list: named([...five.map((m) => m.ticker), "OFF1"]), settings: pcaSettings({ mode: "fundamentals", selectedMetrics: ["P/FFO LTM", "Dividend Yield", "FFO FY2"] }) });
+    assert.deepEqual([fu.summary.run, fu.rows.at(-1)], ["workbook", { ticker: "OFF1", none: true, why: "not a workbook name: fundamentals reads the workbook" }]);
+
+    // A metric: its daily changes on the workbook names, by the page's run (metricView of the metric and its change).
+    const m = await runP({ list: named([...five.map((x) => x.ticker), "OFF1"]), settings: pcaSettings(), metric: "P/FFO LTM" });
+    const dm = (await pcaMetricRun(five.map((x) => x.ticker), metricView("P/FFO LTM"), pcaSettings() as any, { sectorByTicker: {}, offBook: 1 }))!.result;
+    assert.deepEqual([m.summary.run, m.summary.metric, kept(m).map((x: any) => x.ticker), dm.metric!.offBook], ["metric", dm.metric!.label, dm.pointLabels, 1]);
+    kept(m).forEach((x: any, i: number) => x.loadings.forEach((v: number, c: number) => near(v, dm.pca.loadings[i][c])));
+    assert.deepEqual(m.rows.filter((x: any) => x.none), [{ ticker: "OFF1", none: true, why: "not a workbook name: it has no P/FFO LTM" }]);
+    const price = await runP({ list: five, settings: pcaSettings() });
+    assert.notDeepEqual(kept(m)[0].loadings, kept(price)[0].loadings, "the metric's changes, not the price's returns");
+    // The change as asked: a level change in place of the metric's own.
+    const lv = await runP({ list: five, settings: pcaSettings(), metric: "Dividend Yield", change: "level" });
+    const dlv = (await pcaMetricRun(five.map((x) => x.ticker), metricView("Dividend Yield", "level"), pcaSettings() as any, { sectorByTicker: {}, offBook: 0 }))!.result;
+    kept(lv).forEach((x: any, i: number) => x.loadings.forEach((v: number, c: number) => near(v, dlv.pca.loadings[i][c])));
+    const pc = await runP({ list: five, settings: pcaSettings(), metric: "Dividend Yield", change: "pct" });
+    assert.notDeepEqual(kept(pc).map((x: any) => x.loadings), kept(lv).map((x: any) => x.loadings));
+    // A metric the workbook doesn't carry: the page's own refusal.
+    await assert.rejects(runP({ list: five, settings: pcaSettings(), metric: "Nothing Here" }), /Nothing Here: no usable history PCA needs daily changes\./);
+    assert.equal(METRIC_MIN_COVERAGE, 0.7);
+  } finally {
+    for (const t of ["OFF1", "SHORT", "GONE"]) delete storeBars[t];
+  }
+
+  // The page calls the modules, and its worker the group run's; their old blocks are gone.
+  const page = fs.readFileSync("client/src/pages/PCA.tsx", "utf8"), wkr = fs.readFileSync("client/src/workers/pca.worker.ts", "utf8"), worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  for (const call of [
+    "const done = await pcaMetricRun(universeTickers, sv, { mode, weeklyRet, minObsEff, numComponents, standardizeMode, kClusters }, {\n          sectorByTicker, offBook: scopeNames.length - universeTickers.length, isCancelled: () => cancelRef.current, onProgress: setProgress,\n        });",
+    "const given = await pcaGroupGiven(scopeNames.filter((n) => n.inWorkbook).map((n) => n.label));",
+    "const done = pcaGroupResult(out, { mode, numComponents }, sectorByTicker);",
+    "const groupRun = global || scopeNames.length > PCA_GROUP_RUN_NAMES || scopeNames.some((n) => !n.inWorkbook);",
+    "{Math.round(METRIC_MIN_COVERAGE * 100)}%",
+  ]) assert.ok(page.includes(call), call);
+  for (const gone of ["densityGate", "toMetricChanges", "thinCoverage", "getMetricSeries", "const METRIC_MIN_COVERAGE", "const GROUP_RUN_NAMES", "computePCA"]) assert.ok(!page.includes(gone), gone);
+  assert.ok(wkr.includes('const result = await pcaGroupCompute(msg as PcaGroupAsk, (p) => post({ type: "progress", ...p }));'));
+  for (const gone of ["prepGroupPrices", "loadBars", "computePCA"]) assert.ok(!wkr.includes(gone), gone);
+  // The group run loads what the worker loaded, and no more: lib/pcaMath and the bar loader.
+  assert.deepEqual([...fs.readFileSync("client/src/lib/pcaGroupRun.ts", "utf8").matchAll(/^import [^;]+? from "([^"]+)";/gms)].map((x) => x[1]), ["@/lib/pcaMath", "@/lib/yahooBars"]);
+  // The worker picks the run as the page does: more names than the page's own run takes go to the group run too.
+  assert.equal(PCA_GROUP_RUN_NAMES, 150);
+  assert.ok(worker.includes("(offBook.length > 0 || names.length > df.PCA_GROUP_RUN_NAMES)"));
 });
 
 // ── Screen (server/mcp/researchScreen.ts): a page's "Screen this config", run by its nightly screen's own adapter ──

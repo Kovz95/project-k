@@ -8016,7 +8016,7 @@ test("research_optimize, Fractal Trendline backtest: the page's scan settings, a
   await c.close();
 });
 
-test("research_optimize, PCA: the page's run settings, a row a name in each mode, and what the run says of the group", async () => {
+test("research_optimize, PCA: the page's run settings, a row a name in each mode, its group run and a metric's changes, and what the run says of the group", async () => {
   const cookie = await login();
   const { tokens } = await connect(cookie);
   const c = new Client({ name: "test", version: "1" });
@@ -8026,11 +8026,11 @@ test("research_optimize, PCA: the page's run settings, a row a name in each mode
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
-  const group = (over: Record<string, unknown> = {}) => ({ mode: "factors", names: 3, observations: 3392, from: "2013-12-26", to: "2026-12-24", variance: [0.412345, 0.2, 0.1], cumulative: [0.412345, 0.612345, 0.712345], components: 2, ...over });
+  const group = (over: Record<string, unknown> = {}) => ({ mode: "factors", run: "workbook", names: 3, observations: 3392, from: "2013-12-26", to: "2026-12-24", variance: [0.412345, 0.2, 0.1], cumulative: [0.412345, 0.612345, 0.712345], components: 2, ...over });
   site.tryJobs.length = 0; site.tryPosts.length = 0;
   site.tryOutcome = { ok: true, ms: 900, data: { asked: 5, summary: group(), rows: [
     { ticker: "AAA", loadings: [0.453163, -0.490534] }, { ticker: "BBB", loadings: [0.57155, 0.0890253] }, { ticker: "CCC", loadings: [0.3, 0.1] },
-    { ticker: "DDD", none: true }, { ticker: "GLOB", none: true, why: "not a workbook name: the page runs other names in its group run" },
+    { ticker: "DDD", none: true }, { ticker: "GLOB", none: true, why: "no prices" },
   ] } };
   const got = (await call({ tickers: ["aaa", "BBB", "CCC", "DDD", "GLOB"], components: 2 })).data;
   const D = PCA_DEFAULTS;
@@ -8045,8 +8045,8 @@ test("research_optimize, PCA: the page's run settings, a row a name in each mode
     data_to: "2026-12-24", seconds: 1,
     rows: [{ ticker: "AAA", loadings: { PC1: 0.4532, PC2: -0.4905 } }, { ticker: "BBB", loadings: { PC1: 0.5716, PC2: 0.08903 } }, { ticker: "CCC", loadings: { PC1: 0.3, PC2: 0.1 } }],
     too_little_history: ["DDD"],
-    skipped: [{ ticker: "GLOB", why: "not a workbook name: the page runs other names in its group run" }],
-    group: { names_in: 3, observations: 3392, from: "2013-12-26", to: "2026-12-24", variance_explained_pct: [41.2, 20, 10], cumulative_pct: [41.2, 61.2, 71.2] },
+    skipped: [{ ticker: "GLOB", why: "no prices" }],
+    group: { run: "the page's own (workbook names)", names_in: 3, observations: 3392, from: "2013-12-26", to: "2026-12-24", variance_explained_pct: [41.2, 20, 10], cumulative_pct: [41.2, 61.2, 71.2] },
     caution: "a description of one window of the past, not a forecast: components, clusters and loadings move when the window or the names change, and a component's sign is arbitrary. An s-score assumes the cumulative residual keeps reverting as it did in the window",
   });
   // Clustering on weekly returns: the page's weekly bar for min obs, each name's group, and the groups' sizes.
@@ -8070,16 +8070,33 @@ test("research_optimize, PCA: the page's run settings, a row a name in each mode
   assert.deepEqual([fu.asked, fu.rows, fu.skipped, fu.group], [
     { page: "pca", names: 3, frequency: "daily", mode: "fundamentals", components: 2, metrics: ["P/FFO FY2", "Dividend Yield"] },
     [{ ticker: "AAA", scores: { PC1: 1.2, PC2: -0.3 } }, { ticker: "BBB", scores: { PC1: -1.1, PC2: 0.2 } }], [{ ticker: "CCC", why: "over half its metrics are missing" }],
-    { names_in: 3, observations: 3, variance_explained_pct: [60, 40], cumulative_pct: [60, 100], metric_loadings: { "P/FFO FY2": { PC1: 0.7, PC2: 0.7 }, "Dividend Yield": { PC1: -0.7, PC2: 0.7 } } },
+    { run: "the page's own (workbook names)", names_in: 3, observations: 3, variance_explained_pct: [60, 40], cumulative_pct: [60, 100], metric_loadings: { "P/FFO FY2": { PC1: 0.7, PC2: 0.7 }, "Dividend Yield": { PC1: -0.7, PC2: 0.7 } } },
   ]);
   assert.equal((await call({ tickers: ["AAA", "BBB", "CCC"], mode: "fundamentals" })).data.asked.metrics, "the page's own");
   assert.deepEqual((site.tryPosts.at(-1) as Post).spec.settings.selectedMetrics, [], "none named: the worker reads the page's own");
+  // The page's group run (a name outside the workbook): the worker picks it, and the answer says which ran.
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 4, summary: group({ run: "group", observations: 755 }), rows: [{ ticker: "AAA", loadings: [0.4, 0.1] }, { ticker: "BBB", loadings: [0.5, 0.2] }, { ticker: "GLOB", loadings: [0.3, -0.2] },
+    { ticker: "OLD", none: true, why: "stopped trading" }] } };
+  const gr = (await call({ tickers: ["AAA", "BBB", "GLOB", "OLD"], components: 2 })).data;
+  assert.equal("metric" in (site.tryPosts.at(-1) as Post).spec, false, "the price's returns");
+  assert.deepEqual([gr.group.run, gr.group.observations, gr.rows.map((x: any) => x.ticker), gr.skipped], ["the page's group run", 755, ["AAA", "BBB", "GLOB"], [{ ticker: "OLD", why: "stopped trading" }]]);
+  // A metric's daily changes (the page's Series): the metric and its change as asked, the price's name being none.
+  site.tryOutcome = { ok: true, ms: 900, data: { asked: 4, summary: group({ run: "metric", metric: "P/FFO LTM (level change, x)" }), rows: [{ ticker: "AAA", loadings: [0.4, 0.1] }, { ticker: "BBB", loadings: [0.5, 0.2] }, { ticker: "CCC", loadings: [0.3, -0.2] },
+    { ticker: "GLOB", none: true, why: "not a workbook name: it has no P/FFO LTM" }] } };
+  const me = (await call({ tickers: ["AAA", "BBB", "CCC", "GLOB"], components: 2, metric: "P/FFO LTM", change: "level" })).data;
+  assert.deepEqual([(site.tryPosts.at(-1) as Post).spec.metric, (site.tryPosts.at(-1) as Post).spec.change], ["P/FFO LTM", "level"]);
+  assert.deepEqual([me.asked.metric, me.asked.change, me.group.run, me.skipped], ["P/FFO LTM", "level", "the changes of P/FFO LTM (level change, x)", [{ ticker: "GLOB", why: "not a workbook name: it has no P/FFO LTM" }]]);
+  await call({ tickers: ["AAA", "BBB", "CCC"], metric: "Dividend Yield" });
+  assert.deepEqual([(site.tryPosts.at(-1) as Post).spec.metric, "change" in (site.tryPosts.at(-1) as Post).spec], ["Dividend Yield", false], "no change asked: the metric's own, as the page's");
+  for (const metric of ["close", "Close", "price"]) { await call({ tickers: ["AAA", "BBB", "CCC"], metric }); assert.equal("metric" in (site.tryPosts.at(-1) as Post).spec, false, metric); }
   // What the page doesn't have isn't taken, and what it can't run is refused before anything runs.
   const before = site.tryPosts.length;
   for (const [bad, why] of [
     [{ period: "5y" }, /pca takes no period: the page has no date range/], [{ target_return_pct: 5 }, /pca takes no target return: nothing is read against a target return/],
     [{ frequency: "monthly" }, /pca has no monthly frequency: the page offers daily and weekly/],
     [{ mode: "fundamentals", metrics: "P/FFO FY2" }, /pca's settings: fundamentals needs at least 2 metrics/],
+    [{ mode: "fundamentals", metric: "P/FFO LTM" }, /pca's settings: fundamentals reads a snapshot of metrics \(`metrics`\), not a series' changes: no `metric` with it/],
+    [{ change: "level" }, /pca's settings: `change` is a metric's: the price's returns are always a % change/], [{ metric: "P/FFO LTM", change: "log" }, /pca's settings: change: /],
     [{ mode: "scree" }, /pca's settings: mode: /], [{ components: 11 }, /pca's settings: components: /], [{ clusters: 1 }, /pca's settings: clusters: /], [{ min_obs: 5 }, /pca's settings: min_obs: /],
     [{ window: 250 }, /pca's settings: no setting "window"/], [{ tickers: ["AAA", "BBB"] }, /pca: it needs at least 3 names, and 2 were given/], [{ tickers: undefined, list: "My Office" }, /pca: it needs at least 3 names, and 2 were given/],
   ] as const) assert.match((await call({ tickers: ["AAA", "BBB", "CCC"], ...bad })).error!, why);

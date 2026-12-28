@@ -548,8 +548,19 @@ With `viz:write`:
     metric's loadings.
   - The window is the one every name kept shares, so one short history shortens it for all; the tool's text says so.
   - Daily and weekly only (`frequencies` on an `OPTIMIZE` entry; monthly is refused). No date range and no target.
-  - Not offered: names outside the workbook (the page's group run, in its own worker), a metric's changes in place
-    of price returns (both stay in the page), and the charts.
+  - Not offered: the charts.
+  - **Its other runs** (2026-12-28, B5 and B6's PCA). The page's run on a metric's changes and its group run were
+    inline too. The first is `pcaMetricRun` in `pcaRun.ts`, beside `METRIC_MIN_COVERAGE`. The group run's page side
+    (the workbook names' closes it gathers, `pcaGroupGiven`, and how it reads the answer, `pcaGroupResult`) is there
+    too, and its worker's run (the store's bars, the alignment, the factoring) is `pcaGroupCompute` in
+    `client/src/lib/pcaGroupRun.ts`, which loads only `pcaMath` and the bar loader, as the worker did; the worker
+    calls it. The threshold past which the page sends workbook names to the group run is `PCA_GROUP_RUN_NAMES`
+    (`pcaDefaults.ts`). The worker's `research-pca` picks the run as the page's does: a metric (`metric`, `change`)
+    runs its changes on the workbook names, a name outside the workbook or more than 150 names go to the group run,
+    and the rest run on the page's own. The answer's `group.run` says which ran, and a name left out says why in the
+    page's own words (no prices, a short history, stopped trading, the metric too sparse or too thin).
+    - Fixed in the page: the group run kept the workbook names in the order their closes arrived, so the group's
+      columns, and a component's sign, could move from one run to the next. They keep the order asked now.
   - `research_pages` says "this page has no Optimize" for a page without one, where it said no tool ran it yet.
 - **`research_screen`** (2026-12-26, `server/mcp/researchScreen.ts`) is the hub's Screen: which names fire one
   configuration now. On the page it is "Screen this config"; the nightly screens already run it for every page

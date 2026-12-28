@@ -327,7 +327,8 @@
   ] },
   { "group": "Research", "page": "PCA", "at": ["/pca"], "does": [
     {"research": "pca"},
-    {"what": "Factors, clusters and each name's residual", "is": "todo", "step": "B6"}
+    {"what": "Factors, clusters and each name's residual on any group: names outside the workbook, or more than the page runs itself, through its group run", "is": "tool", "tools": ["research_optimize"]},
+    {"what": "A workbook metric's daily changes in place of price returns (the page's Series)", "is": "tool", "tools": ["research_optimize"]}
   ] },
   { "group": "Research", "page": "Pair Optimizer", "at": ["/pair-optimizer"], "does": [
     {"research": "pairopt"}
