@@ -657,7 +657,7 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   component or its worker file it moved out as it stood, and the page calls it (`lib/oscillatorsRun.ts`
   runStochSweep, `lib/rocEngine.ts` runRocItem and runRocGridItem (its Grid Search), `lib/dualMaEngine.ts` runDualMaItem, `lib/harsiSweep.ts`
   runHarsiSweep, `lib/zscoreEngine.ts` runZscoreItem, `lib/momentumEngine.ts` runMomentumItem, `lib/comboEngine.ts`
-  runComboItem, `lib/maSlopeSweep.ts` deepDiveGrid, `lib/rangeEngine.ts` rangeSingleRun, `lib/pairOptEngine.ts` runPairAnalysis and scanPairsOf, `lib/pcaRun.ts` pcaWorkbookRun): move the next one
+  runComboItem, `lib/maSlopeSweep.ts` deepDiveGrid (its Deep Dive's and Shootout's), `lib/rangeEngine.ts` rangeSingleRun, `lib/pairOptEngine.ts` runPairAnalysis and scanPairsOf, `lib/pcaRun.ts` pcaWorkbookRun): move the next one
   the same way, and run the old block against the module before the old block goes.
   - The tools are one set for every page (`server/mcp/researchTools.ts`): `research_pages` (the hub's pages and
     verbs from the coverage list, a page's settings from its entry) and `research_optimize` (a page, names, and

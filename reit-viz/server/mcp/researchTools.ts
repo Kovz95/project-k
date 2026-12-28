@@ -630,7 +630,7 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "maslope", kind: "research-ma-slope",
-    sweeps: "The page's deep dive: turns in the slope of a moving average, for every average type and length in the grid (12 types × 18 lengths = 216 configurations a name by default). A turn is the slope changing sign, with a dead zone so that a twitch isn't one. It is an event study, not a read against a target: at one `horizon`, the mean return after a configuration's up-turns against the mean over every bar (after its down-turns, the other way round). That difference is the `edge_points`; the stronger side is the one read. Configurations are ordered by the edge shrunk for few turns; one with fewer than `min_events` turns on its side is listed after the rest as `too_few_turns`. With a holdout (the last 30% of the bars by default) the ranking sees only the earlier part, and `holdout` says whether the edge was still there in the part it never saw. `metric` reads the turns on a valuation series while returns stay on price. The full grid takes up to a minute a name: name fewer `ma_types` or `periods` for many names.",
+    sweeps: "The page's deep dive: turns in the slope of a moving average, for every average type and length in the grid (12 types × 18 lengths = 216 configurations a name by default). A turn is the slope changing sign, with a dead zone so that a twitch isn't one. It is an event study, not a read against a target: at one `horizon`, the mean return after a configuration's up-turns against the mean over every bar (after its down-turns, the other way round). That difference is the `edge_points`; the stronger side is the one read. Configurations are ordered by the edge shrunk for few turns; one with fewer than `min_events` turns on its side is listed after the rest as `too_few_turns`. With a holdout (the last 30% of the bars by default) the ranking sees only the earlier part, and `holdout` says whether the edge was still there in the part it never saw. `metric` reads the turns on a valuation series while returns stay on price. The full grid takes up to a minute a name: name fewer `ma_types` or `periods` for many names. `shootout: true` runs the page's Shootout instead: the same deep dive once for each of its seven ways of measuring a slope (diff, regress or kalman, divided by the average's level or by the ATR, each with the mad dead zone; and the t-statistic gate), each way with how many configurations it ranked, how many of their edges the holdout confirmed, rejected or didn't call (none kept, or too few turns in it), the median holdout edge, and its best configurations. It takes seven times as long.",
     defaults: { frequency: MA_SLOPE_DEFAULTS.freq },
     // The page's Frequency buttons: its three, and hourly bars, which its own loader reads (lib/maSlopeData).
     frequencies: ["daily", "weekly", "monthly", HOURLY],
@@ -658,6 +658,7 @@ export const OPTIMIZE: OptimizePage[] = [
       min_bars_between: z.number().int().min(0).max(60).default(MA_SLOPE_DET_DEFAULTS.minBarsBetween),
       curvature: z.boolean().default(MA_SLOPE_DET_DEFAULTS.detectCurvature),
       trend_filter: z.enum(MA_SLOPE_TREND_FILTERS).default(MA_SLOPE_DET_DEFAULTS.trendFilter),
+      shootout: z.boolean().default(false),
     }).strict(),
     doc: {
       metric: "the series the turns are read on: close (price), or a metric by its name in list_metrics; returns are always on price",
@@ -676,9 +677,13 @@ export const OPTIMIZE: OptimizePage[] = [
       min_bars_between: "bars in which a second turn the same way isn't counted",
       curvature: "also detect turns in the slope's own slope (they are counted, never ranked)",
       trend_filter: "off, counter (only up-turns while the long average falls and down-turns while it rises) or with (the opposite)",
+      shootout: "run the page's Shootout: the deep dive once for each of its seven ways of measuring a slope, whose own measure, normalization and threshold_mode take the place of those three settings (threshold_k and t_crit are read by the ways that use them)",
     },
     classified: false,
-    notOffered: "pairs, a list scanned on one configuration (the page's Scan), the as-of replay and the shootout between ways of measuring: the page itself runs those",
+    notOffered: "pairs, a list scanned on one configuration (the page's Scan) and the as-of replay: the page itself runs those",
+    // The Shootout is the page's own button beside the deep dive's, on the same settings (lib/maSlopeSweep
+    // runMethodologyShootout on deepDiveGrid): its own run in the worker.
+    kindOf: (s) => (s.shootout ? "research-ma-slope-shootout" : undefined),
     // The page's `settings` as runDeepDive hands them to lib/maSlopeSweep deepDiveGrid, here the page's defaults
     // (lib/maSlopeDefaults) with what was asked. An empty list is the page's own "every type" / "default lengths".
     refuse: (s) => {
@@ -706,11 +711,24 @@ export const OPTIMIZE: OptimizePage[] = [
     },
     asked: (s) => ({
       metric: s.metric, ma_types: s.ma_types, periods: s.periods, horizon: String(s.horizon).toUpperCase(), min_events: s.min_events, holdout_pct: s.holdout_pct,
-      slope_lookback: s.slope_lookback, measure: s.measure, normalization: s.normalization, threshold_mode: s.threshold_mode,
-      ...(s.threshold_mode === "tstat" ? { t_crit: s.t_crit } : { threshold_k: s.threshold_k }),
+      slope_lookback: s.slope_lookback,
+      // The Shootout's ways set the measure, the normalization and the threshold mode themselves.
+      ...(s.shootout ? { shootout: true, threshold_k: s.threshold_k, t_crit: s.t_crit } : {
+        measure: s.measure, normalization: s.normalization, threshold_mode: s.threshold_mode,
+        ...(s.threshold_mode === "tstat" ? { t_crit: s.t_crit } : { threshold_k: s.threshold_k }),
+      }),
       confirm_bars: s.confirm_bars, min_bars_between: s.min_bars_between, curvature: s.curvature, trend_filter: s.trend_filter,
     }),
-    row: (r, _side, o) => ({
+    row: (r, _side, o) => (r.shootout ? {
+      horizon: r.horizon, ...(r.metric ? { turns_read_on: r.metric } : {}),
+      // Each way of measuring, in the page's order: what it ranked, what its holdout said, and its best configurations.
+      ways: (r.ways as Row[]).map((w) => ({
+        way: w.label, measure: w.overrides.measure, normalization: w.overrides.normalization, threshold_mode: w.overrides.thresholdMode,
+        configurations_ranked: w.ranked,
+        holdout: { confirmed: w.oosConfirmed, rejected: w.oosRejected, not_called: w.oosUncalled, median_edge_points: three(w.medianHoEdge) },
+        best: (w.configs as Row[]).map((c) => slopeConfigRow(c, o.horizons)),
+      })),
+    } : {
       horizon: r.horizon, configurations_ranked: r.ranked, ...(r.metric ? { turns_read_on: r.metric } : {}),
       best: (r.configs as Row[]).map((c) => slopeConfigRow(c, o.horizons)),
     }),

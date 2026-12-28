@@ -250,7 +250,7 @@
     {"research": "maslope"},
     {"nightly": "ma-slope"},
     {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
-    {"what": "Shootout between configurations", "is": "todo", "step": "B5"},
+    {"what": "The Shootout: the deep dive once for each of the page's seven ways of measuring a slope, each with what it ranked, its holdout's verdicts and its best configurations", "is": "tool", "tools": ["research_optimize"]},
     {"what": "Hourly bars, a single name's on the price as the page's own loader reads them (the closes as they come, the horizons in hours), on Optimize, Screen, the saved screen and Evaluate (its Alert me takes them)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Trend Template", "at": ["/trend-template"], "does": [

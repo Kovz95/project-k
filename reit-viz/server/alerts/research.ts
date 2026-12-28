@@ -692,11 +692,28 @@ const combo: ResearchRun = async (spec) => {
 // runDeepDiveSweep on the page's own grid (deepDiveGrid). spec: { list: metas, freq, metric, settings: the page's
 // { ddTypes, ddPeriods, det, minEvents, holdoutPct }, primaryH (bars), top }.
 // It is an event study, not a read against a target: a turn's return at the horizon against every bar's.
+/** One configuration of the deep dive (lib/maSlopeSweep ConfigEval) as a row: its ranking and the trade side's own
+ *  study over the whole history, a row a horizon (the page's horizon table). */
+const slopeConfigOut = (e: any, freq: string, horizonLabel: (freq: any, bars: number) => string, configLabel: (p: any) => string) => {
+  const num = (v: unknown) => six(v);
+  const study = e.side === "up" ? e.upStudy : e.downStudy;
+  return {
+    label: configLabel(e.params), maType: e.maType, period: e.period, side: e.side,
+    edge: num(e.edge), tStat: num(e.tStat), score: num(e.score), insufficient: e.insufficient,
+    rankN: e.rankN, rankPUp: num(e.rankPUp), rankMean: num(e.rankMean), rankWindow: e.rankWindow,
+    nUp: e.nUp, nDown: e.nDown, eventsPerYear: num(e.eventsPerYear),
+    holdout: e.holdout ? { splitDate: e.holdout.splitDate, trainN: e.holdout.trainN, hoN: e.holdout.hoN, hoEdge: num(e.holdout.hoEdge), hoT: num(e.holdout.hoT), confirmed: e.holdout.confirmed } : null,
+    last: e.lastEvent ? { direction: e.lastEvent.direction, date: e.lastEvent.dailyDate, barsSince: e.barsSinceLast } : null,
+    horizons: (study.stats as any[]).map((st) => {
+      const base = (study.baseline as any[]).find((b) => b.horizon === st.horizon);
+      return { horizon: horizonLabel(freq, st.horizon), count: st.count, mean: num(st.mean), median: num(st.median), pUp: num(st.pUp), base: num(base?.mean) };
+    }),
+  };
+};
 const maSlope: ResearchRun = async (spec) => {
   const [load, sw, lbl] = await Promise.all([import("@/lib/maSlopeData"), import("@/lib/maSlopeSweep"), import("@/lib/maSlope")]);
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const primaryH = Number(spec.primaryH);
-  const num = (v: unknown) => six(v);
   const rows = await boundedMap(spec.list as any[], async (meta) => {
     const got = await load.loadSlopeSeriesFor(meta.ticker, spec.freq, undefined, spec.metric);
     // The loader's own reason (no prices, no such metric, a metric that stopped, too few bars).
@@ -707,22 +724,36 @@ const maSlope: ResearchRun = async (spec) => {
       ticker: meta.ticker, swept: evals.length, ranked: evals.filter((e) => !e.insufficient).length,
       bars: data.closes.length, from: data.dailyDates[0] ?? null, to: data.dailyDates.at(-1) ?? null,
       horizon: load.horizonLabel(spec.freq, primaryH), ...(data.signalMetric ? { metric: data.signalMetric } : {}),
-      configs: evals.slice(0, top).map((e) => {
-        // The trade side's own study over the whole history, a row a horizon (the page's horizon table).
-        const study = e.side === "up" ? e.upStudy : e.downStudy;
-        return {
-          label: lbl.configLabel(e.params), maType: e.maType, period: e.period, side: e.side,
-          edge: num(e.edge), tStat: num(e.tStat), score: num(e.score), insufficient: e.insufficient,
-          rankN: e.rankN, rankPUp: num(e.rankPUp), rankMean: num(e.rankMean), rankWindow: e.rankWindow,
-          nUp: e.nUp, nDown: e.nDown, eventsPerYear: num(e.eventsPerYear),
-          holdout: e.holdout ? { splitDate: e.holdout.splitDate, trainN: e.holdout.trainN, hoN: e.holdout.hoN, hoEdge: num(e.holdout.hoEdge), hoT: num(e.holdout.hoT), confirmed: e.holdout.confirmed } : null,
-          last: e.lastEvent ? { direction: e.lastEvent.direction, date: e.lastEvent.dailyDate, barsSince: e.barsSinceLast } : null,
-          horizons: study.stats.map((st) => {
-            const base = study.baseline.find((b) => b.horizon === st.horizon);
-            return { horizon: load.horizonLabel(spec.freq, st.horizon), count: st.count, mean: num(st.mean), median: num(st.median), pUp: num(st.pUp), base: num(base?.mean) };
-          }),
-        };
-      }),
+      configs: evals.slice(0, top).map((e) => slopeConfigOut(e, spec.freq, load.horizonLabel, lbl.configLabel)),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
+// ── MA Slope's Shootout (pages/MaSlope.tsx runShootout): lib/maSlopeSweep runMethodologyShootout, the deep dive run
+// once for each of the page's seven ways of measuring a slope (SHOOTOUT_COMBOS: a measure, a normalization and a
+// threshold mode laid over the detection settings), on the deep dive's own grid and settings (deepDiveGrid). Same
+// spec as the deep dive. Each way's summary is the page's (summarizeShootout: how many were ranked, the holdout's
+// verdicts, the median holdout edge) with its best configurations.
+const maSlopeShootout: ResearchRun = async (spec) => {
+  const [load, sw, lbl] = await Promise.all([import("@/lib/maSlopeData"), import("@/lib/maSlopeSweep"), import("@/lib/maSlope")]);
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const primaryH = Number(spec.primaryH);
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const got = await load.loadSlopeSeriesFor(meta.ticker, spec.freq, undefined, spec.metric);
+    if (!got.ok) return { ticker: meta.ticker, none: true, why: got.reason };
+    const data = got.data;
+    const ways = await sw.runMethodologyShootout({ data, ...sw.deepDiveGrid(spec.settings, primaryH) });
+    return {
+      ticker: meta.ticker, shootout: true, swept: ways.reduce((n, w) => n + w.results.length, 0),
+      bars: data.closes.length, from: data.dailyDates[0] ?? null, to: data.dailyDates.at(-1) ?? null,
+      horizon: load.horizonLabel(spec.freq, primaryH), ...(data.signalMetric ? { metric: data.signalMetric } : {}),
+      ways: ways.map((w) => ({
+        key: w.key, label: w.label, overrides: w.overrides,
+        ranked: w.summary.ranked, oosConfirmed: w.summary.oosConfirmed, oosRejected: w.summary.oosRejected, oosUncalled: w.summary.oosUncalled,
+        medianHoEdge: six(w.summary.medianHoEdge),
+        configs: w.results.slice(0, top).map((e) => slopeConfigOut(e, spec.freq, load.horizonLabel, lbl.configLabel)),
+      })),
     };
   }, { concurrency: SWEEP_LANES });
   return { rows, asked: (spec.list as any[]).length };
@@ -1375,6 +1406,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-momentum": momentum,
   "research-combo": combo,
   "research-ma-slope": maSlope,
+  "research-ma-slope-shootout": maSlopeShootout,
   "research-ma-slope-evaluate": maSlopeEvaluate,
   "research-scanner-evaluate": scannerEvaluate,
   "research-fib-evaluate": fibEvaluate,

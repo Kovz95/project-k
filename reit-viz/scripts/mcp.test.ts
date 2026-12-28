@@ -12271,8 +12271,10 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual([...tools.matchAll(/from "@\/lib\/(\w+)"/g)].map((m) => m[1]).filter((m) => !/Defaults$/.test(m)), ["forwardReturns"], "and the tools read no other client module but the horizons' labels");
   // A run's kind is one the worker has, and no two pages share one.
   assert.deepEqual(OPTIMIZE.map((p) => p.kind).filter((kind) => !RESEARCH[kind]), []);
-  // A page's other run (ROC's Grid Search) is one the worker has too.
-  assert.deepEqual(OPTIMIZE.filter((p) => p.kindOf).map((p) => [p.key, p.kindOf!(p.settings.parse({ signal: "grid" }) as never)]).filter(([, kind]) => !RESEARCH[kind!]), []);
+  // A page's other run (ROC's Grid Search, MA Slope's Shootout) is one the worker has too.
+  const otherRun: Record<string, Record<string, unknown>> = { roc: { signal: "grid" }, maslope: { shootout: true } };
+  assert.deepEqual(OPTIMIZE.filter((p) => p.kindOf).map((p) => p.key).sort(), Object.keys(otherRun).sort());
+  assert.deepEqual(OPTIMIZE.filter((p) => p.kindOf).map((p) => [p.key, p.kindOf!(p.settings.parse(otherRun[p.key]) as never)]).filter(([, kind]) => !kind || !RESEARCH[kind]), []);
   assert.equal(new Set(OPTIMIZE.map((p) => p.kind)).size, OPTIMIZE.length);
   // One page: what every run is asked (the page's own defaults) and its own settings, each with its default and choices.
   const roc = (await call({ page: "roc" })).data;
@@ -12520,4 +12522,65 @@ test("research tools, another price series on TVA and Dual MA: the page's Input 
   const shapeOf = (z: any): Record<string, unknown> => z?.shape ?? z?._def?.schema?.shape ?? z?._def?.innerType?.shape ?? {};
   const takers = [...OPTIMIZE, ...SCREENS].filter((p) => "price_series" in shapeOf(p.settings)).map((p) => p.key);
   assert.deepEqual(takers.sort(), ["dualma", "dualma", "tva", "tva"]);
+});
+
+// ── MA Slope's Shootout (B5) ──
+test("research_optimize, MA Slope's Shootout: `shootout` runs the page's Shootout on the deep dive's settings, each way with its summary and best", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie);
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "research_optimize", arguments: optimizeArgs("maslope", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const hz = (labels: string[]) => labels.map((horizon, i) => ({ horizon, count: 25 - i, mean: -1.60586 - i, median: -3.01929, pUp: 0.36, base: 0.117869 }));
+  const config = { label: "KAMA 20", maType: "KAMA", period: 20, side: "down", edge: 2.36182, tStat: 1.60289, score: 1.67006, insufficient: false, rankN: 20, rankPUp: 0.35, rankMean: -2.29008, rankWindow: "train",
+    nUp: 24, nDown: 25, eventsPerYear: 3.66409, holdout: { splitDate: "2023-02-01", trainN: 20, hoN: 5, hoEdge: -1.38652, hoT: -0.384463, confirmed: false },
+    last: { direction: "down", date: "2026-01-23", barsSince: 240 }, horizons: hz(["1W", "2W", "1M", "2M", "3M", "6M"]) };
+  const way = (key: string, label: string, overrides: Record<string, string>, medianHoEdge: number | null) => ({ key, label, overrides, ranked: 142, oosConfirmed: 30, oosRejected: 70, oosUncalled: 42, medianHoEdge, configs: [config] });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  try {
+    site.tryOutcome = { ok: true, ms: 9800, data: { asked: 2, rows: [
+      { ticker: "AAA", shootout: true, swept: 1512, bars: 3393, from: "2013-12-25", to: "2026-12-24", horizon: "1M", ways: [
+        way("diff-ma", "diff · MA-level", { measure: "diff", normalization: "ma", thresholdMode: "mad" }, -0.123456),
+        way("tstat", "t-stat gate", { measure: "regress", normalization: "ma", thresholdMode: "tstat" }, null),
+      ] },
+      { ticker: "GLOB", none: true, why: "no price data" },
+    ] } };
+    const got = (await call({ tickers: ["aaa", "GLOB"], top: 1, shootout: true, measure: "kalman" })).data;
+    const post = site.tryPosts.at(-1) as Post;
+    assert.equal(post.screenId, "research-ma-slope-shootout");
+    // The deep dive's own spec: the ways lay their measure, normalization and threshold mode over its detection settings.
+    await call({ tickers: ["aaa", "GLOB"], top: 1, measure: "kalman", fresh: true });
+    const dive = site.tryPosts.at(-1) as Post;
+    assert.deepEqual([dive.screenId, post.spec], ["research-ma-slope", dive.spec]);
+    assert.deepEqual(got.asked, { page: "maslope", names: 2, frequency: "daily", metric: "close", ma_types: "all", periods: "default", horizon: "1M", min_events: 10, holdout_pct: 30,
+      slope_lookback: 3, shootout: true, threshold_k: 0.3, t_crit: 2, confirm_bars: 1, min_bars_between: 5, curvature: true, trend_filter: "off" });
+    assert.deepEqual(got.rows, [{
+      ticker: "AAA", bars: 3393, from: "2013-12-25", to: "2026-12-24", configurations_swept: 1512, horizon: "1M",
+      ways: [
+        { way: "diff · MA-level", measure: "diff", normalization: "ma", threshold_mode: "mad", configurations_ranked: 142, holdout: { confirmed: 30, rejected: 70, not_called: 42, median_edge_points: -0.123 },
+          best: [{ configuration: "KAMA 20", turn: "down", reads: "sell", score: 1.67, turns: 20, edge_points: 2.36, t: 1.6, mean_return_pct: -2.29, went_up_pct: 35, read_on: "the bars before the holdout",
+            holdout: { from: "2023-02-01", turns: 5, edge_points: -1.39, t: -0.384, held: false }, up_turns: 24, down_turns: 25, turns_a_year: 3.66, last_turn: { direction: "down", date: "2026-01-23", bars_ago: 240 } }] },
+        { way: "t-stat gate", measure: "regress", normalization: "ma", threshold_mode: "tstat", configurations_ranked: 142, holdout: { confirmed: 30, rejected: 70, not_called: 42, median_edge_points: null },
+          best: [{ configuration: "KAMA 20", turn: "down", reads: "sell", score: 1.67, turns: 20, edge_points: 2.36, t: 1.6, mean_return_pct: -2.29, went_up_pct: 35, read_on: "the bars before the holdout",
+            holdout: { from: "2023-02-01", turns: 5, edge_points: -1.39, t: -0.384, held: false }, up_turns: 24, down_turns: 25, turns_a_year: 3.66, last_turn: { direction: "down", date: "2026-01-23", bars_ago: 240 } }] },
+      ],
+    }]);
+    assert.deepEqual(got.skipped, [{ ticker: "GLOB", why: "no price data" }]);
+    // Hourly bars and a metric go with it as with the deep dive.
+    await call({ tickers: ["AAA"], frequency: "hourly", horizon: "1w", shootout: true, fresh: true });
+    assert.deepEqual([(site.tryPosts.at(-1) as Post).screenId, (site.tryPosts.at(-1) as Post).spec.freq, (site.tryPosts.at(-1) as Post).spec.primaryH], ["research-ma-slope-shootout", "hourly", 33]);
+    await call({ tickers: ["AAA"], metric: "P/FFO LTM", shootout: true, fresh: true });
+    assert.deepEqual([(site.tryPosts.at(-1) as Post).screenId, (site.tryPosts.at(-1) as Post).spec.metric], ["research-ma-slope-shootout", "P/FFO LTM"]);
+  } finally { site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
+
+  // research_pages: the switch with its default, and the Shootout no longer listed as the page's alone.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "maslope" } })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual([pg.optimize.settings.shootout.default, /shootout/i.test(pg.optimize.not_offered), /`shootout: true` runs the page's Shootout/.test(pg.optimize.what ?? pg.optimize.sweeps ?? "")], [false, false, true]);
+  // The worker's run is the page's Shootout on the deep dive's grid rule.
+  const worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  assert.match(worker, /sw\.runMethodologyShootout\(\{ data, \.\.\.sw\.deepDiveGrid\(spec\.settings, primaryH\) \}\)/);
 });

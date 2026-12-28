@@ -549,7 +549,9 @@ and say why. MA Slope took hourly bars on its four tools (2026-12-28), through i
 Screen. ROC's Grid Search is `signal: grid` on research_optimize (2026-12-28), its per-name run moved out of the page.
 TVA and Dual MA took another price series on their four tools (2026-12-28), read on a single name as the page reads
 it; no page code changed.
-Next: MA Slope's shootout, Range, and PCA's run.
+MA Slope's Shootout is `shootout: true` on research_optimize (2026-12-28), the page's Shootout now on `deepDiveGrid` as
+its Deep Dive is.
+Next: Range, and PCA's run.
 Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
 that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
 the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
@@ -1018,7 +1020,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 295: 272 covered, 0 partly, 2 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 295: 273 covered, 0 partly, 1 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1251,7 +1253,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`ma-slope`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
-|  | Shootout between configurations | ☐ B5 |
+|  | The Shootout: the deep dive once for each of the page's seven ways of measuring a slope, each with what it ranked, its holdout's verdicts and its best configurations | ✅ `research_optimize` |
 |  | Hourly bars, a single name's on the price as the page's own loader reads them (the closes as they come, the horizons in hours), on Optimize, Screen, the saved screen and Evaluate (its Alert me takes them) | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 | **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
 |  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |

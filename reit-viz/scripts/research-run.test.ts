@@ -7825,3 +7825,66 @@ test("TVA and Dual MA on another price series: the oscillator, the averages and 
     assert.deepEqual(parseInputSelection(priceSeriesInput(ps)), priceSeriesInput(ps), `${ps}: restored as saved`);
   }
 });
+
+// ── MA Slope's Shootout (B5): the deep dive once for each of the page's seven ways of measuring a slope ──
+import { SHOOTOUT_COMBOS, runMethodologyShootout } from "@/lib/maSlopeSweep";
+
+test("research-ma-slope-shootout: the page's Shootout for each name on the deep dive's own grid, each way's summary and best configurations", async () => {
+  const page = fs.readFileSync("client/src/pages/MaSlope.tsx", "utf8");
+  assert.match(page, /const results = await runMethodologyShootout\(\{\s+data,\s+\.\.\.deepDiveGrid\(settings, primaryH\),\s+onProgress:/, "the page's Shootout asks the deep dive's grid rule");
+  const shoot = page.slice(page.indexOf("const runShootout = async"), page.indexOf("const openShootoutCombo ="));
+  for (const gone of ["settings.ddTypes.length ?", "holdoutFrac:", "baseParams:"]) assert.ok(!shoot.includes(gone), gone);
+  const runSh = RESEARCH["research-ma-slope-shootout"] as (spec: any) => Promise<any>, runS = RESEARCH["research-ma-slope"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "GONE", name: "No prices" }];
+  const grid = { ddTypes: ["EMA", "SMA", "HMA"], ddPeriods: [10, 20, 50, 100] };
+  const spec = (over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) => ({ list, freq: "daily", metric: "close", settings: slopeSettings({ ...grid, ...settings }), primaryH: 21, top: 3, ...over });
+  const sx = (v: number) => (Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const out = await runSh(spec());
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none, r.why ?? null])], [2, [["AAA", false, null], ["GONE", true, "no price data"]]]);
+  const a = out.rows[0];
+  assert.deepEqual([a.shootout, a.ways.map((w: any) => w.key), a.ways.map((w: any) => w.overrides), a.horizon, a.bars, a.to], [true, SHOOTOUT_COMBOS.map((c) => c.key), SHOOTOUT_COMBOS.map((c) => c.overrides), "1M", axis.length, axis.at(-1)]);
+  assert.equal(a.swept, 7 * 12, "every type and length, once for each way");
+
+  // The page's own Shootout, asked directly on the page's loader: each way's summary and its best, number for number.
+  const got = await loadSlopeSeriesFor("AAA", "daily", undefined, "close");
+  assert.ok(got.ok);
+  const direct = await runMethodologyShootout({ data: (got as any).data, ...deepDiveGrid(slopeSettings(grid) as any, 21) });
+  let ranked = 0, called = 0;
+  for (const [k, w] of a.ways.entries()) {
+    const d = direct[k], what = `shootout ${w.key}`;
+    assert.deepEqual([w.ranked, w.oosConfirmed, w.oosRejected, w.oosUncalled, w.medianHoEdge], [d.summary.ranked, d.summary.oosConfirmed, d.summary.oosRejected, d.summary.oosUncalled, sx(d.summary.medianHoEdge)], what);
+    assert.deepEqual(w.configs.map((c: any) => [c.label, c.side, c.rankN, c.score, c.edge]), d.results.slice(0, 3).map((e) => [slopeLabel(e.params), e.side, e.rankN, sx(e.score), sx(e.edge)]), `${what}: its best`);
+    // The summary by hand from the way's own configurations: ranked = enough turns, the holdout's verdicts, their median edge.
+    const r = d.results.filter((e) => !e.insufficient), edges = r.map((e) => e.holdout?.hoEdge).filter((v): v is number => Number.isFinite(v)).sort((x, y) => x - y);
+    const median = edges.length ? (edges.length % 2 ? edges[edges.length >> 1] : (edges[edges.length / 2 - 1] + edges[edges.length / 2]) / 2) : NaN;
+    assert.deepEqual([w.ranked, w.oosConfirmed, w.oosRejected, w.oosUncalled, w.medianHoEdge], [r.length, r.filter((e) => e.holdout?.confirmed === true).length, r.filter((e) => e.holdout?.confirmed === false).length, r.filter((e) => e.holdout?.confirmed == null).length, sx(median)], `${what}: by hand`);
+    ranked += w.ranked; called += w.oosConfirmed + w.oosRejected;
+  }
+  assert.ok(ranked > 20 && called > 10, `${ranked} ranked, ${called} called by the holdout`);
+  // Each way is the deep dive with its measure, normalization and threshold mode: the worker's own deep dive, row for row.
+  for (const k of [0, 2, 5, 6]) {
+    const dd = (await runS({ ...spec({}, { det: { ...SDET, ...SHOOTOUT_COMBOS[k].overrides } }), list: list.slice(0, 1) })).rows[0];
+    assert.deepEqual(a.ways[k].configs, dd.configs, `${SHOOTOUT_COMBOS[k].key}: the deep dive's own rows`);
+    assert.equal(a.ways[k].ranked, dd.ranked);
+  }
+  assert.notDeepEqual(a.ways[0].configs.map((c: any) => [c.label, c.edge]), a.ways[6].configs.map((c: any) => [c.label, c.edge]), "the ways read different turns");
+
+  // What was asked changes it: the deep dive's own settings (the holdout, a metric, weekly bars) go to every way.
+  const whole = (await runSh({ ...spec({}, { holdoutPct: 0 }), list: list.slice(0, 1) })).rows[0];
+  assert.ok(whole.ways.every((w: any) => w.oosConfirmed === 0 && w.oosRejected === 0 && w.oosUncalled === w.ranked && w.medianHoEdge === null && w.configs.every((c: any) => c.holdout === null)), "no holdout: nothing called");
+  const onMetric = (await runSh({ ...spec({ metric: "P/FFO LTM" }), list: list.slice(0, 1) })).rows[0];
+  assert.ok(onMetric.metric === "P/FFO LTM" && JSON.stringify(onMetric.ways) !== JSON.stringify(a.ways));
+  const wk = (await runSh({ ...spec({ freq: "weekly", primaryH: 4 }), list: list.slice(0, 1) })).rows[0];
+  assert.ok(wk.bars > 660 && wk.bars < 690 && wk.horizon === "1M" && wk.ways.length === 7);
+
+  // The tool: `shootout` sends the same spec to this run, and the ways set what the deep dive's three settings would.
+  const o = OPT.find((x) => x.key === "maslope")!;
+  assert.equal(o.kindOf!(o.settings.parse({ shootout: true }) as never), "research-ma-slope-shootout");
+  assert.equal(o.kindOf!(o.settings.parse({}) as never), undefined);
+  const names1 = { kind: "names" } as never;
+  assert.deepEqual(o.spec({ frequency: "daily" } as never, o.settings.parse({ shootout: true }) as never, names1), o.spec({ frequency: "daily" } as never, o.settings.parse({}) as never, names1));
+  const asked = o.asked(o.settings.parse({ shootout: true, measure: "kalman" }) as never);
+  assert.deepEqual(["measure" in asked, "normalization" in asked, "threshold_mode" in asked, asked.shootout, asked.threshold_k, asked.t_crit], [false, false, false, true, SDET.thresholdK, SDET.tCrit]);
+  const kinds = new Set(SHOOTOUT_COMBOS.flatMap((c) => [c.overrides.measure, c.overrides.normalization, c.overrides.thresholdMode]));
+  assert.ok(["diff", "regress", "kalman", "ma", "atr", "mad", "tstat"].every((x) => kinds.has(x as never)), "the ways cover the three settings' choices");
+});
