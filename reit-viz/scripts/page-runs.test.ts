@@ -212,7 +212,7 @@ const LATEST_EXTRA = (t: string, m: string, dateIdx: number): number | null => {
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
-const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi"]);
+const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi", "/api/performance/group"]);
 /** A live quote: the last close moved by a name's own amount; none for MID. */
 const quoteOf = (s: string) => { const c = series[s] ?? off[s]; return c && s !== "MID" ? { symbol: s, last: c[c.length - 1] * (1 + ((s.charCodeAt(1) % 9) - 4) / 100), previousClose: c[c.length - 1], regularMarketTime: "2026-12-24T21:00:00Z", marketState: "CLOSED" } : null; };
 /** A day this many days from today (UTC), for the report columns' dates. */
@@ -297,6 +297,13 @@ g.fetch = async (u: any, init?: RequestInit) => {
   if (p === "/api/basket/ohlc") {
     const legs = (JSON.parse(String(init?.body ?? "{}")).basket?.tickers ?? []).map((x: string) => series[x]).filter(Boolean);
     return json(axis.map((date, i) => { const c = legs.reduce((a: number, l: number[]) => a + l[i], 0) / legs.length; return { date, open: c, high: c * 1.01, low: c * 0.99, close: c, volume: 3e6 }; }));
+  }
+  // Performance › Seasonal Patterns: the scan's rows for the workbook (each ask kept), and a name outside it scanned on
+  // its own (the group loader).
+  if (p === "/api/performance/seasonal-patterns") { seasonalAsks.push(Object.fromEntries(url.searchParams)); return json(SEASONAL_ROWS); }
+  if (p === "/api/performance/group") {
+    const b = JSON.parse(String(init?.body ?? "{}"));
+    if (b.view === "seasonal") return json({ rows: SEASONAL_OFF.filter((r) => b.tickers.includes(r.ticker)), missing: b.tickers.filter((t: string) => !SEASONAL_OFF.some((r) => r.ticker === t)) });
   }
   // Performance › Regimes: today's state since a date, and each name's rank score in it (the regime-flip screen's read).
   if (p === "/api/performance/regimes") return json({ names: ["Rising", "Falling", "Flat"], nStates: 3, valid: [0, 1, 2], summary: { today: 1, since: axis[axis.length - 30] },
@@ -921,6 +928,19 @@ test("research-price-action: a group in the page's order, a pair, a set of pairs
   await assert.rejects(run({ pairs: ["UP1/UP1"] }), /a pair is two different names with a slash/);
 });
 
+/** Seasonal windows around today, so the panel's look-ahead has something to find: MM-DD `d` days from now. The ones
+ *  that should be found are live (begun, not ended): the page reads a month-day in today's year (lib/seasonalWindows
+ *  checkWindowRelevance), so a window starting after New Year isn't "upcoming" in late December. */
+const mmdd = (d: number) => { const t = new Date(Date.now() + d * 864e5); return `${String(t.getMonth() + 1).padStart(2, "0")}-${String(t.getDate()).padStart(2, "0")}`; };
+const sw = (from: number, to: number, avg: number, t: number) => ({ startMMDD: mmdd(from), endMMDD: mmdd(to), startLabel: mmdd(from), endLabel: mmdd(to), avgReturn: avg, winRate: 80, years: 10, tStat: t, medianReturn: avg });
+const SEASONAL_ROWS = [
+  { ticker: "UP1", name: "UP1", yearsOfData: 12, bullish: [sw(-2, 30, 4, 3), sw(120, 150, 2, 1)], bearish: [sw(200, 230, -3, -2.5)] },
+  { ticker: "DN1", name: "DN1", yearsOfData: 12, bullish: [], bearish: [sw(-3, 25, -5, -4), sw(10, 30, -1, -2.1)] },
+  { ticker: "UP2", name: "UP2", yearsOfData: 12, bullish: [sw(50, 80, 3, 2.2)], bearish: [] },
+];
+const SEASONAL_OFF = [{ ticker: "OFF1", name: "OFF1", yearsOfData: 8, bullish: [sw(-1, 20, 2, 2.4)], bearish: [] }];
+const seasonalAsks: Record<string, string>[] = [];
+
 const RM_NAMES = [...Object.keys(series), "OFF1", "OFF2"];
 let hiddenWb: string[] = [];
 let pairSnaps: unknown = null;
@@ -1520,6 +1540,116 @@ test("research-screen-macro-regime-flip: Regimes' \"Alert me\" on the regime ask
   const src = fs.readFileSync("client/src/pages/eventlab/RegimesSection.tsx", "utf8");
   for (const s of ["defaultName={regimeScreenName(spec, spec2, mv)}", "getSpec={() => regimeScreenSpec(spec, spec2, cfg.basis, mv, bar)}", "getConfig={() => regimeScreenConfig(cfg, mv, bar)}"]) assert.ok(src.includes(s), s);
   assert.match(fs.readFileSync("client/src/pages/eventlab/PerfFamily.tsx", "utf8"), /import \{ REGIME_CFG_DEFAULTS, REGIME_ALERT_KEY, hydrateRegimeCfg, type RegimeCfg \} from "@\/lib\/regimeAlert";/);
+});
+
+test("research-screen-seasonal-upcoming: the Upcoming panel's \"Alert me\" on the page's scan, names outside the workbook, monthly bars, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-seasonal-upcoming"] as typeof run;
+  const [SA, SU, SE, SW, MV] = await Promise.all([import("@/lib/seasonalUpcomingAlert"), import("@/lib/seasonalUpcomingDefaults"), import("@/lib/seasonalSettings"), import("@/lib/seasonalWindows"), import("@/lib/metricView")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0; seasonalAsks.length = 0;
+  const settings = { ...SE.SEASONAL_SETTINGS_DEFAULTS, showN: 1 };
+  const out = await SS({ tickers: ["UP1", "DN1", "OFF1", "NOPE"], settings, lookaheadDays: 30, dirFilter: "all", metric: "close" });
+  const price = MV.withBar(MV.metricView("close"), "daily");
+  const scan = SE.seasonalScanOf(settings);
+  const view = { showN: 1, rankBy: settings.rankBy, minAbsT: settings.minAbsT, bullFilters: {}, bearFilters: {} };
+  const rows = SW.visibleSeasonalRows([SEASONAL_ROWS[0], SEASONAL_ROWS[1], SEASONAL_OFF[0]] as never[], view);
+  const page = SA.seasonalUpcomingScreenSpec(rows, scan, view, 30, "all", price);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, SA.seasonalUpcomingScreenName(price, "all", 30)]);
+  assert.deepEqual(Object.keys(out.spec), ["tickers", "minYears", "minDays", "maxDays", "steps", "grid", "top", "distinct", "view", "lookaheadDays", "dirFilter"], "price on daily bars: the keys saved before metrics and bars");
+  assert.deepEqual(out.spec.tickers, ["UP1", "DN1", "OFF1"], "the workbook's names from the scan, the one outside it scanned on its own");
+  assert.deepEqual((out.spec.view as { showN: number }).showN, 1);
+  assert.deepEqual([out.names, out.left_out], [3, ["NOPE"]]);
+  assert.deepEqual(out.config, { ...SU.UPCOMING_DEFAULTS, colFilters: {} }, "the panel's serialize, at its opening state but what was asked");
+  assert.deepEqual(seasonalAsks.at(-1), { minYears: "5", minDays: "30", maxDays: "180", steps: "3", grid: "semimonth", top: String(SE.SEASONAL_POOL), distinct: "1" }, "the page's scan");
+  const hits = await ADAPTERS["seasonal-upcoming"](out.spec as never);
+  assert.deepEqual(hits.map((h) => [h.subject, h.direction]).sort(), [["DN1", -1], ["OFF1", 1], ["UP1", 1]], "each name's top window a side, live or within 30 days");
+  // One side, a metric, monthly bars: the page's month grid and whole months.
+  const m = await SS({ tickers: ["UP1", "UP2"], settings: { ...settings, minDays: 45, maxDays: 100 }, lookaheadDays: 90, dirFilter: "bullish", metric: "P/FFO FY2", change: "pct", bar: "monthly" });
+  const mv = MV.withBar(MV.metricView("P/FFO FY2", "pct"), "monthly");
+  assert.deepEqual(seasonalAsks.at(-1), { metric: "P/FFO FY2", change: "pct", bar: "monthly", minYears: "5", minDays: "31", maxDays: "93", steps: "3", grid: "month", top: String(SE.SEASONAL_POOL), distinct: "1" });
+  assert.deepEqual(SE.seasonalScanOnBars(SE.seasonalScanOf({ ...settings, minDays: 45, maxDays: 100 }), "monthly"), { ...SE.seasonalScanOf({ ...settings, minDays: 45, maxDays: 100 }), grid: "month", minDays: 31, maxDays: 93, steps: 3 });
+  assert.deepEqual([m.spec.metric, m.spec.change, m.spec.bar, m.spec.dirFilter, m.spec.lookaheadDays], ["P/FFO FY2", "pct", "monthly", "bullish", 90]);
+  assert.deepEqual(m.config, { ...SU.UPCOMING_DEFAULTS, lookaheadDays: 90, dirFilter: "bullish", colFilters: {}, metric: "P/FFO FY2", changeMode: "pct", barMode: "monthly" });
+  assert.equal(m.name, SA.seasonalUpcomingScreenName(mv, "bullish", 90));
+  assert.deepEqual(await SS({ tickers: ["NOPE"] }), { refused: "No seasonal pattern rows in scope." });
+  assert.ok((await SS({})).names! >= 3, "no names: the whole workbook");
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/eventlab/PerfFamily.tsx", "utf8");
+  for (const s of ["defaultName={seasonalUpcomingScreenName(mv, dirFilter, lookaheadDays)}", "getSpec={() => seasonalUpcomingScreenSpec(data, scan, view, lookaheadDays, dirFilter, mv)}",
+    "getConfig={() => seasonalUpcomingScreenConfig(serializeUpcoming(), mv)}", "useMemo<SeasonalScanOpts>(() => seasonalScanOf(seasonal),", "useMemo<SeasonalScanOpts>(() => seasonalScanOnBars(seasonalScanRaw, barMode),",
+    "useState(UPCOMING_DEFAULTS.lookaheadDays)", "useState<UpcomingDir>(UPCOMING_DEFAULTS.dirFilter)", "useState<UpcomingSortKey>(UPCOMING_DEFAULTS.sortKey)", "presetKey={SEASONAL_ALERT_KEY}"]) assert.ok(src.includes(s), s);
+  assert.ok(!/const LOOKAHEAD_OPTIONS = \[|"page:seasonal-upcoming"/.test(src), "one copy: lib/seasonalUpcomingDefaults");
+  const sec = fs.readFileSync("client/src/pages/eventlab/SeasonalSections.tsx", "utf8");
+  assert.ok(sec.includes('import { RANK_OPTIONS, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";') && !sec.includes("export const RANK_OPTIONS"));
+});
+
+test("research-screen-mtf-setups: the scan's \"Alert me\" on each of the page's scopes as names or pairs are given", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-mtf-setups"] as typeof run;
+  const [M, G] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/scanScopeDefaults")]);
+  writes.length = 0;
+  const st = { ...M.DEFAULT_MTF_SETTINGS, baseTf: "W" as const, ...M.defaultsForBase("W"), targetPct: 4 };
+  const one = await SS({ tickers: ["up1"], settings: st });
+  const t1 = [{ kind: "ticker" as const, ticker: "UP1" }];
+  const page = M.mtfScreenSpec(t1, st, "");
+  assert.ok("spec" in page);
+  assert.deepEqual([one.spec, one.summary, one.name, one.names], [page.spec, page.summary, "MTF Setups · Single · UP1", 1]);
+  assert.deepEqual(Object.keys(one.spec), ["targets", "settings"]);
+  const base = { customLegs: ["", "", ""], customDir: "long", onlyActive: false, gridOpen: false, groupScope: G.wholeWorkbookScope(), colFilters: {}, universePin: null };
+  assert.deepEqual(one.config, { ticker: "UP1", settings: st, ...base, scope: "single", listTickers: [], pairA: "", pairB: "", combo: { legs: [], pairs: [] } }, "the page's serialize keys");
+  assert.deepEqual(Object.keys(one.config!), ["ticker", "settings", "customLegs", "customDir", "onlyActive", "gridOpen", "scope", "listTickers", "pairA", "pairB", "groupScope", "combo", "colFilters", "universePin"]);
+  const list = await SS({ tickers: ["UP1", "DN1", "OFFX"], settings: st });
+  assert.deepEqual([list.name, list.config!.scope, list.config!.listTickers, list.names], ["MTF Setups · Ticker list", "list", ["UP1", "DN1", "OFFX"], 3], "typed names, as the page's list scope takes them");
+  const pr = await SS({ pairs: [["up1", "dn1"]], settings: st });
+  assert.deepEqual([pr.name, pr.spec.targets, pr.config!.scope, pr.config!.pairA, pr.config!.pairB], ["MTF Setups · Pair · UP1/DN1", [{ kind: "pair", a: "UP1", b: "DN1" }], "pair", "UP1", "DN1"]);
+  const cb = await SS({ pairs: [["UP1", "DN1"], ["UP2", "DN2"]], settings: st });
+  assert.deepEqual([cb.name, cb.config!.scope, cb.config!.combo], ["MTF Setups · Pair combos", "combos", { legs: [], pairs: [
+    { tickerA: "UP1", tickerB: "DN1", a: "UP1", b: "DN1", label: "UP1/DN1", id: "UP1/DN1", kind: "pair" }, { tickerA: "UP2", tickerB: "DN2", a: "UP2", b: "DN2", label: "UP2/DN2", id: "UP2/DN2", kind: "pair" },
+  ] }], "explicit pairs, which the combo picker restores ahead of its legs");
+  const all = await SS({ settings: {} });
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  assert.deepEqual([all.name, all.config!.scope, all.spec.targets.map((t: { ticker: string }) => t.ticker)], ["MTF Setups · Universe", "universe", (await fetchWorkbookTickers()).map((t) => t.ticker.toUpperCase())], "no names: the whole workbook");
+  assert.deepEqual(all.spec.settings, M.mtfSettingsOf({}), "the page's defaults");
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/MTFSetups.tsx", "utf8");
+  for (const s of ["presetKey={MTF_ALERT_KEY}", "defaultName={mtfScreenName(scope, scanTargets)}", "getSpec={() => mtfScreenSpec(scanTargets, settings, asOf)}", "getConfig={serialize}",
+    "if (isPairScope(s) !== isPairScope(prev)) setSettings((st) => targetOnScope(st, prev, s));", "setSettings(mtfSettingsOf(s.settings))"]) assert.ok(src.includes(s), s);
+  assert.ok(!/const SCOPE_LABEL|PAIR_DEFAULT_TARGET = /.test(src), "one copy: lib/mtfDefaults");
+  assert.match(fs.readFileSync("client/src/lib/mtfEngine.ts", "utf8"), /export \* from "@\/lib\/mtfDefaults";/);
+});
+
+test("research-mtf-setups: MTF Setups' Run scan by its own code (lib/mtfRun), the scope from what was asked, the table as it opens and the Net bias", async () => {
+  const PR = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-mtf-setups"] as typeof run;
+  const [M, R, TS] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/mtfRun"), import("@/lib/tableSortRows")]);
+  writes.length = 0;
+  const st = { ...M.DEFAULT_MTF_SETTINGS, baseTf: "W" as const, ...M.defaultsForBase("W"), deepScan: false, hitRateThreshold: 0.4, minOccurrences: 3, freqFloorPerYear: 0 };
+  const out = await PR({ tickers: ["up1", "dn1"], settings: st, asOf: "", onlyActive: false, limit: 5 });
+  // The page's run on the same scope, as its Run button calls it.
+  const targets = [{ kind: "ticker" as const, ticker: "UP1" }, { kind: "ticker" as const, ticker: "DN1" }];
+  const page = await R.runMtfTargets(targets, { settings: st, scope: "list", bundle: null, asOf: "", metricSel: null, cancelRef: { current: false } });
+  assert.ok(page.scan.qualified.length > 5, "the fixture's walks qualify setups");
+  const order = TS.sortRowsBy(page.scan.qualified, (r) => r.hitRate, "hitRate", "desc");
+  assert.deepEqual([out.scope, out.names, out.qualified, out.combos_evaluated, out.base_bars, out.note, out.listed], ["Ticker list", 2, page.scan.qualified.length, page.scan.combosEvaluated, page.scan.baseBars, page.note, order.length]);
+  assert.deepEqual(out.rows.map((r: any) => [r.symbol, r.setup, r.direction, r.occurrences, r.last_fired, r.active_now]), order.slice(0, 5).map((r) => [r.symbol, r.legs.map((l) => l.label).join(" + "), r.direction, r.occurrences, r.lastFiredLabel, r.activeNow]));
+  assert.deepEqual(out.net_bias, R.mtfNetBias(page.scan.qualified));
+  assert.ok(out.rows.every((r: any, i: number) => i === 0 || r.hit_rate_pct <= out.rows[i - 1].hit_rate_pct), "hit rate, highest first");
+  // Only active, and one name: the page's Single scope keeps every row.
+  const active = await PR({ tickers: ["UP1"], settings: st, onlyActive: true, limit: 1000 });
+  const one = await R.runMtfTargets([targets[0]], { settings: st, scope: "single", bundle: null, asOf: "", metricSel: null, cancelRef: { current: false } });
+  assert.deepEqual([active.scope, active.qualified, active.listed, active.note], ["Single", one.scan.qualified.length, one.scan.qualified.filter((r) => r.activeNow).length, null]);
+  assert.ok(active.rows.every((r: any) => r.active_now));
+  // As of: the bars up to that day.
+  const asOf = await PR({ tickers: ["UP1"], settings: st, asOf: "2022-06-30", limit: 1 });
+  assert.ok(asOf.base_bars < active.base_bars, "fewer bars as of an earlier day");
+  // A pair, its ratio.
+  const pr = await PR({ pairs: [["up1", "dn1"]], settings: st, limit: 3 });
+  assert.equal(pr.scope, "Pair");
+  assert.ok(pr.rows.every((r: any) => r.symbol === "UP1/DN1"));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/MTFSetups.tsx", "utf8");
+  for (const x of ["const r = await runMtfTargets(scanTargets, { settings, scope, bundle, asOf, metricSel, cancelRef, setProgressLabel, setProgress });",
+    "setScan(r.scan);", "setSkipped(r.skipped);", "setScanNote(r.note);", "const bias = useMemo(() => mtfNetBias(scan?.qualified), [scan]);"]) assert.ok(src.includes(x), x);
+  assert.ok(!/const perSymbolKeep|await runMtfScan\(|RUN_LANES/.test(src), "one copy: lib/mtfRun");
 });
 
 test("research-screen-earnings-reaction: the Screen view's \"Alert me\" on names or a pair set, the refusals, and the nightly kind reads it", async () => {
@@ -3356,6 +3486,45 @@ test("research-wall-order: a wall's tiles in the Walls page's order (lib/walls u
     // The grid's pages from the order (WallCard): wallPageCount and wallPageTickers on the same tiles.
     assert.deepEqual(WC.wallPageCount({ ...list, layout: "2x1" } as any, ["DN1", "MID", "UP1", "UP2"]), 2);
   } finally { hiddenWb = []; }
+});
+
+test("research-wall-scan: a wall's scan panel by its own code (the page's names, each series, the tiles' detectors, the list), and its nightly screen", async () => {
+  const PR = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-wall-scan"] as typeof run;
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-wall-scan"] as typeof run;
+  const [WD, WS, WC, WR, R, WDa] = await Promise.all([import("@/lib/wallDefs"), import("@/lib/wallScan"), import("@/lib/wallScanChoices"), import("@/lib/wallScanRun"), import("../server/alerts/research"), import("@/lib/wallData")]);
+  writes.length = 0;
+  const wall = WD.wallFromTickers("A", [], { metric: "P/FFO FY2", source: { kind: "list", tickers: ["UP1", "DN1", "MID", "UP2", "DN2"] } as never }, 0, "w1");
+  const opts = { ...WS.DEFAULT_WALL_SCAN, recentBars: 120, historyBars: 0 };
+  const out = await PR({ wall, opts: { recentBars: 120, historyBars: 0 }, seriesMode: "close", kinds: null, dir: "all" });
+  const { tickers } = await R.wallTickersFor(wall as never);
+  // The panel's steps by hand: each name's close, the detectors, strongest first.
+  const hand: import("@/lib/wallScan").WallScanHit[] = [];
+  for (const t of tickers) for (const h of WS.scanSeries(t, await WDa.loadWallSeries(t, "close"), opts)) hand.push({ ...h, metric: "close" });
+  WR.sortWallScanHits(hand);
+  assert.deepEqual([out.names, out.series_read, out.found, out.opts], [tickers.length, tickers.length, hand.length, opts]);
+  assert.ok(hand.length > 0, "the fixture's walks have setups to list");
+  const shown = WC.wallScanShown(hand, WC.WALL_SCAN_KINDS_ON, "all");
+  assert.deepEqual(out.hits.map((h: any) => [h.ticker, h.label, h.date, h.score, h.on]), shown.map((h) => [h.ticker, h.label, h.date, h.score, "close"]));
+  assert.deepEqual(out.hits.map((h: any) => h.kind), shown.map((h) => WC.WALL_SCAN_KIND_LABEL[h.kind]));
+  // The kinds ticked and one side: the panel's own filter.
+  const kinds = Object.fromEntries(Object.keys(WC.WALL_SCAN_KINDS_ON).map((k) => [k, k.endsWith("intact")])) as Record<import("@/lib/wallScan").WallScanKind, boolean>;
+  const bear = await PR({ wall, opts: { recentBars: 120, historyBars: 0 }, seriesMode: "close", kinds, dir: "bear" });
+  assert.deepEqual(bear.hits.map((h: any) => [h.ticker, h.label]), WC.wallScanShown(hand, kinds, "bear").map((h) => [h.ticker, h.label]));
+  assert.ok(bear.hits.every((h: any) => h.side === "bearish"));
+  await assert.rejects(PR({ wall, opts: { patterns: false, trendlines: false }, seriesMode: "close", kinds: null, dir: "all" }), /turn on patterns or trendlines/);
+  // The nightly screen: the panel's opening options under those asked, its spec, name and the wall's address.
+  const s = await SS({ wallId: "w 1", wallName: "Office", opts: { recentBars: 30 }, seriesMode: "tile", kinds: null, dir: "bear" });
+  const page = WC.wallScanScreenSpec("w 1", { ...WS.DEFAULT_WALL_SCAN, recentBars: 30 }, "tile", WC.WALL_SCAN_KINDS_ON, "bear");
+  assert.ok("spec" in page);
+  assert.deepEqual([s.spec, s.summary, s.name, s.route, s.config], [page.spec, page.summary, "Office · wall scan", "/wall/w%201/1", null]);
+  assert.deepEqual(Object.keys(s.spec), ["wallId", "opts", "seriesMode", "kinds", "dir"], "the panel's spec keys");
+  assert.deepEqual(await SS({ wallId: "w1", wallName: "A", opts: { patterns: false, trendlines: false, levels: false }, seriesMode: "tile", kinds: null, dir: "all" }), { refused: "Turn on patterns, trendlines or S/R levels first." });
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/components/wall/WallScanPanel.tsx", "utf8");
+  for (const x of ["getSpec={() => wallScanScreenSpec(p.wall.id, opts, seriesMode, kinds, dir)}", "route={wallScanRoute(p.wall.id)}", "defaultName={wallScanScreenName(p.wall.name)}",
+    "const { items, metricOf } = await wallScanItems(p.wall, batch, seriesMode, pairOpt);", "p.onHits(sortWallScanHits(out));", "useMemo(() => wallScanShown(p.hits, kinds, dir), [p.hits, kinds, dir])",
+    "useState<Record<WallScanKind, boolean>>(WALL_SCAN_KINDS_ON)", "{WALL_SCAN_HISTORY.map((h) =>", 'num("recentBars", e.target.value, ...WALL_SCAN_BOUNDS.recentBars)']) assert.ok(src.includes(x), x);
+  assert.ok(!/const KIND_LABEL|<option value=\{252\}>/.test(src), "one copy: lib/wallScanChoices");
 });
 
 test("research-daily-group: a Daily Ranks group's members by the nightly job's own resolver (lib/dailyGroup), and what a built group can be", async () => {

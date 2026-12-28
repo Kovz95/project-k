@@ -13,7 +13,12 @@
 import { z } from "zod";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, choiceOf, regimeSpecOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, SEASONAL_SCAN_FIELDS, MTF_FIELDS, WALL_SCAN_FIELDS, choiceOf, mtfSettingsAsk, regimeSpecOf, settingOf, wallScanAsk } from "./settingDoc";
+import { storedWalls, wallNamed } from "./wallTools";
+import { RANK_OPTIONS, SEASONAL_POOL, SEASONAL_SETTINGS_DEFAULTS as SEASONAL } from "@/lib/seasonalSettings";
+import type { SeasonalRankBy } from "@/lib/seasonalWindows";
+import { LOOKAHEAD_OPTIONS, SEASONAL_ALERT_KEY, UPCOMING_DEFAULTS, UPCOMING_DIRS, type UpcomingDir } from "@/lib/seasonalUpcomingDefaults";
+import { MTF_ALERT_KEY } from "@/lib/mtfDefaults";
 import { REGIME_ALERT_KEY, REGIME_CFG_DEFAULTS } from "@/lib/regimeAlert";
 import {
   EARNINGS_DEFAULTS as ER, EARNINGS_MINS as ER_MINS, HORIZON_CHOICES as ER_HORIZONS, POOLS as ER_POOLS, REPORTED_SURPRISE_METRICS, RUNUP_WINDOWS, SURPRISES as ER_SURPRISES,
@@ -75,6 +80,8 @@ function screen<S extends z.ZodRawShape>(t: Omit<PageScreen, "settings" | "build
 
 /** A spec the page's own code builds in the worker (server/alerts/pageScreenSpecs.ts): what was asked, as that run
  *  reads it, and the names. A screen the page would refuse to save is refused here in the page's words. */
+/** MTF Setups' base switch, in the words the tool takes. */
+
 const onPage = (kind: string, specOf: (s: Row) => Row) => async (s: Row, x: Build): Promise<Built | { running: Row }> => {
   const t = await x.tryRun(`research-screen-${kind}`, { ...specOf(s), tickers: x.names }, x.fresh, x.ctx);
   if (t.status === "running") return { running: t };
@@ -470,6 +477,79 @@ export const PAGE_SCREENS: PageScreen[] = [
       return onPage("earnings-reaction", () => ({ settings, pairs: s.pairs?.map((p: string) => x.k.upper(p)) }))(s, x);
     },
   }),
+  // ── Event Lab › Performance › Seasonal Patterns: the Upcoming panel's "Alert me" (lib/seasonalUpcomingAlert). ──
+  screen({
+    screen: "seasonal_upcoming", kind: "seasonal-upcoming", page: "Event Lab › Performance › Seasonal Patterns", at: "/performance",
+    does: "a name's seasonal window (bullish or bearish) that is live or starts within the look-ahead",
+    about: [
+      "The Upcoming panel's \"Alert me\": each name's strongest recurring windows of the year, found by the page's scan (`min_days` to `max_days` long in `lengths` steps, starting on the `starts` grid, over `min_years` years at least),",
+      "each side cut to its `show_n` best by `rank_by` with |t| at least `min_abs_t`; every night a window that has gone live or starts within `lookahead_days` is a hit (`direction` keeps one side).",
+      "On price or a workbook metric (`outcome`, `change`), on the page's bars (monthly: whole months from the 1st, as the page scans them). None given = every workbook name. The page's window column filters aren't taken.",
+    ].join(" "),
+    names: "optional", presetKey: SEASONAL_ALERT_KEY,
+    reopens: "Performance on Seasonal Patterns, its Upcoming panel with the look-ahead and direction, on the metric and bars; the scan settings are the page's own (the panel's alert keeps none of them)",
+    settings: {
+      min_days: SEASONAL_SCAN_FIELDS.min_days.default(SEASONAL.minDays), max_days: SEASONAL_SCAN_FIELDS.max_days.default(SEASONAL.maxDays),
+      lengths: SEASONAL_SCAN_FIELDS.lengths.default(SEASONAL.steps), starts: SEASONAL_SCAN_FIELDS.starts.default(SEASONAL.grid),
+      min_years: SEASONAL_SCAN_FIELDS.min_years.default(SEASONAL.minYears), distinct: SEASONAL_SCAN_FIELDS.distinct.default(SEASONAL.distinct),
+      show_n: z.number().int().min(1).max(SEASONAL_POOL).default(SEASONAL.showN).describe("windows kept per name and side"),
+      rank_by: z.enum(RANK_OPTIONS.map((r) => r.key) as [SeasonalRankBy, ...SeasonalRankBy[]]).default(SEASONAL.rankBy).describe(RANK_OPTIONS.map((r) => `${r.key}: ${r.label}`).join(", ")),
+      min_abs_t: z.number().min(0).max(10).default(SEASONAL.minAbsT).describe("hide windows with |t-stat| below this (0 = none)"),
+      lookahead_days: z.number().int().refine((d) => LOOKAHEAD_OPTIONS.some((o) => o.days === d), `lookahead_days is one of ${LOOKAHEAD_OPTIONS.map((o) => o.days).join(", ")}`).default(UPCOMING_DEFAULTS.lookaheadDays),
+      direction: z.enum(UPCOMING_DIRS as [UpcomingDir, ...UpcomingDir[]]).default(UPCOMING_DEFAULTS.dirFilter),
+      outcome: z.string().min(1).max(80).optional().describe("a workbook metric instead of price"),
+      change: z.enum(["pct", "level"]).optional().describe("the outcome's change: % or in its unit"),
+      bars: z.enum(["daily", "weekly", "monthly"]).default("daily"),
+    },
+    async build(s, x) {
+      if (s.change && !s.outcome) throw new Error("change is for an outcome metric: price moves are % changes");
+      // The page's two day fields swap when crossed.
+      const [lo, hi] = s.min_days <= s.max_days ? [s.min_days, s.max_days] : [s.max_days, s.min_days];
+      const settings = { minDays: lo, maxDays: hi, steps: s.lengths, grid: s.starts, minYears: s.min_years, distinct: s.distinct, showN: s.show_n, rankBy: s.rank_by, minAbsT: s.min_abs_t };
+      return onPage("seasonal-upcoming", () => ({ settings, lookaheadDays: s.lookahead_days, dirFilter: s.direction, metric: s.outcome ?? "close", change: s.change, bar: s.bars }))(s, x);
+    },
+  }),
+  // ── MTF Setups: the scan's "Alert me" (lib/mtfDefaults mtfScreenSpec) on the page's scopes. ──
+  screen({
+    screen: "mtf_setups", kind: "mtf-setups", page: "MTF Setups", at: "/mtf-setups",
+    does: "a name (or pair) where a qualified multi-timeframe setup switched on at the latest bar",
+    about: [
+      "The scan's \"Alert me\": every night each name or pair is scanned as the page scans it (every pair, and with `deep_scan` triple, of conditions across hourly, daily, weekly and monthly bars, each backtested on the base's bars:",
+      "it qualifies with at least `min_occurrences` turns, `freq_floor` a year, and a hit rate above `hit_rate_pct` reaching `target_pct` within `horizon`), and a qualified setup that switched on at the latest bar is a hit (the best per name and side).",
+      "Names: one = the page's Single scope, several = Ticker list; `pairs` (\"A/B\", the ratio) one = Pair, several = Pair combos; none = Universe, every workbook name. `base` sets the bar the scan steps on and, as the page's switch does, its cooldown, horizon, floor and Min N, which the fields given then replace.",
+      "On pairs the target opens at 1.5%, as the page's does. `metric`: conditions on a workbook metric (single names, daily base and up), returns on price.",
+    ].join(" "),
+    names: "optional", presetKey: MTF_ALERT_KEY,
+    reopens: "MTF Setups on the scope, its names or pairs, and these settings",
+    settings: {
+      ...MTF_FIELDS,
+    },
+    async build(s, x) {
+      const ask = mtfSettingsAsk(s, x.names.length);
+      return onPage("mtf-setups", () => ask)(s, x);
+    },
+  }),
+  // ── Walls › Scan wall: the scan panel's "Alert me" (lib/wallScanChoices wallScanScreenSpec). ──
+  screen({
+    screen: "wall_scan", kind: "wall-scan", page: "Walls › Scan wall", at: "/wall",
+    does: "a name on the wall newly in a setup: a pattern breakout, a trendline touch or break, an S/R break",
+    about: [
+      "A wall's scan panel's \"Alert me\": every night the wall's names as the wall is then (it follows edits) are scanned as run_page's wall_scan scans them,",
+      "and a pattern, trendline touch or break or S/R break within `recent_bars` is a hit (intact lines are status, never alerted), the kinds and side asked.",
+      "The wall by its id or name (a saved wall: one the Walls page only shows as a starter can't be read at night). Its Inbox cards open the wall.",
+    ].join(" "),
+    names: { none: "it scans the wall's own names" }, presetKey: null,
+    reopens: "the wall (its cards open /wall/<id>); the panel's settings aren't reopened, as the page's alert keeps none",
+    settings: { wall: z.string().min(1).max(200).describe("the wall, by its id or its name"), ...WALL_SCAN_FIELDS },
+    async build(s, x) {
+      const wall = wallNamed(await storedWalls(x.k.api, x.k.need, false), s.wall);
+      const t = await x.tryRun("research-screen-wall-scan", { wallId: wall.id, wallName: wall.name, ...wallScanAsk(s) }, x.fresh, x.ctx);
+      if (t.status === "running") return { running: t };
+      const d = t.data as Row;
+      if (d?.refused) throw new Error(`the page wouldn't save this screen: ${d.refused}`);
+      return d as Built;
+    },
+  }),
 ];
 
 export const PAGE_SCREEN_IDS = PAGE_SCREENS.map((p) => p.screen) as [string, ...string[]];
@@ -491,7 +571,7 @@ interface ScreenCall { screen: string; tickers?: string[]; list?: string; settin
 const NAMES_IN = { tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional() };
 
 /** What the try and the save share: one reading of a call, and the answer's head. */
-function screenKit(k: Kit) {
+export function pageScreenKit(k: Kit) {
   const { tryRun } = tryKit(k);
   const byId = new Map(PAGE_SCREENS.map((p) => [p.screen, p]));
 
@@ -526,7 +606,7 @@ function screenKit(k: Kit) {
 
 export function pageScreenTool(k: Kit): void {
   const { tool, READ_ONLY } = k;
-  const { tryRun, readCall, running, headOf } = screenKit(k);
+  const { tryRun, readCall, running, headOf } = pageScreenKit(k);
 
   tool("page_screen", {
     title: "A page's nightly screen, tried",
@@ -564,7 +644,7 @@ export function pageScreenTool(k: Kit): void {
 /** The same screen saved to run every night: registered only for a connection allowed to make changes (tools.ts). */
 export function pageScreenSaveTool(k: Kit): void {
   const { tool } = k;
-  const { tryRun, readCall, running, headOf } = screenKit(k);
+  const { tryRun, readCall, running, headOf } = pageScreenKit(k);
   const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
   const same = (x: unknown, y: string) => String(x ?? "").trim().toLowerCase() === y.trim().toLowerCase();
 

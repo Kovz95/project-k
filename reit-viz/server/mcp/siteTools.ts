@@ -53,7 +53,7 @@ import { parsePairTicker } from "@/lib/pairSymbol";
 import { chartLink, encodeScanView, scanViewLink, SCAN_VIEW_MAX_CHARS } from "@/lib/chartLinks";
 import { paneConditions, scanChartSpec, SCAN_CHART_TF_ENUM, SCAN_CHART_TF_NAME } from "@/stock-alerts/viz/scan-charts";
 import { ratioCandlesAt } from "@/lib/ratioCandles";
-import { REGIME_FIELDS, regimeSpecOf, type RegimeAsk } from "./settingDoc";
+import { REGIME_FIELDS, SEASONAL_SCAN_FIELDS, regimeSpecOf, type RegimeAsk } from "./settingDoc";
 import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, specLabel, stateNames, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
 import { courseCounts } from "@/lib/courseColumns";
 import { courseStats, seasonalYearStats, summarizeSeasonalPaths, type SeasonalPaths } from "@shared/seasonalScan";
@@ -88,7 +88,7 @@ import { inboxChannelEdit, inboxRouteEdit, type ChannelEdit, type RouteEdit } fr
 import { SCANNER_OPENS, scannerPresetOf } from "@/stock-alerts/lib/scanner-preset";
 import { presetsWithout } from "@/lib/pagePresetList";
 import type { SavedMtfSetup } from "@/stock-alerts/lib/mtf-setup-types";
-import { TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
+import { ALL_TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
 import { MATRIX_LISTS_KEY, matrixListsWithout } from "@/lib/matrixLists";
 import { storedMatrixLists } from "./matrixLists";
 import type { SavedPreset, ScannerTimeframe } from "@/stock-alerts/lib/store/scanner";
@@ -1669,8 +1669,8 @@ export function siteReadTools(k: Kit): void {
       }).optional().describe("one window's path, as Seasonal Patterns' path panel draws it"),
       course_study: z.object({
         years: z.number().int().refine((y) => [5, 8, 10, 12].includes(y), "years is 5, 8, 10 or 12 (the panel's choices)").default(8),
-        min_days: z.number().int().min(3).max(365).optional(), max_days: z.number().int().min(3).max(365).optional(), lengths: z.number().int().min(1).max(12).optional(),
-        starts: z.enum(["month", "semimonth", "week", "3day"]).optional(), min_years: z.number().int().min(3).max(40).optional(), distinct: z.boolean().optional(),
+        min_days: SEASONAL_SCAN_FIELDS.min_days.optional(), max_days: SEASONAL_SCAN_FIELDS.max_days.optional(), lengths: SEASONAL_SCAN_FIELDS.lengths.optional(),
+        starts: SEASONAL_SCAN_FIELDS.starts.optional(), min_years: SEASONAL_SCAN_FIELDS.min_years.optional(), distinct: SEASONAL_SCAN_FIELDS.distinct.optional(),
       }).optional().describe("Seasonal Rank's \"Does it stay the course?\" on the workbook names given: `years` tested, and the page's scan settings (each the page's own when not given: 30 to 180 days, 3 lengths, starts on the 1st and 15th, 5 years, distinct windows)"),
     },
     annotations: { ...READ_ONLY, title: "Calendar patterns" },
@@ -4598,12 +4598,12 @@ export function siteWriteTools(k: Kit): void {
     // A Research page's Templates bar (components/PagePresets remove → lib/pagePresetList presetsWithout): the list
     // without it, written back to the page's pref. Its id is the page's key and the template's own.
     page_template: {
-      what: `a template on a Research page's Templates bar (${Object.values(TEMPLATE_PAGES).map((T) => T.title).join(", ")})`,
-      list: async () => (await Promise.all(Object.entries(TEMPLATE_PAGES).map(async ([page, T]) =>
+      what: `a template on a page's Templates bar, or a Correlation scan preset (${Object.values(ALL_TEMPLATE_PAGES).map((T) => T.title).join(", ")})`,
+      list: async () => (await Promise.all(Object.entries(ALL_TEMPLATE_PAGES).map(async ([page, T]) =>
         (await storedTemplates(api, need, T)).map((x) => ({ ...x, id: templateId(page, x.id), label: x.name, page: T.title }))))).flat(),
       del: async (id) => {
         const [page, ...own] = String(id).split(":");
-        const T = TEMPLATE_PAGES[page];
+        const T = ALL_TEMPLATE_PAGES[page];
         need(await api.post(templatePrefPath(T.key), { value: presetsWithout(await storedTemplates(api, need, T), own.join(":")) }), "deleting the template");
       },
       shown: (x) => {

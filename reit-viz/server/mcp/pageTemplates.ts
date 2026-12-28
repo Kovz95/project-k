@@ -7,7 +7,9 @@ import { z } from "zod";
 import { presetSaveName, presetsWithSaved } from "@/lib/pagePresetList";
 import { makeTemplateUniverse } from "@/lib/templateUniverse";
 import { ASK_FREQUENCIES, SETTINGS_IN, reopenConfig, screenKit, type ScreenArgs } from "./researchScreen";
-import { TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
+import { SCREEN_TEMPLATE_PAGES, TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath, type ScreenTemplatePage } from "./pageTemplateKeys";
+import { pageScreenKit } from "./pageScreens";
+import { dislocPresetOf, dislocPresetsWithSaved } from "@/lib/dislocPresets";
 import { emptyClassFilters } from "@/lib/classFilterCore";
 import { SAVED_SCREENS_KEY, UNIVERSAL_SCOPE_OPENING, savedScreenOf, withSavedScreen } from "@/lib/universalSavedScreens";
 import type { SweepSettings } from "@/lib/universalSweepDefaults";
@@ -15,21 +17,22 @@ import { storedUniversalScreens, universalScreenShown } from "./universalScreens
 import type { Kit } from "./siteTools";
 import type { Ctx } from "./tools";
 
-const PAGES = Object.keys(TEMPLATE_PAGES) as [string, ...string[]];
+const PAGES = [...Object.keys(TEMPLATE_PAGES), ...Object.keys(SCREEN_TEMPLATE_PAGES)] as [string, ...string[]];
 
 export function pageTemplateTool(k: Kit): void {
   const { tool, api, need } = k;
   const { readAsk, headOf } = screenKit(k);
+  const PS = pageScreenKit(k);
   // A template of the same name is written over, as the bar's own Save does: so it takes a yes.
   const DELETES = { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: false } as const;
 
   tool("save_page_template", {
-    title: "Save a template on a Research page's Templates bar",
+    title: "Save a template on a page's Templates bar",
     description: [
-      "Save one configuration of a Research page as a template on the page's own Templates bar, as its Save there does: the page lists it, and applying it sets the page to these settings on these names and bars.",
-      "It takes what research_screen takes for the page (`page`, `settings`, `tickers` or a saved `list` as its names are today, `frequency`, `period`), and nothing is run. The template holds what the page's saved screens reopen it with; the bar's own Save keeps the whole page, so applying this one leaves the rest of the page (sorts, column filters) as it stands.",
-      "The names are kept with it where the bar keeps them, for its \"As defined (live)\" or \"Exact saved list\" choice. It is saved in the site's data source now, where the bar shows it.",
-      `A template of this \`name\` is replaced only with \`replace: true\` (the bar's Save replaces it). delete_saved (\`page_template\`) deletes one. Pages: ${Object.entries(TEMPLATE_PAGES).map(([k, T]) => `${T.title} (\`${k}\`)`).join(", ")}.`,
+      "Save a page's configuration as a template on its own Templates bar, as its Save there does: the page lists it, and applying it sets the page to these settings on these names.",
+      "A Research page takes what research_screen takes (`settings`, `tickers` or a saved `list`, `frequency`, `period`); MTF Setups, the Pair Screener and Correlation's scan presets take what page_screen takes for their screen.",
+      "Nothing is run. It holds what the page's saved screens reopen it with; the rest of the page (sorts, column filters) stays as it stands. The names are kept where the bar keeps them (its \"Exact saved list\"), in the site's data source now.",
+      `A template of this \`name\` is replaced only with \`replace: true\`. delete_saved (\`page_template\`) deletes one. Pages: ${Object.entries({ ...TEMPLATE_PAGES, ...SCREEN_TEMPLATE_PAGES }).map(([k, T]) => `${T.title} (\`${k}\`)`).join(", ")}.`,
     ].join(" "),
     inputSchema: {
       page: z.enum(PAGES), name: z.string().min(1).max(80),
@@ -37,8 +40,9 @@ export function pageTemplateTool(k: Kit): void {
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.string().min(2).max(8).optional(),
       settings: SETTINGS_IN, replace: z.boolean().default(false),
     },
-    annotations: { ...DELETES, title: "Save a template on a Research page's Templates bar" },
+    annotations: { ...DELETES, title: "Save a template on a page's Templates bar" },
   }, (async (a: ScreenArgs & { name: string; replace: boolean }, ctx: Ctx) => {
+    if (SCREEN_TEMPLATE_PAGES[a.page]) return saveScreenTemplate(SCREEN_TEMPLATE_PAGES[a.page], a, ctx);
     const T = TEMPLATE_PAGES[a.page];
     if (!a.name.trim()) throw new Error("the name is empty");
     const { p, s, c, names, fired } = await readAsk({ page: a.page, tickers: a.tickers, list: a.list, frequency: a.frequency, period: a.period, settings: a.settings }, ctx);
@@ -61,6 +65,44 @@ export function pageTemplateTool(k: Kit): void {
       opens: `on ${p.route}, from the Templates bar: these settings on these ${names.length} names and ${c.frequency} bars; the rest of the page as it stands`,
     };
   }), true);
+
+  /** A page whose template is its nightly screen's reopen state: the screen built (its page's own code, nothing run),
+   *  then the list the page's own Save makes, the names kept where it keeps them. */
+  async function saveScreenTemplate(T: ScreenTemplatePage, a: ScreenArgs & { name: string; replace: boolean }, ctx: Ctx) {
+    const name = a.name.trim();
+    if (!name) throw new Error("the name is empty");
+    if (a.frequency || a.period) throw new Error(`${T.title} takes no frequency or period here: its settings carry its bars, as page_screen's do`);
+    const { p, s, names, list } = await PS.readCall({ screen: T.screen, tickers: a.tickers, list: a.list, settings: a.settings }, ctx);
+    const b = await p.build(s, { k, ctx, names, tryRun: PS.tryRun, fresh: false });
+    if ("running" in b) return { saved: false, ...PS.running(b.running, "the page is still building its state, and nothing is saved until it has") };
+    if (!b.config) throw new Error(`${T.title} keeps no state to save`);
+    // The names the page keeps with it: those asked; or, where only its Universe scope keeps names, that scope's.
+    const targets = (b.spec as { targets?: { kind: string; ticker?: string }[] }).targets ?? [];
+    const kept = T.keeps === "names" ? names : (b.config as { scope?: string }).scope === "universe" ? targets.map((t) => t.ticker!).filter(Boolean) : null;
+    const have = await storedTemplates(api, need, T);
+    const nm = T.format === "disloc" ? name : presetSaveName(have, name);
+    const twin = have.find((x) => x.name === nm);
+    if (twin && !a.replace) return { saved: false, already_there: { id: templateId(a.page, twin.id), name: twin.name }, note: "the page has a template of this name: give another `name`, or `replace: true` if the person asked to replace it" };
+    let next: unknown[], made: { id: string; name: string }, mode = "bloomberg";
+    if (T.format === "disloc") {
+      // Correlation's savePreset (lib/dislocPresets): the id is the time of the save, so two saves can't share one.
+      let now = Date.now();
+      while (have.some((x) => x.id === `dp-${now}`)) now++;
+      made = dislocPresetOf(nm, b.config, makeTemplateUniverse(kept), now);
+      next = dislocPresetsWithSaved(have as unknown as { name: string }[], made);
+    } else {
+      // The bar saves in the data source the page runs in (BOOT_DATA_MODE): the site's now.
+      mode = String(need(await api.get("/api/data-mode"), "the site's data source")?.active ?? "bloomberg");
+      next = presetsWithSaved(have, nm, b.config, mode, makeTemplateUniverse(kept), Date.now());
+      made = next[next.length - 1] as { id: string; name: string };
+    }
+    need(await api.post(templatePrefPath(T.key), { value: next }), "saving the template");
+    return {
+      saved: true, ...PS.headOf(p, b, list), page: T.title, name: nm, id: templateId(a.page, made.id), ...(twin ? { replaced: templateId(a.page, twin.id) } : {}),
+      ...(mode !== "bloomberg" ? { data_source: mode } : {}), names_kept: kept?.length ?? 0, templates_now: next.length,
+      opens: `on ${p.at}, from its ${T.format === "disloc" ? "scan presets" : "Templates bar"}: the state its saved screen reopens with`,
+    };
+  }
 }
 
 /** The Universal Hit-Rate screener's "Save screen": a named snapshot of the page's whole configuration in its

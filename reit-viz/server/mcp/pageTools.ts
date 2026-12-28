@@ -8,7 +8,7 @@
 // its run in the screens' worker (server/alerts/pageRuns.ts PAGE_RUNS) and shapes the answer. The run itself is
 // never written here: it is the page's code, run in the worker through a try, one at a time, nothing stored.
 import { z } from "zod";
-import { ANALOG_CONDITION, CLASS_LEVELS, DISLOC_SETTINGS, choiceOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, CLASS_LEVELS, DISLOC_SETTINGS, MTF_FIELDS, WALL_SCAN_FIELDS, choiceOf, mtfSettingsAsk, settingOf, wallScanAsk } from "./settingDoc";
 import {
   PAIR_FREQS, PAIR_RANK_CAUTION, PAIR_RANK_INPUTS, PAIR_RANK_LADDER, pairRankCfg, pairRankChecks, pairRankLadderChecks, withLadder, type PairRankArgs,
 } from "./pairRankAsk";
@@ -54,6 +54,7 @@ import { GLOBAL_DEFAULTS, REPORTED_WITHIN_DAYS } from "@/lib/globalUniverseChoic
 import { GLOBAL_COLS } from "@/lib/universeColumns";
 import { ALL_CLASS_KEYS } from "@/lib/classTaxonomy";
 import { tryKit, type Kit } from "./siteTools";
+import { storedWalls, wallNamed } from "./wallTools";
 import type { Ctx } from "./tools";
 
 /** The Patterns panel's settings as it opens (lib/patternChoices). */
@@ -1370,6 +1371,52 @@ export const PAGE_TOOLS: PageTool[] = [
       const t = await tryRun("research-global-universe", Object.fromEntries(Object.entries(spec).filter(([, v]) => v !== undefined)), fresh, ctx);
       if (t.status === "running") return running(t);
       return t.data as Row;
+    },
+  }),
+  page({
+    run: "wall_scan", page: "Walls › Scan wall", at: "/wall",
+    does: "the names on a chart wall in a setup now: chart patterns, trendline touches and breaks, S/R breaks, and lines still intact",
+    about: [
+      "A wall's scan panel by its own code: the wall's names as the Walls page resolves them, each one's series as its tile plots it (or the close),",
+      "the tiles' own detectors (Pattern Recognition, Trendlines v2, the key S/R levels, MACD S/R if asked), and the hits the panel lists,",
+      "strongest first: the kinds asked, one side or both. A setup is recent within `recent_bars`; an intact line is status, never an alert.",
+      "Read with hindsight, as the tiles draw them (the detectors read later bars): what the wall shows now. The wall by its id or name.",
+    ].join(" "),
+    settings: {
+      wall: z.string().min(1).max(200).describe("the wall, by its id or its name"),
+      ...WALL_SCAN_FIELDS,
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      const wall = wallNamed(await storedWalls(k.api, k.need), a.wall);
+      const t = await tryRun("research-wall-scan", { wall, ...wallScanAsk(a) }, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
+    },
+  }),
+  page({
+    run: "mtf_setups", page: "MTF Setups", at: "/mtf-setups",
+    does: "the setups across hourly, daily, weekly and monthly bars that have reached a target often enough, on names or pairs",
+    about: [
+      "MTF Setups' Run scan by its own code (lib/mtfRun): every pair of conditions (triples with `deep_scan`) across the four bar sizes, each backtested on the base's bars,",
+      "qualified on `min_occurrences`, `freq_floor` a year and a hit rate above `hit_rate_pct` reaching `target_pct` within `horizon`; the table as it opens (hit rate, highest",
+      "first), `only_active` the page's switch, and its Net bias over the setups on now. Names: one = Single, several = Ticker list (or a saved `list`); `pairs` one = Pair,",
+      "several = Pair combos; none = Universe, every workbook name. A multi-name run keeps each name's best rows, as the page does. `as_of` scans the bars up to that day.",
+      "Past hit rates, not a forecast.",
+    ].join(" "),
+    settings: {
+      tickers: z.array(z.string().min(1).max(40)).min(1).max(200).optional(), list: z.string().min(1).max(120).optional().describe("a saved list's name: its names"),
+      ...MTF_FIELDS,
+      as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional().describe("the page's As of: the bars up to this day"),
+      only_active: z.boolean().default(false).describe("the page's Only active: setups on at the latest bar"),
+      limit: z.number().int().min(1).max(1000).default(50).describe("rows listed"),
+    },
+    async go(a, { k, tryRun, ctx, fresh }) {
+      if (a.list && a.tickers?.length) throw new Error("give tickers or a saved list, one of the two");
+      const tickers = a.list || a.tickers?.length ? k.tickersOf(a.list ? (await k.basket(k.api, a.list)).tickers : a.tickers!, 200, ctx) : [];
+      const { settings, pairs } = mtfSettingsAsk(a, tickers.length);
+      const t = await tryRun("research-mtf-setups", { tickers, ...(pairs ? { pairs } : {}), settings, asOf: a.as_of, onlyActive: a.only_active, limit: a.limit }, fresh, ctx);
+      if (t.status === "running") return running(t);
+      return { ...(t.data as Row), data_to: t.dataDate };
     },
   }),
 ];
