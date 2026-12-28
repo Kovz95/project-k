@@ -25,11 +25,12 @@ import { inSelection, LARGE_RUN_NAMES, type ScopeRow } from "@/lib/groupScope";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { TableWindow, SpacerRow } from "@/components/TableWindow";
 import { SkippedNames, type SkippedName } from "@/components/SkippedNames";
-import { RUN_LANES, scopeTargets } from "@/lib/boundedRun";
+import { scopeTargets } from "@/lib/boundedRun";
+import { mtfNetBias, runMtfTargets } from "@/lib/mtfRun";
 import { useBasketScope, BasketScopeSelect, BasketPriceOnlyNote } from "@/components/BasketScopeSelect";
 import { useBasketOutsiders } from "@/lib/basketMembers";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
-import { buildMtfBundle, buildPairMtfBundle, buildMetricMtfBundle, primeDailyMetrics, type MtfBundle, type Timeframe } from "@/lib/mtfData";
+import { buildMtfBundle, buildPairMtfBundle, buildMetricMtfBundle, type MtfBundle, type Timeframe } from "@/lib/mtfData";
 import MetricChangeControl from "@/components/MetricChangeControl";
 import { normalizeMetricParam, isPriceMetric } from "@shared/metricChange";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
@@ -41,7 +42,6 @@ import {
   type ConditionInstance,
 } from "@/lib/mtfConditions";
 import {
-  runMtfScan,
   evaluateForwardStats,
   conjunctionEntries,
   horizonsForBase,
@@ -84,13 +84,6 @@ const TF_CHIP_CLASS: Record<Timeframe, string> = {
   M: "border-rose-500/40 bg-rose-500/10 text-rose-400",
 };
 
-/** In multi-symbol runs keep only each symbol's best rows (by hit rate). */
-const PER_SYMBOL_KEEP = 300;
-/** Past 100 symbols the per-symbol keep shrinks so the run holds about this many
- *  rows. Every symbol still gets its best rows. */
-const MAX_KEPT_ROWS = 30000;
-const MIN_PER_SYMBOL_KEEP = 20;
-const perSymbolKeep = (symbols: number) => Math.max(MIN_PER_SYMBOL_KEEP, Math.min(PER_SYMBOL_KEEP, Math.floor(MAX_KEPT_ROWS / symbols)));
 
 /** A saved custom combo: symbol (ticker or A/B pair), legs, and direction. */
 interface MtfBookmark {
@@ -306,62 +299,13 @@ export default function MTFSetups() {
     setScan(null);
     setScanNote(null);
     setSkipped([]);
-    const multi = scanTargets.length > 1;
-    const keep = perSymbolKeep(scanTargets.length);
-    // Only an Hourly base reads hourly bars.
-    const loadOpts = { skipHourly: multi && settings.baseTf !== "H" };
-    // A metric run over many names batch-loads the metric once (P15).
-    if (metricSel && multi) await primeDailyMetrics(scanTargets.filter((t) => t.kind === "ticker").map((t) => (t as any).ticker), metricSel);
-    const load = (t: ScanTarget): Promise<MtfBundle> => t.kind === "ticker"
-      ? scope === "single" && bundle && !asOf ? Promise.resolve(bundle) : metricSel ? buildMetricMtfBundle(t.ticker, metricSel, asOf || undefined) : buildMtfBundle(t.ticker, asOf || undefined, loadOpts)
-      : scope === "pair" && bundle && !asOf ? Promise.resolve(bundle) : buildPairMtfBundle(t.a, t.b, asOf || undefined, loadOpts);
-    // The engine is CPU work, so symbols run in turn while the next few load.
-    const loading = new Map<number, Promise<MtfBundle | string>>();
-    let nextLoad = 0;
-    const qualified: MtfSetupRow[] = [];
-    let combosEvaluated = 0;
-    let baseBars = 0;
-    let spanYears = 0;
-    const failed: SkippedName[] = [];
+    // The run itself: lib/mtfRun (the connector runs it too).
     try {
-      for (let i = 0; i < scanTargets.length && !cancelRef.current; i++) {
-        while (nextLoad < scanTargets.length && nextLoad < i + RUN_LANES) {
-          loading.set(nextLoad, load(scanTargets[nextLoad]).catch((e) => String(e?.message ?? e)));
-          nextLoad++;
-        }
-        const t = scanTargets[i];
-        const label = t.kind === "ticker" ? t.ticker : `${t.a}/${t.b}`;
-        setProgressLabel(multi ? `${label} (${i + 1}/${scanTargets.length})` : label);
-        const b = await loading.get(i)!;
-        loading.delete(i);
-        if (typeof b === "string") {
-          failed.push({ ticker: label, reason: b });
-          continue;
-        }
-        // runMtfScan itself falls back to the Daily base per bundle when a
-        // symbol has no usable hourly data.
-        const res = await runMtfScan({
-          bundle: b,
-          settings,
-          onProgress: (done, total) => setProgress({ done, total }),
-          cancelRef,
-        });
-        combosEvaluated += res.combosEvaluated;
-        baseBars = Math.max(baseBars, res.baseBars);
-        spanYears = Math.max(spanYears, res.spanYears);
-        qualified.push(
-          ...(multi
-            ? [...res.qualified].sort((x, y) => y.hitRate - x.hitRate).slice(0, keep)
-            : res.qualified),
-        );
-      }
-      setScan({ qualified, combosEvaluated, baseBars, spanYears });
+      const r = await runMtfTargets(scanTargets, { settings, scope, bundle, asOf, metricSel, cancelRef, setProgressLabel, setProgress });
+      setScan(r.scan);
       setScanHorizon(settings.horizonLabel);
-      setSkipped(failed);
-      const notes: string[] = [];
-      if (failed.length) notes.push(`${failed.length} symbol${failed.length > 1 ? "s" : ""} skipped (no data)`);
-      if (multi) notes.push(`kept each symbol's top ${keep} by hit rate`);
-      setScanNote(notes.length ? notes.join(" · ") : null);
+      setSkipped(r.skipped);
+      setScanNote(r.note);
     } finally {
       setScanning(false);
     }
@@ -547,20 +491,8 @@ export default function MTFSetups() {
     });
   }, [baseRows, cf.apply, sortApply]);
 
-  // Net bias: active qualified setups, sign × (win−0.5) × confidence(N).
-  const bias = useMemo(() => {
-    const active = (scan?.qualified ?? []).filter((r) => r.activeNow);
-    let score = 0;
-    let longs = 0;
-    let shorts = 0;
-    for (const r of active) {
-      const s = (r.direction === "long" ? 1 : -1) * (r.winRate - 0.5) * Math.min(1, r.occurrences / 20);
-      score += s;
-      if (r.direction === "long") longs++;
-      else shorts++;
-    }
-    return { score, longs, shorts, label: Math.abs(score) < 0.1 ? "Mixed" : score > 0 ? "Long" : "Short" };
-  }, [scan]);
+  // Net bias: active qualified setups, sign × (win−0.5) × confidence(N) (lib/mtfRun).
+  const bias = useMemo(() => mtfNetBias(scan?.qualified), [scan]);
 
   const openOnChart = (r: MtfSetupRow) => {
     const signalsFor = (ticker: string) => ({
