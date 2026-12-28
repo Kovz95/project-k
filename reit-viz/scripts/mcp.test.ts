@@ -9445,16 +9445,16 @@ test("research tools on pairs and on the names as one basket: MA Cross's four to
   // The pages each run names are the registries' own: the ones whose entry takes the subject, or lists the projected bars.
   const takersOf = (reg: readonly { key: string; subjects?: { pairs?: unknown; basket?: unknown } }[], kind: "pairs" | "basket") => reg.filter((x) => x.subjects?.[kind]).map((x) => x.key);
   assert.deepEqual([pages.pairs_run_on, pages.baskets_run_on], [takersOf(OPTIMIZE, "pairs"), takersOf(OPTIMIZE, "basket")]);
-  assert.deepEqual([takersOf(OPTIMIZE, "pairs"), takersOf(OPTIMIZE, "basket")], [["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi", "z", "momentum"], ["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi", "z", "momentum"]]);
+  assert.deepEqual([takersOf(OPTIMIZE, "pairs"), takersOf(OPTIMIZE, "basket")], [["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi", "z", "momentum", "combo"], ["macross", "rsi", "oscillators", "roc", "slowstoch", "harsi", "z", "momentum", "combo"]]);
   assert.deepEqual([takersOf(SCREENS, "pairs"), takersOf(SCREENS, "basket")], [["rsi", "oscillators", "slowstoch", "roc", "harsi", "macross"], ["rsi", "oscillators", "slowstoch", "roc", "harsi", "macross"]], "the Z-Score and Momentum screens take names alone, as the pages' do");
-  assert.deepEqual([takersOf(EVALUATE, "pairs"), takersOf(EVALUATE, "basket")], [["rsi", "slowstoch", "oscillators", "roc", "harsi", "z", "momentum", "macross"], ["rsi", "slowstoch", "roc", "harsi", "z", "momentum", "macross"]]);
+  assert.deepEqual([takersOf(EVALUATE, "pairs"), takersOf(EVALUATE, "basket")], [["rsi", "slowstoch", "oscillators", "roc", "harsi", "z", "momentum", "combo", "macross"], ["rsi", "slowstoch", "roc", "harsi", "z", "momentum", "combo", "macross"]]);
   for (const [tool, reg] of [["research_optimize", OPTIMIZE], ["research_screen", SCREENS], ["research_evaluate", EVALUATE]] as const) {
     const said = async (args: Record<string, unknown>) => ((await c.callTool({ name: tool, arguments: { page: "tva", ...args } })) as { content: { text: string }[] }).content[0].text;
     assert.ok((await said({ pairs: ["AAA/BBB"] })).includes(`(pairs run on ${takersOf(reg, "pairs").join(", ")})`), `${tool}: the pages that take pairs`);
     assert.ok((await said({ tickers: ["AAA", "BBB"], as_basket: true })).includes(`(a basket runs on ${takersOf(reg, "basket").join(", ")})`), `${tool}: the pages that take a basket`);
   }
   const projected = (reg: readonly { key: string; frequencies?: readonly string[] }[]) => reg.filter((x) => x.frequencies?.includes("weekly_on_daily")).map((x) => x.key);
-  assert.deepEqual([projected(OPTIMIZE), projected(SCREENS)], [["macross", "rsi", "oscillators", "roc", "z", "momentum"], ["rsi", "oscillators", "roc", "momentum", "z", "macross"]]);
+  assert.deepEqual([projected(OPTIMIZE), projected(SCREENS)], [["macross", "rsi", "oscillators", "roc", "z", "momentum", "combo"], ["rsi", "oscillators", "roc", "momentum", "z", "combo", "macross"]]);
   for (const [tool, list] of [["research_optimize", projected(OPTIMIZE)], ["research_screen", projected(SCREENS)]] as const)
     assert.ok(((await c.callTool({ name: tool, arguments: { page: "tva", tickers: ["AAA"], frequency: "weekly_on_daily" } })) as { content: { text: string }[] }).content[0].text.includes(`(the projected bars run on ${list.join(", ")})`), `${tool}: the pages with projected bars`);
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "macross" } })) as { content: { text: string }[] }).content[0].text);
@@ -9747,6 +9747,105 @@ test("research tools, Z-Score and Momentum widened: the projected bars on every 
     "return evaluateEach(spec, (ticker, dateRange, meta) => ev.zEvaluateRun({", "return evaluateEach(spec, (ticker, dateRange, meta) => ev.momEvaluateRun({"]) assert.ok(research.includes(line), line);
   assert.ok(fs.readFileSync("client/src/lib/zscoreEngine.ts", "utf8").includes('const effFreq = mode === "pair" || mode === "pairCombo" ? "daily" : freqKey;'));
   assert.ok(fs.readFileSync("client/src/lib/momentumEngine.ts", "utf8").includes('const fKey = runMode === "pair" || runMode === "pairCombo" ? "daily" : freqKey;'));
+  await c.close();
+});
+
+test("research tools, Combo widened: the projected bars on every run, pairs and the names as one basket on Optimize and Evaluate", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const pairRow = (label: string) => ({ ticker: label, name: label, pairA: label.split("/")[0], pairB: label.split("/")[1] });
+  const evalRow = (ticker: string) => ({ ticker, bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 });
+  const optRow = (ticker: string) => ({ ticker, horizon: "3M", triggerSignals: 40, kept: 0, bars: 2515, from: "2016-12-27", to: "2026-12-24", combos: [] });
+  const page = "combo", C = COMBO_DEFAULTS, trigger = "Golden 20/50";
+  // The page's own state: its mode, and the bars its sweep resamples to (the projected ones stay daily bars).
+  const optSettings = (runMode: string, frequency = "daily") => ({ runMode, pairTickerA: "", pairTickerB: "", frequency, resampleMode: frequency === "weekly" || frequency === "monthly" ? frequency : "daily",
+    direction: C.direction, minSignals: C.minSignals, maxFilters: C.maxFilters, minLift: C.minLift, topN: C.topN, horizon: C.horizon, targetReturn: 0.05, minHold: C.minHold });
+  const evalState = (frequency = "daily") => ({ evalTriggerKey: trigger, evalFilterKeys: [], evalDirection: "long", frequency, targetReturn: 0.05, minHold: C.minHold, horizon: C.horizon });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  try {
+    // ── research_optimize. The projected bars as the page's frequency; pairs are the page's Pair Combo rows, a basket its "combined".
+    site.tryData["research-combo"] = { asked: 1, rows: [optRow("AAA")] };
+    for (const frequency of ["weekly_on_daily", "monthly_on_daily", "weekly"]) {
+      const got = (await run("research_optimize", { page, tickers: ["AAA"], frequency })).data;
+      assert.deepEqual([last().screenId, last().spec.settings, "combinedBasket" in last().spec, got.asked.frequency], ["research-combo", optSettings("basket", frequency), false, frequency], frequency);
+    }
+    site.tryData["research-combo"] = { asked: 2, rows: [optRow("AAA/BBB"), { ticker: "CCC/GLOB", none: true }] };
+    const opx = (await run("research_optimize", { page, pairs: ["aaa/bbb", "CCC/GLOB"], period: "3y" })).data;
+    assert.deepEqual([last().spec.list, last().spec.settings, last().spec.datePreset, "combinedBasket" in last().spec, opx.asked.pairs, opx.asked.period, opx.too_little_history],
+      [[pairRow("AAA/BBB"), pairRow("CCC/GLOB")], optSettings("pairCombo"), "3y", false, 2, "3y", ["CCC/GLOB"]]);
+    assert.match(opx.read_on, /the price of A over the price of B/);
+    site.tryData["research-combo"] = { asked: 1, rows: [optRow("BASKET:AAA+BBB+CCC")] };
+    const ob = (await run("research_optimize", { page, tickers: ["AAA", "BBB", "CCC"], as_basket: true, frequency: "weekly_on_daily" })).data;
+    assert.deepEqual([last().spec.list, last().spec.combinedBasket, last().spec.settings, ob.asked.as_basket, ob.asked.frequency, ob.rows.map((r: { ticker: string }) => r.ticker)],
+      [[{ ticker: "BASKET:AAA+BBB+CCC", name: "BASKET:AAA+BBB+CCC" }], { name: "AAA+BBB+CCC", tickers: ["AAA", "BBB", "CCC"] }, optSettings("basket", "weekly_on_daily"), true, "weekly_on_daily", ["BASKET:AAA+BBB+CCC"]]);
+    assert.match(ob.read_on, /the names as one index/);
+    const tries = site.tryPosts.length;
+    const pairBars: [Record<string, unknown>, RegExp][] = [
+      [{ page, pairs: ["AAA/BBB"], frequency: "weekly", settings: { trigger } }, /combo: pairs run on daily bars: the page offers no other frequency for them \(asked for weekly\)/],
+      [{ page, pairs: ["AAA/BBB"], frequency: "weekly_on_daily", settings: { trigger } }, /combo: pairs run on daily bars/],
+    ];
+    for (const [args, why] of pairBars) assert.match((await run("research_optimize", { ...args, settings: {} })).error ?? "", why, JSON.stringify(args));
+    assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", /frequency/i);
+    assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+
+    // ── research_screen: the projected bars; the page's Screen takes names alone.
+    site.tryOutcome = { ok: true, ms: 600, hits: [] };
+    const sw = (await run("research_screen", { page, tickers: ["AAA", "CCC"], frequency: "monthly_on_daily", settings: { trigger } })).data;
+    assert.deepEqual([last().screenId, last().spec.settings.frequency, last().spec.tickers, last().spec.cfg, sw.asked.frequency], ["combo-signal", "monthly_on_daily", ["AAA", "CCC"], { triggerKey: trigger, filterKeys: [], direction: "long" }, "monthly_on_daily"]);
+    const screened = site.tryPosts.length;
+    for (const tool of ["research_screen", "save_research_screen"]) {
+      assert.match((await run(tool, { page, pairs: ["AAA/BBB"], name: "x", settings: { trigger } })).error ?? "", /combo doesn't take pairs here: names each on their own \(pairs run on /, tool);
+      assert.match((await run(tool, { page, tickers: ["AAA", "BBB"], as_basket: true, name: "x", settings: { trigger } })).error ?? "", /combo doesn't take the names as one basket here/, tool);
+    }
+    assert.equal(site.tryPosts.length, screened);
+    // A saved screen reopens the page on those bars.
+    await run("save_research_screen", { page, tickers: ["BBB", "CCC"], frequency: "weekly_on_daily", name: "combo weekly on daily", settings: { trigger } });
+    const saved = site.screens.at(-1) as { screenId: string; config: Record<string, any>; spec: Record<string, any> };
+    assert.deepEqual([saved.screenId, saved.spec.settings.frequency, saved.config.frequency, saved.config.mode, saved.config.basketTickers], ["combo-signal", "weekly_on_daily", "weekly_on_daily", "basket", ["BBB", "CCC"]]);
+
+    // ── research_evaluate: the Evaluate tab's state on projected bars, a pair as its row, a basket as `combinedBasket`.
+    site.tryData["research-combo-evaluate"] = { asked: 1, rows: [evalRow("AAA")] };
+    const ew = (await run("research_evaluate", { page, tickers: ["AAA"], frequency: "weekly_on_daily", settings: { trigger } })).data;
+    assert.deepEqual([last().screenId, last().spec.settings, "combinedBasket" in last().spec, ew.asked.frequency], ["research-combo-evaluate", evalState("weekly_on_daily"), false, "weekly_on_daily"]);
+    site.tryData["research-combo-evaluate"] = { asked: 1, rows: [evalRow("AAA/CCC")] };
+    const ep = (await run("research_evaluate", { page, pairs: ["AAA/CCC"], period: "1y", settings: { trigger } })).data;
+    assert.deepEqual([last().spec.list, last().spec.settings, last().spec.datePreset, "combinedBasket" in last().spec, ep.asked.pairs, ep.asked.period], [[pairRow("AAA/CCC")], evalState(), "1y", false, 1, "1y"]);
+    site.tryData["research-combo-evaluate"] = { asked: 1, rows: [evalRow("BASKET:AAA+BBB")] };
+    const eb = (await run("research_evaluate", { page, tickers: ["AAA", "BBB"], as_basket: true, frequency: "monthly_on_daily", settings: { trigger } })).data;
+    assert.deepEqual([last().spec.list, last().spec.combinedBasket, last().spec.settings, eb.asked.as_basket],
+      [[{ ticker: "BASKET:AAA+BBB", name: "BASKET:AAA+BBB" }], { name: "AAA+BBB", tickers: ["AAA", "BBB"] }, evalState("monthly_on_daily"), true]);
+    const evaluated = site.tryPosts.length;
+    for (const [args, why] of pairBars) assert.match((await run("research_evaluate", args)).error ?? "", why, JSON.stringify(args));
+    assert.equal(site.tryPosts.length, evaluated);
+  } finally { delete site.tryData["research-combo"]; delete site.tryData["research-combo-evaluate"]; site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
+
+  // research_pages: the bars and what else each run takes.
+  const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+  assert.deepEqual([pg.optimize.every_run.frequencies, pg.screen.every_run.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
+  assert.equal(pg.screen.also_takes, undefined, "the Screen takes names alone");
+  assert.match(pg.screen.not_offered, /Its Screen takes names alone \(no pair, no combined basket\), as the page's does$/);
+  for (const verb of ["optimize", "evaluate"]) {
+    assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], verb);
+    assert.match(pg[verb].also_takes.pairs, /; daily bars only, on the price \(no metric\)$/);
+    assert.match(pg[verb].also_takes.as_basket, /; any of the page's bars, on the price \(no metric\)$/);
+    assert.ok(!/(^|, )pairs,|combined basket|W\/D|hourly/.test(pg[verb].not_offered) && /^a metric as the input series and /.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
+  }
+
+  // The runs hand the page's own code the basket, and a pair as the page's own mode; the page's rule for a pair's bars.
+  const research = fs.readFileSync("server/alerts/research.ts", "utf8");
+  for (const line of ["slot = await eng.runComboItem(meta, settings, { globalDates, combinedBasket: spec.combinedBasket ?? null, sweep:", "return evaluateEach(spec, (ticker, dateRange, meta) => ev.comboEvaluateRun({"]) assert.ok(research.includes(line), line);
+  assert.match(research.slice(research.indexOf("ev.comboEvaluateRun({"), research.indexOf("ev.comboEvaluateRun({") + 420), /\.\.\.\(evaluateScope\(spec, ticker, meta, "runMode"\) as \{ runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string\[\]; basketMode: string \}\),\n    filteredAllTickers: \[\], baskets: \[\],/, "Combo's Evaluate reads the scope a row asks for");
+  const pageSrc = fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8");
+  assert.ok(pageSrc.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);'), "the page runs pairs on daily bars alone");
+  assert.ok(fs.readFileSync("client/src/lib/comboEngine.ts", "utf8").includes("const clipped = clipArraysByDateRange(pairDates, dateRange, pairData.prices, pairIndices);"), "a pair inside the date range");
   await c.close();
 });
 
@@ -11162,10 +11261,11 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(dual.every_run, { frequency: "daily", frequencies: ["daily", "weekly", "monthly"], period: "none: the page has no date range: it reads every bar since 2000", target_return_pct: "none: it is a trade backtest: nothing is read against a target return" });
   assert.deepEqual(dual.settings.grid, { default: DUAL_MA_DEFAULT_CFG.gridSize, choices: ["quick", "standard", "deep"], type: "choice", what: "quick, standard or deep: how many average types, lengths and slope readings are searched" });
   assert.deepEqual((await call({ page: "tva" })).data.optimize.settings.regime, { default: true, type: "true or false", what: "sweep the regime flips (the oscillator crossing 0)" });
-  // What a run here leaves to the page is said for the page: the Z-Score page's input is its metric, and Combo
-  // has two frequencies of its own.
+  // What a run here leaves to the page is said for the page: the Z-Score page's input is its metric, and Combo's
+  // metric input stays the page's.
   assert.doesNotMatch((await call({ page: "z" })).data.optimize.not_offered, /a metric as the input series/);
-  assert.match((await call({ page: "combo" })).data.optimize.not_offered, /W\/D and M\/D/);
+  assert.match((await call({ page: "combo" })).data.optimize.not_offered, /a metric as the input series/);
+  assert.deepEqual((await call({ page: "combo" })).data.optimize.every_run.frequencies, ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]);
   assert.match((await call({ page: "tva" })).data.optimize.not_offered, /^hourly bars, pairs, a combined basket and a metric as the input series/);
   assert.match((await call({ page: "roc" })).data.optimize.not_offered, /^hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, .* and the Grid Search: the page itself has those$/);
   assert.match((await call({ page: "nonesuch" })).error!, /no Research page "nonesuch"/);

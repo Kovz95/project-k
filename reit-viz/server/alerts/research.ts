@@ -596,7 +596,8 @@ const combo: ResearchRun = async (spec) => {
     let slot: Awaited<ReturnType<typeof eng.runComboItem>> = null;
     // As the page's own catch: a name whose load fails is skipped.
     try {
-      slot = await eng.runComboItem(meta, settings, { globalDates, combinedBasket: null, sweep: async (p) => { swept = true; const r = await sw.runComboSweep(p); found = !!r; return r; } });
+      // `combinedBasket`: the page's Basket on "combined"; a pair is a row with its legs.
+      slot = await eng.runComboItem(meta, settings, { globalDates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => { swept = true; const r = await sw.runComboSweep(p); found = !!r; return r; } });
     } catch { slot = null; }
     if (!slot) return { ticker: meta.ticker, none: true, ...(swept && !found ? { why: `no trigger, alone or filtered, had ${settings.minSignals} signals with an outcome at ${horizon}` } : {}) };
     return {
@@ -1195,9 +1196,10 @@ const momEvaluate: ResearchRun = async (spec) => {
 const comboEvaluate: ResearchRun = async (spec) => {
   const [ev, sw, input] = await Promise.all([import("@/lib/comboEvaluate"), import("@/lib/comboSweep"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings, allTriggers = sw.buildTriggers(), allFilters = sw.buildFilters();
-  return evaluateEach(spec, (ticker, dateRange) => ev.comboEvaluateRun({
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.comboEvaluateRun({
     allTriggers, allFilters, evalTriggerKey: s.evalTriggerKey, evalFilterKeys: s.evalFilterKeys, evalDirection: s.evalDirection,
-    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredAllTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
+    filteredAllTickers: [], baskets: [],
     inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, targetReturn: s.targetReturn, minHold: s.minHold, horizon: s.horizon,
   }));
 };

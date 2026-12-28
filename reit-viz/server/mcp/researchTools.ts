@@ -520,18 +520,21 @@ export const OPTIMIZE: OptimizePage[] = [
       rank_by: "what orders the combinations, each averaged over the six horizons: hitRate (the share that reached the target), avgReturn or profitFactor; composite is the page's default and, a combination having no blended score, orders as hitRate does",
     },
     classified: false,
-    notOffered: "indicators on weekly or monthly bars laid over daily ones (the page's W/D and M/D), hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    notOffered: "a metric as the input series and a custom date range: the page itself has those",
+    // The page's Frequency buttons for a list of names: its three, and the indicators on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    subjects: optimizerSubjects(),
     allSkipped: (s) => `no combination on any name asked for had ${s.min_signals} signals: a lower min_signals, a longer period or fewer filters keeps more`,
     // pages/ComboOptimizer.tsx handleRun's `runSettings` (lib/comboEngine ComboOptimizeSettings), here the page's
     // defaults (lib/comboDefaults) with what was asked. The worker adds what needs its thread: the date range, the
     // triggers, the filters and the weights of `rankBy`. No pair here.
-    spec: (c, s) => ({
+    spec: (c, s, subject = { kind: "names" }) => ({
       settings: {
-        runMode: "basket", pairTickerA: "", pairTickerB: "", frequency: c.frequency, resampleMode: comboResample(c.frequency),
+        runMode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", frequency: c.frequency, resampleMode: comboResample(c.frequency),
         direction: s.direction, minSignals: s.min_signals, maxFilters: s.max_filters, minLift: s.min_lift_pct, topN: COMBO_DEFAULTS.topN,
         horizon: s.horizon, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
       },
-      rankBy: s.rank_by,
+      rankBy: s.rank_by, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
     }),
     asked: (s) => ({ direction: s.direction, max_filters: s.max_filters, horizon: s.horizon, min_signals: s.min_signals, min_lift_pct: s.min_lift_pct, min_hold_bars: s.min_hold_bars, rank_by: s.rank_by }),
     row: (r, side) => ({
