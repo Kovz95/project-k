@@ -1066,8 +1066,25 @@ With `viz:write`:
   - `now` is the page's: %K, or the EWO and its size against the name's average price, on the best configuration.
     The sweeps pick a name's best with a reduce that keeps the last of equal scores, so the run lists equal scores
     that way round and the best first (`ranked` in `server/alerts/research.ts`).
-  - Not in it: pairs, combined baskets, a metric as the input, the W/D and M/D and hourly frequencies, Evaluate
-    and Screen.
+  - Not in it: the hourly frequency.
+  - **A metric, projected bars, pairs and a basket** (2026-12-28, B5): on Optimize, Screen and the saved screen;
+    Evaluate takes the first three (the page's Evaluate has a Pair mode and no combined basket, so a basket is
+    refused there with the pages that take one). By the shared pieces RSI Regime and ROC use.
+    - `metric`: the oscillator of a workbook metric, what followed on the price. The metric is its own high and
+      low, so the Stochastic is read on closes alone there, as the page reads it (`closeOnlyRun`); the EWO reads a
+      metric too. The Optimize run loads a list's metric in one request, as the page does (`primeSignalMetric`).
+    - `frequency: weekly_on_daily` or `monthly_on_daily`: the oscillator on finished weeks' (months') last bars,
+      carried onto the days; a configuration starts max(its three lengths × 5, 21) + 126 bars in.
+    - Pairs: the tools' rows carry a pair by its label and legs; the page's own spelling for one
+      (`__PAIR__:A:B`, which its fetch and its nightly screen read) is written where the page writes it: the
+      Optimize run for its fetch, `oscPairRows` for the saved screen's list. Evaluate runs the page's Pair mode.
+    - A basket is the page's Basket on "combined", its bars shaped as the page shapes them.
+    - A saved screen reopens the page in that mode, on that Input Series and frequency; the page saves its pair
+      list since #322.
+    - Checked on the real runs: every Evaluate signal on a metric, on pairs and on the projected bars counted
+      again from the Stochastic of that series, with what followed; the Screen's firing series on each and on a
+      basket; Optimize's buys and sells for a third of the listed configurations on each, and a side's return a
+      month on held to the price after a metric's signal and to the ratio's own on a pair; the EWO run on each.
   - The page opened with 10Y lit and a range from 2000 to today, as RSI Regime did. It opens on the lit preset's
     range now.
   - **A pair follows the date range** (the page changed, 2026-12-28). The page read a pair on every day both legs

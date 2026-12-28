@@ -273,6 +273,10 @@ const levelsLookback = (c: ScreenAsk) => (c.firingFilter === "today" ? 1 : c.fir
 const attrPresetOf = (s: Row) => ATTR_PRESETS.find((p) => p.key === s.preset)!;
 /** A metric a workbook name carries, or a refusal that says where the names are listed. */
 
+/** The Oscillators page's Pair Combo rows (pages/Oscillators.tsx buildRunList): a pair's ticker in the page's own
+ *  spelling, which its fetch and its nightly screen read, under the pair's label. */
+export const oscPairRows = (pairs: readonly { a: string; b: string; label: string }[]) => pairs.map((p) => ({ ticker: `__PAIR__:${p.a}:${p.b}`, name: p.label, pairA: p.a, pairB: p.b }));
+
 const workbookMetric = async (k: Kit, page: string, setting: string, metric: string): Promise<void> => {
   const names = await k.workbook(k.api);
   if (!names.some((n) => (n.metrics ?? []).includes(metric))) throw new Error(`${page}'s settings: ${setting}: no workbook name carries "${metric}" (list_metrics gives the exact names)`);
@@ -380,7 +384,9 @@ export const SCREENS: ScreenPage[] = [
     key: "oscillators", kind: "oscillators-signal",
     route: "/oscillators", title: "Oscillators", preset: "osc",
     scope: { basketModeKey: "basketRunMode", input: false },
-    reopen: (s) => ({ subMode: s.family, ...(s.family === "stoch" ? { stochSignalMode: s.stoch_signals, ...(s.close_only ? { stochCloseOnly: true } : {}) } : {}) }),
+    // pages/Oscillators.tsx applyInputs: its restore reads the family, the Stochastic's signal and the Input Series
+    // back (absent = the price).
+    reopen: (s) => ({ subMode: s.family, ...(s.family === "stoch" ? { stochSignalMode: s.stoch_signals, ...(s.close_only ? { stochCloseOnly: true } : {}) } : {}), ...(metricOf(s) ? { inputSelection: inputOf(s) } : {}) }),
     what: "One configuration of the slow Stochastic (`family: stoch`: a period, the %K and %D smoothings, an oversold and an overbought level) or of the Elliott Wave Oscillator (`family: ewo`: a fast and a slow length and a threshold in percent). The Stochastic's signal is `stoch_signals`: %K crossing up out of oversold (a buy) or down out of overbought (a sell), or %K crossing %D while both sit in the zone. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
     defaults: { frequency: OSCILLATORS_DEFAULTS.frequency, datePreset: OSCILLATORS_DEFAULTS.datePreset, firingBars: OSC_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -395,8 +401,10 @@ export const SCREENS: ScreenPage[] = [
       ewo_fast: z.number().int().min(1).max(200).default(OSC_SCREEN_DEFAULTS.ewoFast),
       ewo_slow: z.number().int().min(2).max(400).default(OSC_SCREEN_DEFAULTS.ewoSlow),
       ewo_threshold_pct: z.number().min(0).max(20).default(OSC_SCREEN_DEFAULTS.ewoThreshPct),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
       family: "stoch (the slow Stochastic) or ewo (the Elliott Wave Oscillator)",
       k_period: "the Stochastic's period in bars (the sweep reads 5, 14 and 21)",
       smooth_k: "the %K smoothing (the sweep reads 1, 3 and 5)",
@@ -410,19 +418,26 @@ export const SCREENS: ScreenPage[] = [
       ewo_threshold_pct: "the EWO's threshold, in percent of price (the sweep reads 0 to 2)",
     },
     classified: false,
+    // The page's Frequency buttons for a list of names: its three, and the oscillator on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    subjects: optimizerSubjects(),
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "oscillators", "metric", metricOf(s)!); return {}; },
     refuse: (s) => (s.family === "ewo" && s.ewo_fast >= s.ewo_slow ? "ewo_fast has to be under ewo_slow" : undefined),
     label: (s) => oscScreenOfSettings(s).label,
     // pages/Oscillators.tsx "Alert me" getSpec (lib/oscillatorsDefaults oscScreenSpec): the page's state, here its
-    // defaults with what was asked.
-    spec: (c, s, tickers) => oscScreenSpec({
-      tickerList: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false }, dateRange: createDateRangeFromPreset(c.period),
+    // defaults with what was asked. The names run one by one, as a list picked on the page does; pairs are its Pair
+    // Combo rows in the page's own spelling (`oscPairRows`), a basket its "combined".
+    spec: (c, s, tickers, subject = { kind: "names" }) => oscScreenSpec({
+      tickerList: subject.kind === "pairs" ? oscPairRows(subject.pairs) : tickers, combinedBasket: subject.kind === "basket" ? subject.def : null,
+      range: { datePreset: c.period, rollingEnd: false }, dateRange: createDateRangeFromPreset(c.period),
       pairTickerA: "", pairTickerB: "", frequency: c.frequency, stochSignalMode: s.stoch_signals, screen: oscScreenOfSettings(s),
-      firingFilter: c.firingFilter, firingBars: c.firingBars, closeOnly: s.family === "stoch" && s.close_only,
+      firingFilter: c.firingFilter, firingBars: c.firingBars, closeOnly: s.family === "stoch" && s.close_only, metric: metricOf(s),
     }),
     asked: (s) => (s.family === "ewo"
-      ? { family: "ewo", ewo_fast: s.ewo_fast, ewo_slow: s.ewo_slow, ewo_threshold_pct: s.ewo_threshold_pct }
-      : { family: "stoch", k_period: s.k_period, smooth_k: s.smooth_k, smooth_d: s.smooth_d, oversold: s.oversold, overbought: s.overbought, stoch_signals: s.stoch_signals, ...(s.close_only ? { close_only: true } : {}) }),
-    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+      ? { family: "ewo", ewo_fast: s.ewo_fast, ewo_slow: s.ewo_slow, ewo_threshold_pct: s.ewo_threshold_pct, ...metricAsked(s) }
+      : { family: "stoch", k_period: s.k_period, smooth_k: s.smooth_k, smooth_d: s.smooth_d, oversold: s.oversold, overbought: s.overbought, stoch_signals: s.stoch_signals, ...(s.close_only ? { close_only: true } : {}), ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "slowstoch", kind: "slow-stoch-signal",

@@ -327,14 +327,14 @@ finished periods). The other optimizer pages' pair branches are still to be read
 
 Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
 of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):
-- **Projected bars (W/D, M/D)**: MA Cross, RSI Regime and ROC (done), Oscillators, Z-Score, Momentum, Combo.
+- **Projected bars (W/D, M/D)**: MA Cross, RSI Regime, ROC and Oscillators (done), Z-Score, Momentum, Combo.
   Slow Stochastic, HARSI, Dual MA, TVA and Range offer daily, weekly and monthly only.
-- **A metric as the input**: MA Cross, RSI Regime and ROC (done), Oscillators, Slow Stochastic, HARSI, Range
+- **A metric as the input**: MA Cross, RSI Regime, ROC and Oscillators (done), Slow Stochastic, HARSI, Range
   (their nightly kinds take `metric`); Z-Score already takes its own metric; Momentum has its own input.
-- **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime and ROC are done.
+- **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC and
+  Oscillators are done (Oscillators' Evaluate has no combined basket on the page, so none there).
 
-Next: Oscillators (all four), then Slow Stochastic and HARSI (a metric, pairs, a basket), then Z-Score,
-Momentum and Combo.
+Next: Slow Stochastic and HARSI (a metric, pairs, a basket), then Z-Score, Momentum and Combo.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -799,7 +799,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 254: 204 covered, 18 partly, 13 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 256: 205 covered, 18 partly, 14 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 38 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 81 covered, 0 partly, 3 to build, 47 off, 2 need none |
@@ -1032,6 +1032,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`oscillators-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | A metric as the input series, the bars projected onto daily ones (W/D, M/D) and pairs, on Optimize, Screen, the saved screen and Evaluate; the names as one basket on the first three (the page's Evaluate has none) | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | Hourly bars | ☐ B5 |
 | **Slow Stochastic** `/slow-stoch-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |

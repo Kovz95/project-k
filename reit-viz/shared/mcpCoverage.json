@@ -251,7 +251,9 @@
   ] },
   { "group": "Research", "page": "Oscillators", "at": ["/oscillators"], "does": [
     {"research": "oscillators"},
-    {"nightly": "oscillators-signal"}
+    {"nightly": "oscillators-signal"},
+    {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D) and pairs, on Optimize, Screen, the saved screen and Evaluate; the names as one basket on the first three (the page's Evaluate has none)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "Hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Slow Stochastic", "at": ["/slow-stoch-optimizer"], "does": [
     {"research": "slowstoch"},
