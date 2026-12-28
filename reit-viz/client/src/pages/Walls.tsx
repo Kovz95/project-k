@@ -22,13 +22,13 @@ import { isAutoBasketId } from "@/lib/autoBaskets";
 import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
 import {
   useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageSize,
-  wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource,
+  wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, wallGroupPairLegs, DEFAULT_WALL_METRIC, type Wall, type WallSource,
 } from "@/lib/walls";
 import { wallHasSlots, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { useGroupScope } from "@/lib/useGroupScope";
 import type { ScopeRow } from "@/lib/groupScope";
-import { scopeSymbolOf, type SavedScope } from "@/lib/scopeResolve";
+import type { SavedScope } from "@/lib/scopeResolve";
 import { MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import { ModeChip, OtherModeToggle, useModeItemFilter } from "@/components/ModeTag";
 import { foreignModeLabel } from "@/lib/dataMode";
@@ -249,12 +249,7 @@ function WallGroupEditor({ wall, metas, tileCount, metric, onChange, onMembers }
   const pairsLegs = wall.source.kind === "pairs" ? wall.source.legs : null;
   const ranked = useMemo(() => {
     if (!onMembers) return { legs: [] as string[], total: 0 };
-    const seen = new Set<string>();
-    const syms = [...group.members]
-      .sort((a, b) => (Number(b.marketCapMM) || 0) - (Number(a.marketCapMM) || 0))
-      .map((r) => (scopeSymbolOf(r) ?? "").toUpperCase())
-      .filter((t) => t && !seen.has(t) && seen.add(t));
-    return { legs: syms.slice(0, MAX_PAIR_LEGS), total: syms.length };
+    return wallGroupPairLegs(group.members);
   }, [onMembers, group.members]);
   useEffect(() => {
     if (!onMembers || !pairsLegs || group.loading) return;

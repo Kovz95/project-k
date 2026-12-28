@@ -23,9 +23,10 @@
     {"what": "Create an alert from what is on the chart", "is": "tool", "tools": ["create_alerts"]},
     {"what": "Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open", "is": "tool", "tools": ["save_chart"]},
     {"what": "The saved charts; delete one", "is": "tool", "tools": ["list_charts", "delete_chart"]},
+    {"what": "A link that opens a saved chart (?chart=<id>), as the My Charts menu opens one", "is": "tool", "tools": ["save_chart", "list_charts"]},
     {"what": "A saved chart of a pair (A ÷ B: its candles, its indicators and its series)", "is": "tool", "tools": ["save_chart"]},
     {"what": "A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %)", "is": "tool", "tools": ["save_chart"]},
-    {"what": "A saved chart with indicators on a metric pane", "is": "todo", "step": "A1"},
+    {"what": "A saved chart with indicators on a metric pane", "is": "tool", "tools": ["save_chart"]},
     {"what": "Rename a saved chart", "is": "tool", "tools": ["rename_chart"]},
     {"what": "A view template (label and metric panes), saved or deleted", "is": "tool", "tools": ["save_chart_view", "delete_saved"]},
     {"what": "The session as it stands saved as a named workspace, written over one, or opened", "is": "off", "why": "a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there"},
@@ -81,6 +82,7 @@
     {"what": "The list's Track record and Over time tabs", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Sizes from the ranks", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Save or change a list; rank it now", "is": "tool", "tools": ["save_daily_ranks_list", "run_now"]},
+    {"what": "Build a list's group (levels, countries, exchanges, Top N, names typed in), held to the editor's counts", "is": "tool", "tools": ["save_daily_ranks_list"]},
     {"what": "Delete a Daily Ranks list", "is": "tool", "tools": ["delete_saved"]}
   ] },
   { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [
@@ -373,7 +375,10 @@
     {"what": "A pairs wall: every A/B pair of a set of names, or of a basket's members", "is": "tool", "tools": ["save_wall"]},
     {"what": "A group wall: a classification group (levels, countries, exchanges, the largest N, names typed in), live", "is": "tool", "tools": ["save_wall"]},
     {"what": "A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort, a tile's own series", "is": "tool", "tools": ["edit_wall"]},
-    {"what": "A wall's tiles arranged by hand or given indicators, a tile's own settings cleared; a group's pairs wall", "is": "todo", "step": "A1"},
+    {"what": "A group's pairs wall: every A/B pair of a group's largest names, as its editor picks them", "is": "tool", "tools": ["save_wall"]},
+    {"what": "A tile's own settings cleared (the tile overrides row's ×)", "is": "tool", "tools": ["edit_wall"]},
+    {"what": "A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic", "is": "tool", "tools": ["arrange_wall"]},
+    {"what": "A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all)", "is": "tool", "tools": ["set_wall_indicators"]},
     {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
     {"nightly": "wall-scan"},
     {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}
@@ -455,7 +460,7 @@
     {"what": "Alerts from a scan; a nightly scan alert", "is": "tool", "tools": ["create_alerts", "save_nightly_scan"]},
     {"what": "Save a Scanner template, or delete one you saved", "is": "tool", "tools": ["save_scan_setup", "delete_saved"]},
     {"what": "Save a preset with its list and filters, or delete one", "is": "tool", "tools": ["save_scanner_preset", "delete_saved"]},
-    {"what": "A scan's own view on Charts, saved to open", "is": "todo", "step": "A1"},
+    {"what": "A scan's own view on Charts, as a link that opens it (the chart icon's view, carried whole in the link)", "is": "tool", "tools": ["scan_view_link"]},
     {"nightly": "alert-scanner"}
   ] },
   { "page": "Breadth", "at": ["/breadth"], "does": [
