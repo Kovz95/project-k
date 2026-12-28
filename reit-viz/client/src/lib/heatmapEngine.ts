@@ -348,3 +348,21 @@ export function enrichHeatmapRows(
 
   return [...rows];
 }
+
+// ── The page's "Alert me" (the nightly screen `heatmap-conviction`, server/alerts/adapters.ts), moved out of
+// pages/Heatmap.tsx as it stood, so the connector's nightly screen (server/mcp/pageScreens.ts) saves the page's own. ──
+
+/** Its name on Nightly Screens, as the page offers it. */
+export const heatmapScreenName = (reference: Reference, peerScope: "group" | "universe", groupBy: GroupLevel): string =>
+  `Heatmap conviction · vs ${reference === "history" ? "history" : peerScope === "universe" ? "universe" : groupBy}`;
+
+/** The spec it saves for the names in scope (the page's baseRows, in order), and what its dialog says of it. */
+export function heatmapScreenSpec(tickers: string[], reference: Reference, groupBy: GroupLevel, peerScope: "group" | "universe", trailingDays: number):
+  { error: string } | { spec: { tickers: string[]; reference: Reference; groupBy: GroupLevel; peerScope: "group" | "universe"; trailingDays: number; topN: number }; summary: string } {
+  if (tickers.length < 3) return { error: "Need at least 3 names in scope." };
+  const topN = Math.min(10, Math.floor(tickers.length / 3));
+  return {
+    spec: { tickers, reference, groupBy, peerScope, trailingDays, topN },
+    summary: `Every night: recompute Conviction for ${tickers.length} names (vs ${reference === "history" ? "their own history" : peerScope === "universe" ? "the universe" : `${groupBy} peers`}) and report names entering the ${topN} cheapest or ${topN} richest.`,
+  };
+}

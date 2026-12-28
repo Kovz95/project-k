@@ -15,6 +15,9 @@ import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 import { settingOf } from "./settingDoc";
 import { FUNDAMENTAL_PRINTS_NAME, fundamentalPrintsScreen } from "@/lib/fundamentalPrintScreen";
+import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
+import { LOOKBACKS as VRR_LOOKBACKS, VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES } from "@/lib/vrrDefaults";
+import { MA_TYPES } from "@/lib/maEngine";
 
 type Row = Record<string, any>;
 type TryRun = ReturnType<typeof tryKit>["tryRun"];
@@ -106,6 +109,86 @@ export const PAGE_SCREENS: PageScreen[] = [
       if (!s.template && !s.metrics?.length) throw new Error("ranking's settings: give a template or metrics");
       return onPage("ranking", () => ({ template: s.template, metrics: s.metrics, weights: s.weights, lowerIsBetter: s.lower_is_better, higherIsBetter: s.higher_is_better, avgDays: s.avg_days }))(s, x);
     },
+  }),
+  // ── Heatmap (/heatmap), its Metrics view. ──
+  screen({
+    screen: "heatmap_conviction", kind: "heatmap-conviction", page: "Heatmap", at: "/heatmap",
+    does: "a name entering the cheapest or richest on Conviction",
+    about: [
+      "The Metrics view's \"Alert me\": every night each name's Conviction (its valuation columns' z, + = cheap) is read again against its peers or its own history,",
+      "and a name entering the N cheapest or N richest of the names in scope is a hit (N is a third of them, at most 10). A try answers today's.",
+      "The page's opening columns, none added. min_z keeps only names whose strongest single |z| reaches it (the page's |z|≥ buttons). The names are tickers or a saved list; none = the whole workbook.",
+    ].join(" "),
+    names: "optional", presetKey: "page:heatmap",
+    reopens: "its Inbox cards open the Heatmap's Metrics view on these settings, pinned to the names asked (the page's own scope when none were)",
+    settings: {
+      reference: z.enum(["peers", "history"]).default("peers").describe("Conviction against the name's peers, or against its own history"),
+      group_by: z.enum(["none", ...CLASSIFICATION_KEYS]).default("subindustry").describe("the peer group, for reference peers"),
+      peer_scope: z.enum(["group", "universe"]).default("group").describe("peers within the group, or the whole universe"),
+      trailing_days: z.number().int().min(5).max(5000).default(250).describe("for reference history: the days judged against (the page's 6M 125, 1Y 250, 3Y 750, 5Y 1260, or any from 5)"),
+      min_z: z.union([z.literal(0), z.literal(1), z.literal(1.5), z.literal(2)]).default(0).describe("keep names whose strongest |z| reaches this (0: off)"),
+    },
+    build: (s, x) => onPage("heatmap-conviction", () => ({ reference: s.reference, groupBy: s.group_by, peerScope: s.peer_scope, trailingDays: s.trailing_days, minZ: s.min_z }))(s, x),
+  }),
+  // ── Re-rate and Residence (/val-rerate), its names table (single mode). ──
+  screen({
+    screen: "val_rerate", kind: "val-rerate", page: "Re-rate and Residence", at: "/val-rerate",
+    does: "a name and metric entering the rich (≥ 90) or cheap (≤ 10) tail of its own history",
+    about: [
+      "The names table's \"Alert me\": every night each name's richness on each metric (0-100 against its own history, 100 = the richest, by the metric's orientation) is read again,",
+      "and a cell entering the rich tail (90 or more) or the cheap tail (10 or less) is a hit. A try answers what is in a tail today.",
+      "The settings are the cells' own, as run_page's val_rerate takes them. The names are tickers or a saved list, of which the page holds those with a reading; none = the whole workbook.",
+    ].join(" "),
+    names: "optional", presetKey: "page:val-rerate",
+    reopens: "its Inbox cards open Re-rate and Residence's names table on these metrics and settings, pinned to the names asked (the page's own scope when none were)",
+    settings: {
+      metrics: z.array(z.string().min(1).max(120)).min(1).max(12).default(VRR.metricKeys).describe("metrics by the page's names (any the workbook holds)"),
+      anchor: z.enum(VRR_LEVEL_MODES).default(VRR.levelMode).describe("the scenario: a fixed % move, the nearest critical levels, or a moving average"),
+      move: z.number().gt(-100).default(VRR.pctMove).describe("the % move, for anchor percent"),
+      ma_type: z.enum(MA_TYPES as [string, ...string[]]).default(VRR.indMaType).describe("for anchor indicator"),
+      ma_period: z.number().int().min(2).default(VRR.indMaPeriod).describe("bars, for anchor indicator"),
+      ma_on: z.enum(VRR_IND_BASES).default(VRR.indBasis).describe("the average of the price or of the metric itself"),
+      lookback: z.union([z.enum(VRR_LOOKBACKS.map((l) => l.label) as [string, ...string[]]), z.number().int().min(20)])
+        .default(VRR_LOOKBACKS.find((l) => l.days === VRR.lookbackDays)!.label).describe("the history judged against: a preset or days"),
+      basis: z.enum(VRR_BASES).default(VRR.basis).describe("each day against the lookback before it, or against all history before it"),
+    },
+    build: (s, x) => onPage("val-rerate", () => ({ metrics: s.metrics, anchor: s.anchor, move: s.move, maType: s.ma_type, maPeriod: s.ma_period, maOn: s.ma_on, lookback: s.lookback, basis: s.basis }))(s, x),
+  }),
+  // ── Ratings (/ratings). ──
+  screen({
+    screen: "ratings", kind: "ratings", page: "Ratings", at: "/ratings",
+    does: "a name newly passing every column filter set on the ratings table",
+    about: [
+      "The page's \"Alert me\": every night the ratings table (Buy %, its changes over 1M and 3M, its 2Y percentile, Buy % against the sub-industry and the rest) is built again,",
+      "and a name that newly passes every column filter is a hit. A try answers every name passing now. At least one filter is needed, as on the page.",
+      "filters: a column, by its key or its label, and its filter written as the column's box takes it (>10, >=5, 1-3, blank; text office|retail; the group column a list of groups). A column the page lacks is refused with its list.",
+      "The names are tickers or a saved list, of which the page holds those with analysts; none = the whole workbook.",
+    ].join(" "),
+    names: "optional", presetKey: "page:ratings",
+    reopens: "its Inbox cards open Ratings with this grouping and these column filters, on the page's own scope (its typed names add to the scope, they don't narrow it)",
+    settings: {
+      filters: z.record(z.union([z.string().max(200), z.array(z.string().max(200)).max(200)])).describe("column → its filter, as the column's box takes it"),
+      group_by: z.enum(["none", ...CLASSIFICATION_KEYS]).default("subindustry").describe("the page's grouping (the group column filters on it)"),
+    },
+    build: (s, x) => onPage("ratings", () => ({ filters: s.filters, groupBy: s.group_by }))(s, x),
+  }),
+  // ── Short Interest (/short-interest), its table. ──
+  screen({
+    screen: "short_interest", kind: "short-interest", page: "Short Interest", at: "/short-interest",
+    does: "a name newly passing every column filter set on the short-interest table",
+    about: [
+      "The table's \"Alert me\": every night the short-interest table (SI %, its 3Y percentile and z, against the sub-industry, its changes over 1W to 6M; FINRA's adds days to cover and shares short) is built again,",
+      "and a name that newly passes every column filter is a hit. A try answers every name passing now. At least one filter is needed, as on the page.",
+      "filters: a column, by its key or its label, and its filter written as the column's box takes it (>5, >=80, 1-3, blank). A column the page lacks is refused with its list.",
+      "The names are tickers or a saved list; none = the whole workbook.",
+    ].join(" "),
+    names: "optional", presetKey: "page:short-interest",
+    reopens: "its Inbox cards open Short Interest's table on this source with these column filters, on the page's own scope",
+    settings: {
+      filters: z.record(z.union([z.string().max(200), z.array(z.string().max(200)).max(200)])).describe("column → its filter, as the column's box takes it"),
+      source: z.enum(["workbook", "finra"]).default("workbook").describe("the workbook's short interest, or FINRA's consolidated figures"),
+    },
+    build: (s, x) => onPage("short-interest", () => ({ filters: s.filters, source: s.source }))(s, x),
   }),
 ];
 

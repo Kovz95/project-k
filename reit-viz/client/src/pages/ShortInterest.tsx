@@ -18,7 +18,7 @@ import { getTickers, getDates, getMetricSeries, getMetricSeriesForTickers } from
 import { isFreshTime } from "@/lib/freshness";
 import { getLatestMetricForAllTickers, formatMetricDisplay, metricDecimals } from "@/lib/dataService";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
-import { SI_METRIC, SI_COLUMNS, siNum, fetchSiLatest, siMetricsFor, finraCoverage, fetchSiHistory, buildSiRows, SI_SOURCES, isSiSource, siLevelMetric, type SIRow, type SiSource } from "@/lib/shortInterestEngine";
+import { SI_METRIC, SI_COLUMNS, siNum, fetchSiLatest, siMetricsFor, finraCoverage, fetchSiHistory, buildSiRows, SI_SOURCES, isSiSource, siLevelMetric, siScreenName, siScreenSpec, type SIRow, type SiSource } from "@/lib/shortInterestEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
 import { useColumnFilters, type FilterColumn } from "@/lib/columnFilters";
@@ -475,15 +475,8 @@ export default function ShortInterest() {
           <AlertMeButton
             screenId="short-interest"
             route="/short-interest"
-            defaultName={`Short Interest · ${cf.active.map((f) => `${f.label}`).join(", ") || "filters"}`}
-            getSpec={() => {
-              if (cf.active.length === 0) return { error: "Set at least one column filter (e.g. SI vs own 3Y (%ile) ≥ 80) — the alert reports names that newly pass them." };
-              if (baseRows.length === 0) return { error: "Nothing in scope." };
-              return {
-                spec: { tickers: baseRows.map((r) => r.ticker), colFilters: cf.filters, ...(isFinra ? { source } : {}) },
-                summary: `Every night: rebuild the ${isFinra ? "FINRA " : ""}short-interest table for ${baseRows.length} names and report names that newly pass ${cf.active.length === 1 ? "the column filter" : `all ${cf.active.length} column filters`}.`,
-              };
-            }}
+            defaultName={siScreenName(cf.active.map((f) => f.label))}
+            getSpec={() => siScreenSpec(cf.active.length, baseRows.map((r) => r.ticker), cf.filters, source)}
             getConfig={() => serializeShortInterest()}
             presetKey="page:short-interest"
             testIdPrefix="si-alert"

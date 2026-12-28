@@ -143,7 +143,7 @@ With `viz:write`:
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
 | `save_research_screen` | `POST /api/alerts/try` (the screen runs once first), `/api/alerts` (GET, POST) | one configuration of a Research page saved as its nightly screen, as the page's "Alert me" saves it (every page `research_screen` runs) |
-| `save_page_screen` | `POST /api/alerts/try` (`research-screen-<kind>` builds the spec, then the screen runs once), `/api/alerts` (GET, POST), `GET /api/fundamentals/periods` | a page's own nightly screen outside Research saved as its "Alert me" saves it (Ranking, Fundamental prints) |
+| `save_page_screen` | `POST /api/alerts/try` (`research-screen-<kind>` builds the spec, then the screen runs once), `/api/alerts` (GET, POST), `GET /api/fundamentals/periods` | a page's own nightly screen outside Research saved as its "Alert me" saves it (Ranking, Fundamental prints, Heatmap conviction, Re-rate and Residence, Ratings, Short Interest) |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
 | `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
@@ -1151,7 +1151,13 @@ With `viz:write`:
   is fixed; Ranking's is built in the screens' worker (`research-screen-ranking`, `server/alerts/pageScreenSpecs.ts`)
   from the page's loader on the names asked (else the workbook) by `rankingScreenSpec` (`lib/rankingTable.ts`), which
   the page's "Alert me" calls; the reopen state is the page's own keys (`restoreRanking`). The page's refusal (fewer
-  than 3 names) is the tool's.
+  than 3 names) is the tool's. Heatmap conviction (`heatmapScreenSpec`: the page's rows on its opening columns, then
+  its |z|≥ buttons), Re-rate and Residence (`vrrScreenSpec` on the names table's own rows, its settings read by the
+  table run's `vrrAsked`), Ratings (`ratingsScreenSpec`) and Short Interest (`siScreenSpec`) are built in the worker the
+  same way. No names = the workbook without its hidden names; Heatmap and Re-rate reopen pinned to the names asked
+  (`universePin`), the others on the page's own scope. Ratings' and Short Interest's column filters are asked for by a
+  column's key or label and set as the boxes set them (`withFilter`, stamped in today's display units); a filter the
+  column can't read, or a column the page lacks, is refused with the page's list.
 - **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,

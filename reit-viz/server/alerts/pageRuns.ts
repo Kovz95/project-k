@@ -1187,17 +1187,19 @@ const ranking: ResearchRun = async (spec) => {
 // lib/vrrTable over lib/rerateEngine; the column words are lib/vrrColumns'.
 const VRR_FAMILIES = ["level", "tails", "rerate", "time"] as const;
 const VRR_GROUP_LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"];
-const valRerate: ResearchRun = async (spec) => {
-  const [T, D, VC, PR, ME, PV, { fetchWorkbookTickers }] = await Promise.all([
-    import("@/lib/vrrTable"), import("@/lib/vrrDefaults"), import("@/lib/vrrColumns"), import("@/lib/percentileResidence"),
-    import("@/lib/maEngine"), import("@/lib/pairValuation"), import("@/lib/fetchWorkbookTickers"),
-  ]);
+/** A setting that is one of the page's choices, or its default when not given. */
+const oneOfVrr = <K extends string>(v: unknown, ok: readonly K[], def: K, what: string): K => {
+  if (v == null) return def;
+  if (!ok.includes(v as K)) throw new Error(`${what} is ${ok.join(", ")}`);
+  return v as K;
+};
+
+/** What Re-rate and Residence reads its cells on: the metrics, and the cell settings (the page's rerateSettings), each
+ *  read as the page's controls take it. The table's run and its nightly screen (./pageScreenSpecs.ts) read them here. */
+export async function vrrAsked(spec: Record<string, any>) {
+  const [D, ME] = await Promise.all([import("@/lib/vrrDefaults"), import("@/lib/maEngine")]);
   const d = D.VRR_DEFAULTS;
-  const oneOf = <K extends string>(v: unknown, ok: readonly K[], def: K, what: string): K => {
-    if (v == null) return def;
-    if (!ok.includes(v as K)) throw new Error(`${what} is ${ok.join(", ")}`);
-    return v as K;
-  };
+  const oneOf = oneOfVrr;
   const metricKeys: string[] = Array.isArray(spec.metrics) && spec.metrics.length
     ? [...new Set<string>(spec.metrics.map((m: unknown) => String(m).trim()).filter(Boolean))] : d.metricKeys;
   const levelMode = oneOf(spec.anchor, D.VRR_LEVEL_MODES, d.levelMode, "anchor");
@@ -1214,6 +1216,18 @@ const valRerate: ResearchRun = async (spec) => {
     lookbackDays = preset ? preset.days : Number(spec.lookback);
     if (!Number.isInteger(lookbackDays) || lookbackDays < 20) throw new Error(`lookback is ${D.LOOKBACKS.map((l) => l.label).join(", ")} or a number of days from 20`);
   }
+  return { metricKeys, settings: { basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis } };
+}
+
+const valRerate: ResearchRun = async (spec) => {
+  const [T, D, VC, PR, PV, { fetchWorkbookTickers }] = await Promise.all([
+    import("@/lib/vrrTable"), import("@/lib/vrrDefaults"), import("@/lib/vrrColumns"), import("@/lib/percentileResidence"),
+    import("@/lib/pairValuation"), import("@/lib/fetchWorkbookTickers"),
+  ]);
+  const d = D.VRR_DEFAULTS;
+  const oneOf = oneOfVrr;
+  const { metricKeys, settings } = await vrrAsked(spec);
+  const { basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis } = settings;
   const hz = spec.horizon == null ? D.HORIZONS.find((h) => h.days === d.horizon)! : D.HORIZONS.find((h) => h.label.toLowerCase() === String(spec.horizon).toLowerCase() || h.days === Number(spec.horizon));
   if (!hz) throw new Error(`horizon is ${D.HORIZONS.map((h) => h.label).join(", ")}`);
   const horizon = hz.days;
@@ -1251,7 +1265,6 @@ const valRerate: ResearchRun = async (spec) => {
   if (pairMode && legs.length < 2) throw new Error("pairs need two names or more");
   if (pairMode && pairCount > D.PAIR_CONFIRM_ABOVE) throw new Error(`${pairCount} pairs: the page asks before running more than ${D.PAIR_CONFIRM_ABOVE} (${legs.length} names); give fewer names or a group`);
 
-  const settings = { basis, lookbackDays, pctMove, levelMode, indMaType, indMaPeriod, indBasis };
   const { metrics, pairRatioMetric } = T.vrrMetricsOf(metricKeys, pairBasis);
   const sortMetric = spec.sortMetric == null ? null : String(spec.sortMetric);
   if (sortMetric != null && !pairMode && !metricKeys.includes(sortMetric)) throw new Error(`sort_metric is one of the metrics: ${metricKeys.join(", ")}`);

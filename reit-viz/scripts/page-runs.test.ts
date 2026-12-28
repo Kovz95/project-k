@@ -193,10 +193,25 @@ const SI_OF = (t: string, n: number) => {
   const finra = Array.from({ length: n }, (_, i) => (i < 30 ? null : +(4 + 3 * Math.cos((i - (i % 10)) / (75 + 7 * k))).toFixed(3)));
   return { "Short Interest%": si, "Short Interest% (FINRA)": finra };
 };
+/** The ratings counts and short interest at a date, as the pages' one batch scan reads them (dateIdx -1 = the last
+ *  day), while their tests run; FLAT has neither. A short-interest change is the level less its level a report (10 days),
+ *  1, 3 or 6 months before. */
+const LATEST_EXTRA = (t: string, m: string, dateIdx: number): number | null => {
+  const n = series[t]?.length ?? 0, k = (dateIdx < 0 ? axis.length - 1 : dateIdx) - (axis.length - n);
+  if (!n || k < 0 || t === "FLAT") return null;
+  if (g.__ratings && /^(Buy|Hold|Sell) Ratings$/.test(m)) return (RATINGS_OF(t, n) as Record<string, (number | null)[]>)[m][k] ?? null;
+  if (g.__si && /^(Short Interest%|SI Δ)/.test(m)) {
+    const lv = SI_OF(t, n)[m.includes("(FINRA)") ? "Short Interest% (FINRA)" : "Short Interest%"];
+    if (m.startsWith("Short Interest%")) return lv[k] ?? null;
+    const back = /Last Report/.test(m) ? 10 : / 1M/.test(m) ? 21 : / 3M/.test(m) ? 63 : 126;
+    return lv[k] != null && lv[k - back] != null ? +(lv[k]! - lv[k - back]!).toFixed(3) : null;
+  }
+  return null;
+};
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
-const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing"]);
+const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi"]);
 /** A live quote: the last close moved by a name's own amount; none for MID. */
 const quoteOf = (s: string) => { const c = series[s] ?? off[s]; return c && s !== "MID" ? { symbol: s, last: c[c.length - 1] * (1 + ((s.charCodeAt(1) % 9) - 4) / 100), previousClose: c[c.length - 1], regularMarketTime: "2026-12-24T21:00:00Z", marketState: "CLOSED" } : null; };
 /** A day this many days from today (UTC), for the report columns' dates. */
@@ -223,8 +238,10 @@ g.fetch = async (u: any, init?: RequestInit) => {
   // Ranking: every name's values at a date (averaged), a metric's trail for every name, the saved templates.
   if (p === "/api/batch-metrics") {
     const b = JSON.parse(String(init?.body ?? "{}"));
-    return json({ data: Object.fromEntries(Object.keys(series).map((t) => [t, Object.fromEntries((b.metrics as string[]).map((m) => [m, RANK_SERIES[m] ? rankAt(RANK_SERIES[m](t), b.dateIdx, Math.max(1, b.avgDays || 0)) : null]))])) });
+    return json({ data: Object.fromEntries(Object.keys(series).map((t) => [t, Object.fromEntries((b.metrics as string[]).map((m) => [m, RANK_SERIES[m] ? rankAt(RANK_SERIES[m](t), b.dateIdx, Math.max(1, b.avgDays || 0)) : LATEST_EXTRA(t, m, b.dateIdx)]))])) });
   }
+  // The Heatmap's trailing values (its own-history reference): none held, so a peers reading is all it has.
+  if (p === "/api/batch-trailing-multi") return json({ data: {} });
   if (p === "/api/batch-trailing") {
     const b = JSON.parse(String(init?.body ?? "{}"));
     return json({ data: Object.fromEntries(Object.keys(series).flatMap((t) => {
@@ -1152,6 +1169,128 @@ test("research-screen-ranking: the Table's \"Alert me\" on the names the page ra
   // The page's "Alert me" calls the same builder.
   const src = fs.readFileSync("client/src/pages/Ranking.tsx", "utf8");
   for (const f of ["getSpec={() => rankingScreenSpec(baseRows.map((r) => r.ticker), activeMetrics, effectiveAvgDays, metricWeights, metricDirections)}", "defaultName={rankingScreenName(activeMetrics)}", "AVG_PRESETS.map("]) assert.ok(src.includes(f), f);
+});
+
+test("research-screen-heatmap-conviction: the Metrics view's \"Alert me\" on the page's rows in scope, min |z|, a pin to the names asked, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-heatmap-conviction"] as typeof run;
+  const [eng, mc] = await Promise.all([import("@/lib/heatmapEngine"), import("@/lib/metricCategories")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const ask = { reference: "peers", groupBy: "subsector", peerScope: "group", trailingDays: 250, minZ: 0 };
+  const out = await S({ ...ask, tickers: ["up1", "DN1", "MID", "UP2", "DN2", "NOPE"] });
+  // The page's own rows (its opening columns), in its order, within the names asked.
+  const rows = eng.enrichHeatmapRows(eng.buildHeatmapRows(await eng.fetchHeatmapSnapshot() as any[]), {
+    columns: eng.ALL_COLUMNS.filter((c) => !mc.isMetricUnavailable(c.metric)), reference: "peers", trailingMap: eng.buildTrailingMap({}), groupBy: "subsector", peerScope: "group", asOfIdx: null,
+  });
+  const scope = rows.filter((r) => ["UP1", "DN1", "MID", "UP2", "DN2"].includes(r.ticker));
+  assert.equal(scope.length, 5);
+  const page = eng.heatmapScreenSpec(scope.map((r) => r.ticker), "peers", "subsector", "group", 250);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name, out.spec.topN], [page.spec, page.summary, "Heatmap conviction · vs subsector", 1], "the page's builder on its rows in scope");
+  assert.deepEqual(out.config, { viewMode: "metrics", ...ask, universePin: { name: "Nightly screen", tickers: scope.map((r) => r.ticker), savedAt: "", mode: "exact" } }, "restoreHeatmap's keys, the names pinned as a template's exact list");
+  assert.deepEqual([out.names, out.left_out], [5, ["NOPE"]]);
+  // min |z|: the page's |z|≥ buttons keep names whose strongest |z| reaches it.
+  const strong = scope.filter((r) => r.maxAbsZ >= 1);
+  const z1 = await S({ ...ask, minZ: 1, tickers: scope.map((r) => r.ticker) });
+  if (strong.length >= 3) assert.deepEqual(z1.spec.tickers, strong.map((r) => r.ticker));
+  else assert.deepEqual(z1, { refused: "Need at least 3 names in scope." });
+  // No names: every workbook name but the hidden ones, and no pin.
+  hiddenWb = ["FLAT"];
+  try {
+    const all = await S({ ...ask, groupBy: "none", peerScope: "universe" });
+    assert.deepEqual([all.spec.tickers.includes("FLAT"), all.names, "universePin" in all.config, all.name], [false, rows.length - 1, false, "Heatmap conviction · vs universe"]);
+  } finally { hiddenWb = []; }
+  assert.deepEqual(await S({ ...ask, tickers: ["UP1", "DN1"] }), { refused: "Need at least 3 names in scope." });
+  // The nightly kind runs the spec: the cheapest and the richest on Conviction.
+  const hits = await ADAPTERS["heatmap-conviction"](out.spec as never);
+  assert.deepEqual(hits.map((h) => h.direction).sort(), [-1, 1]);
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Heatmap.tsx", "utf8");
+  for (const f of ["getSpec={() => heatmapScreenSpec(baseRows.map((r) => r.ticker), reference, groupBy, peerScope, trailingDays)}", "defaultName={heatmapScreenName(reference, peerScope, groupBy)}"]) assert.ok(src.includes(f), f);
+});
+
+test("research-screen-val-rerate: the names table's \"Alert me\" on the page's own rows, its settings read as the table's run reads them, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-val-rerate"] as typeof run;
+  const [T, D] = await Promise.all([import("@/lib/vrrTable"), import("@/lib/vrrDefaults")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  writes.length = 0;
+  const out = await S({ metrics: ["Dividend Yield"], lookback: "1Y", move: 5, tickers: ["UP1", "MID", "DN1", "SHORT", "NOPE"] });
+  const settings = { basis: D.VRR_DEFAULTS.basis, lookbackDays: 250, pctMove: 5, levelMode: D.VRR_DEFAULTS.levelMode, indMaType: D.VRR_DEFAULTS.indMaType, indMaPeriod: D.VRR_DEFAULTS.indMaPeriod, indBasis: D.VRR_DEFAULTS.indBasis };
+  const metas = (await fetchWorkbookTickers()).filter((t) => ["UP1", "MID", "DN1", "SHORT"].includes(t.ticker)).map((t) => ({
+    ticker: t.ticker, name: t.name, economy: t.economy, sector: t.sector, subsector: t.subsector, industryGroup: t.industryGroup, industry: t.industry, subindustry: t.subindustry,
+  })) as import("@/lib/rerateEngine").TickerMetaLite[];
+  const rows = await T.vrrSingleRows(metas, ["Dividend Yield"], settings as never);
+  const page = D.vrrScreenSpec(rows.map((r) => r.meta), ["Dividend Yield"], settings);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Re-Rate · Dividend Yield · rich/cheap tails"], "the page's builder on its own rows");
+  assert.deepEqual(out.config, { metricKeys: ["Dividend Yield"], ...settings, pairMode: false, universePin: { name: "Nightly screen", tickers: ["UP1", "MID", "DN1", "SHORT"], savedAt: "", mode: "exact" } }, "restoreVrr's keys");
+  assert.deepEqual(out.asked, { metrics: ["Dividend Yield"], anchor: settings.levelMode, move: 5, ma_type: settings.indMaType, ma_period: settings.indMaPeriod, ma_on: settings.indBasis, basis: settings.basis, lookback: "1Y" });
+  assert.deepEqual([out.names, out.left_out], [rows.length, ["UP1", "MID", "DN1", "SHORT", "NOPE"].filter((t) => !rows.some((r) => r.meta.ticker === t))], "a name with no reading has no row");
+  // The table run's refusals are the screen's.
+  await assert.rejects(S({ anchor: "nope" }), /anchor is percent/);
+  await assert.rejects(S({ lookback: 5 }), /lookback is 1Y/);
+  assert.deepEqual(await S({ tickers: ["NOPE"] }), { refused: "Nothing in scope." });
+  const hits = await ADAPTERS["val-rerate"](out.spec as never);
+  for (const h of hits) assert.ok(["UP1", "MID", "DN1", "SHORT"].includes(h.subject));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/ValuationRerateResidence.tsx", "utf8");
+  for (const f of ["getSpec={() => vrrScreenSpec(baseRows.filter((r) => !r.meta.legA).map((r) => r.meta), metricKeys, rerateSettings)}", "defaultName={vrrScreenName(metricKeys)}"]) assert.ok(src.includes(f), f);
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ metricKeys, settings \} = await vrrAsked\(spec\);/, "the table's run reads its settings the same way");
+});
+
+test("research-screen-ratings and -short-interest: the pages' \"Alert me\" through column filters as the boxes take them, the pages' rows in scope, and the nightly kinds read them", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS;
+  const R = SS["research-screen-ratings"] as typeof run, SI = SS["research-screen-short-interest"] as typeof run;
+  const [RE, SE, CF, DS, U] = await Promise.all([import("@/lib/ratingsEngine"), import("@/lib/shortInterestEngine"), import("@/lib/columnFilters"), import("@/lib/dataService"), import("@/lib/unitMigrations")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  const stamp = { [CF.UNITS_STAMP_KEY]: String(U.UNITS_VERSION) };
+  writes.length = 0;
+  g.__ratings = true; g.__si = true; DS.clearTickerDataCache();
+  try {
+    // Ratings: a column by its key and one by its label, as the page's boxes set them; FLAT has no analysts, so no row.
+    const cols = RE.ratingsFilterColumns("subsector"), d3 = cols.find((c) => c.key === "buyD3M")!.label!;
+    const out = await R({ filters: { buyPct: ">10", [d3.toUpperCase()]: "blank", group: "Office" }, groupBy: "subsector", tickers: ["UP1", "DN1", "MID", "FLAT", "NOPE"] });
+    let state = {};
+    for (const [k, v] of [["buyPct", ">10"], ["buyD3M", "blank"], ["group", ["Office"]]] as const) state = CF.withFilter(state, k, v as never);
+    assert.deepEqual(out.spec.colFilters, { ...state, ...stamp }, "the boxes' state, stamped in today's units");
+    const raw = await RE.fetchRatingsRaw();
+    const rows = RE.buildRatingsRows(raw, raw.filter((t) => ["UP1", "DN1", "MID", "FLAT"].includes(t.ticker)), null);
+    assert.deepEqual(rows.map((r) => r.ticker).sort(), ["DN1", "MID", "UP1"]);
+    const page = RE.ratingsScreenSpec(3, rows.map((r) => r.ticker), state, "subsector");
+    assert.ok("spec" in page);
+    assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, `Ratings · ${cols.find((c) => c.key === "buyPct")!.label}, ${d3}, ${cols.find((c) => c.key === "group")!.label}`]);
+    assert.deepEqual([out.config, out.left_out], [{ groupBy: "subsector", colFilters: page.spec.colFilters }, ["FLAT", "NOPE"]]);
+    // The nightly kind: the rows through the filters (no history here, so Δ3M is blank on every row).
+    const hits = await ADAPTERS.ratings(out.spec as never);
+    const expected = CF.applyColumnFilterState(RE.buildRatingsRows(raw, raw.filter((t) => page.spec.tickers.includes(t.ticker)), null), cols, page.spec.colFilters).map((r) => r.ticker);
+    assert.deepEqual(hits.map((h) => h.subject).sort(), expected.sort());
+    assert.ok(expected.length > 0 && expected.every((t) => ["UP1", "DN1", "MID"].includes(t)));
+    // The page's refusals, and the boxes' own.
+    assert.deepEqual(await R({ filters: {}, groupBy: "subsector" }), { refused: "Set at least one column filter (e.g. Δ3M ≥ 10) — the alert reports names that newly pass them." });
+    assert.deepEqual(await R({ filters: { buyPct: ">10" }, groupBy: "subsector", tickers: ["FLAT"] }), { refused: "Nothing in scope." });
+    await assert.rejects(R({ filters: { nope: ">1" }, groupBy: "subsector" }), /no column "nope"\. The page's are ticker \(/);
+    await assert.rejects(R({ filters: { buyPct: "lots" }, groupBy: "subsector" }), /doesn't read "lots" \(a number filter/);
+    await assert.rejects(R({ filters: { group: "Office" }, groupBy: "none" }), /no column "group"/, "no group column without a grouping");
+    // Short Interest: every roster name in scope is a row; FINRA's source rides in the spec, the workbook's doesn't.
+    const si = await SI({ filters: { siPct: ">=5" }, source: "finra", tickers: ["UP1", "FLAT", "NOPE"] });
+    const siState = { ...CF.withFilter({}, "siPct", ">=5") };
+    const siPage = SE.siScreenSpec(1, ["UP1", "FLAT"], siState, "finra");
+    assert.ok("spec" in siPage);
+    assert.deepEqual([si.spec, si.summary, si.name, si.config, si.left_out], [siPage.spec, siPage.summary, `Short Interest · ${SE.SI_COLUMNS.find((c) => c.key === "siPct")!.label}`, { viewMode: "table", colFilters: siState, source: "finra" }, ["NOPE"]]);
+    const wb = await SI({ filters: { siPct: ">=5" } });
+    assert.deepEqual(["source" in wb.spec, wb.names, wb.config.source], [false, Object.keys(series).length, "workbook"], "none asked: the whole workbook");
+    const siHits = await ADAPTERS["short-interest"](wb.spec as never);
+    assert.ok(siHits.length > 0 && siHits.every((h) => h.subject !== "FLAT"), "FLAT has no short interest");
+    assert.deepEqual(await SI({ filters: {} }), { refused: "Set at least one column filter (e.g. SI vs own 3Y (%ile) ≥ 80) — the alert reports names that newly pass them." });
+  } finally { g.__ratings = false; g.__si = false; DS.clearTickerDataCache(); }
+  assert.deepEqual(writes, [], "a read");
+  for (const [file, fs_] of [["client/src/pages/Ratings.tsx", ["getSpec={() => ratingsScreenSpec(cf.active.length, rows.map((r) => r.ticker), cf.filters, groupBy)}", "defaultName={ratingsScreenName(cf.active.map((f) => f.label))}"]],
+    ["client/src/pages/ShortInterest.tsx", ["getSpec={() => siScreenSpec(cf.active.length, baseRows.map((r) => r.ticker), cf.filters, source)}", "defaultName={siScreenName(cf.active.map((f) => f.label))}"]],
+    ["client/src/lib/columnFilters.ts", ["setFilters((prev) => withFilter(prev, key, value));", "const active = useMemo(() => activeFiltersOf(filters, byKey), [filters, byKey]);"]]] as const) {
+    const src = fs.readFileSync(file, "utf8");
+    for (const f of fs_) assert.ok(src.includes(f), `${file}: ${f}`);
+  }
 });
 
 test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {

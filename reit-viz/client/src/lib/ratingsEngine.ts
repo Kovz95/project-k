@@ -207,3 +207,21 @@ export function ratingsFilterColumns(groupBy: string): FilterColumn<RatingsRow>[
     num("anD3M"), num("bullPct"), num("bearPct"),
   ];
 }
+
+// ── The page's "Alert me" (the nightly screen `ratings`, server/alerts/adapters.ts), moved out of pages/Ratings.tsx
+// as it stood, so the connector's nightly screen (server/mcp/pageScreens.ts) saves the page's own. ──
+
+/** Its name on Nightly Screens: the active column filters' labels (the table's `active`). */
+export const ratingsScreenName = (labels: string[]): string => `Ratings · ${labels.join(", ") || "filters"}`;
+
+/** The spec it saves: the names in scope (the page's rows, before its column filters) through the column filters;
+ *  `active` = how many of them are set on a column shown. */
+export function ratingsScreenSpec(active: number, tickers: string[], colFilters: Record<string, string | string[]>, groupBy: string):
+  { error: string } | { spec: { tickers: string[]; colFilters: Record<string, string | string[]>; groupBy: string }; summary: string } {
+  if (active === 0) return { error: "Set at least one column filter (e.g. Δ3M ≥ 10) — the alert reports names that newly pass them." };
+  if (tickers.length === 0) return { error: "Nothing in scope." };
+  return {
+    spec: { tickers, colFilters, groupBy },
+    summary: `Every night: rebuild the ratings table for ${tickers.length} names and report names that newly pass ${active === 1 ? "the column filter" : `all ${active} column filters`}.`,
+  };
+}

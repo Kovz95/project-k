@@ -296,7 +296,8 @@ leave it: every "save one: ☐ A3" line left in §8 (eighteen nightly kinds), wi
 keeps B5 and PCA.
 Under way (2026-12-28): `page_screen` tries a page's own nightly screen and `save_page_screen` saves it, one entry a
 page in `server/mcp/pageScreens.ts`; the spec is the page's own builder, run in the screens' worker where it reads
-what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking and Fundamental prints.
+what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking, Fundamental prints, Heatmap conviction,
+Re-rate and Residence, Ratings and Short Interest.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -985,7 +986,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 240 covered, 16 partly, 16 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 244 covered, 12 partly, 16 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1101,7 +1102,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Valuation, Distributions, Re-rate and Residence** `/valuation` `/distributions` `/val-rerate` `/val-residence` | A name's valuation against its own history and its peers | ✅ `valuation_snapshot`, `metric_history` |
 |  | Re-rate: what followed when a name was this cheap or rich | ✅ `run_page`, `page_runs` |
 |  | Residence: time spent in the tails, by name and by pair | ✅ `run_page`, `page_runs` |
-|  | Its nightly screen (`val-rerate`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`val-rerate`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Box, violin, small multiples, overlays | view only |
 | **Valuation Workbench** `/valuation-workbench` `/premium-discount` `/attribution` | Premium or discount to peers, and whether it is unusual for the name (the verdict) | ✅ `relative_value` |
 |  | The verdict's track record | ✅ `run_page`, `page_runs` |
@@ -1117,7 +1118,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Templates, colours, zoom, PNG and CSV | view only |
 | **Heatmap** `/heatmap` | Metrics across names as values, z-scores or percentiles | ✅ `metric_cross_section`, `valuation_snapshot` |
 |  | Pair matrix: every pair of a group | ✅ `pairs_screen` |
-|  | Its nightly screen (`heatmap-conviction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`heatmap-conviction`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 
 ### Pairs
 
@@ -1190,11 +1191,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Ratings** `/sentiment` `/ratings` | Analyst ratings and their change across names | ✅ `metric_cross_section`, `metric_history` |
 |  | The loved / unloved quadrants: a name's Buy% states and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
-|  | Its nightly screen (`ratings`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`ratings`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Short Interest** `/short-interest` | Short interest and its history | ✅ `short_interest` |
 |  | A name's verdict backtest: short interest high or low, rising or falling, and what followed each (its Backtest) | ✅ `run_page`, `page_runs` |
 |  | Refresh the FINRA data now | ✕ off: no page starts it: it runs on its own schedule, and the connector starts no job a person can't |
-|  | Its nightly screen (`short-interest`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`short-interest`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 
 ### Research
 

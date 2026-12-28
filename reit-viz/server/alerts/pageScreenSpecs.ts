@@ -7,11 +7,51 @@
 // the state a saved screen reopens the page in. Nothing is screened here: the connector then tries the spec on the
 // page's nightly kind (./tryRun.ts). The ids start "research-", so none can be saved as a screen.
 import type { ResearchRun } from "./research";
-import { rankingAsked } from "./pageRuns";
+import type { ColumnFilterState, FilterColumn } from "@/lib/columnFilters";
+import { rankingAsked, vrrAsked } from "./pageRuns";
 
 const upper = (t: unknown) => String(t ?? "").trim().toUpperCase();
 /** The names asked for, once each, in the site's spelling (none: the page's whole scope). */
 const askedNames = (spec: Record<string, any>): string[] => [...new Set<string>((Array.isArray(spec.tickers) ? spec.tickers : []).map(upper).filter(Boolean))];
+
+/** The scope a page opens on with no universe filter: the workbook's names without the hidden ones
+ *  (lib/fetchWorkbookTickers), as the page runs read it; the names asked for narrow it. */
+async function scopeOf(spec: Record<string, any>): Promise<{ asked: string[]; inScope: (ticker: string) => boolean }> {
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  const visible = new Set((await fetchWorkbookTickers()).map((t) => upper(t.ticker)));
+  const asked = askedNames(spec);
+  const want = asked.length ? new Set(asked) : null;
+  return { asked, inScope: (t) => visible.has(upper(t)) && (!want || want.has(upper(t))) };
+}
+const leftOut = (asked: string[], kept: string[]) => {
+  const k = new Set(kept.map(upper));
+  return asked.length ? { left_out: asked.filter((t) => !k.has(t)) } : {};
+};
+/** A template's exact list (lib/universePin), for a page that reopens on exactly the names asked. */
+const pinOf = (names: string[]) => ({ name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" as const });
+
+/** Column filters asked for, by a column's key or its label (either case), as the table's own filter boxes set them
+ *  (lib/columnFilters withFilter: the display-units stamp included): each one must be a filter the column reads. */
+async function filtersAsked<T>(columns: FilterColumn<T>[], asked: unknown): Promise<{ state: ColumnFilterState; labels: string[]; active: number }> {
+  const CF = await import("@/lib/columnFilters");
+  if (!asked || typeof asked !== "object" || Array.isArray(asked)) throw new Error("filters: an object of a column and its filter");
+  const listed = columns.map((c) => `${c.key}${c.label && c.label !== c.key ? ` (${c.label})` : ""}`).join(", ");
+  let state: ColumnFilterState = {};
+  for (const [name, raw] of Object.entries(asked as Record<string, unknown>)) {
+    const n = name.trim().toLowerCase();
+    const col = columns.find((c) => c.key.toLowerCase() === n) ?? columns.find((c) => (c.label ?? "").toLowerCase() === n);
+    if (!col) throw new Error(`filters: no column "${name}". The page's are ${listed}`);
+    const label = col.label ?? col.key;
+    if (col.type === "cat" ? !(typeof raw === "string" || (Array.isArray(raw) && raw.every((x) => typeof x === "string"))) : typeof raw !== "string")
+      throw new Error(`filters: ${label} takes ${col.type === "cat" ? "a list of its values" : "a filter written as the column's box takes it"}`);
+    const value = col.type === "cat" && typeof raw === "string" ? [raw] : (raw as string | string[]);
+    if (!CF.isActive(value)) continue;
+    if (!CF.compileFilter(col.type, value, col.scale ?? 1)) throw new Error(`filters: ${label} doesn't read "${String(value)}" (${col.type === "num" ? "a number filter: >5, >=5, <0.5, 1-3, |>2|, blank, !blank" : col.type === "bool" ? "yes or no" : "text: office, office|retail, !office, =O"})`);
+    state = CF.withFilter(state, col.key, value);
+  }
+  const active = CF.activeFiltersOf(state, new Map(columns.map((c) => [c.key, c])));
+  return { state, labels: active.map((f) => f.label), active: active.length };
+}
 
 /** What every run answers: the spec and the screen's name as the page's "Alert me" makes them, the page's state to
  *  reopen with (null: its "Alert me" passes none), the settings as read, and the names asked for that the page holds
@@ -27,9 +67,8 @@ const rankingScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   const [T, DS] = await Promise.all([import("@/lib/rankingTable"), import("@/lib/dataService")]);
   const { metrics, weights, dirs, template, avgDays } = await rankingAsked(spec);
   const rawRows = await DS.getMultiMetricForAllTickers(metrics, undefined, avgDays);
-  const asked = askedNames(spec);
-  const inScope = asked.length ? new Set(asked) : null;
-  const base = rawRows.filter((r) => metrics.some((m) => r.values[m] !== null) && (!inScope || inScope.has(r.ticker)));
+  const { asked, inScope } = await scopeOf(spec);
+  const base = rawRows.filter((r) => metrics.some((m) => r.values[m] !== null) && inScope(r.ticker));
   const alert = T.rankingScreenSpec(base.map((r) => r.ticker), metrics, avgDays, weights, dirs);
   if ("error" in alert) return { refused: alert.error };
   const preset = T.AVG_PRESETS.some((p) => p.value === String(avgDays));
@@ -37,10 +76,103 @@ const rankingScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
     spec: alert.spec, summary: alert.summary, name: T.rankingScreenName(metrics),
     config: { metrics, avgDays: preset ? String(avgDays) : "custom", ...(preset ? {} : { customDays: String(avgDays) }), metricWeights: weights, metricDirections: dirs },
     asked: { ...(template ? { template } : {}), metrics: metrics.map((m) => ({ metric: m, weight: weights[m] !== undefined ? weights[m] : 1, sign: dirs[m] === -1 ? "lower is better" : "higher is better" })), avg_days: avgDays },
-    names: base.length, ...(inScope ? { left_out: asked.filter((t) => !base.some((r) => r.ticker === t)) } : {}),
+    names: base.length, ...leftOut(asked, base.map((r) => r.ticker)),
+  };
+};
+
+// ── Heatmap › Metrics (/heatmap): Conviction against peers or own history. The page's rows (lib/heatmapEngine, over
+// its opening columns), the names in scope, those whose strongest |z| reaches min_z (the page's |z|≥ buttons), then
+// the page's "Alert me" on them (heatmapScreenSpec). Reopens on these settings, pinned to the names asked.
+const heatmapScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [eng, mc] = await Promise.all([import("@/lib/heatmapEngine"), import("@/lib/metricCategories")]);
+  const reference = spec.reference === "history" ? "history" : "peers";
+  const groupBy = (eng.GROUP_LEVELS.some((g) => g.value === spec.groupBy) ? spec.groupBy : "subindustry") as import("@/lib/heatmapEngine").GroupLevel;
+  const peerScope = spec.peerScope === "universe" ? "universe" : "group";
+  const trailingDays = Number(spec.trailingDays ?? 250), minZ = Number(spec.minZ ?? 0);
+  const [snapshot, trailing] = await Promise.all([eng.fetchHeatmapSnapshot(), eng.fetchHeatmapTrailing(trailingDays)]);
+  // The page's columns with none added (its COLUMNS), as the nightly kind reads them.
+  const columns = eng.ALL_COLUMNS.filter((c) => !mc.isMetricUnavailable(c.metric));
+  const rows = eng.enrichHeatmapRows(eng.buildHeatmapRows(snapshot as any[]), { columns, reference, trailingMap: eng.buildTrailingMap(trailing), groupBy, peerScope, asOfIdx: null });
+  const { asked, inScope } = await scopeOf(spec);
+  const scope = rows.filter((r) => inScope(r.ticker));
+  const base = minZ > 0 ? scope.filter((r) => r.maxAbsZ >= minZ) : scope;
+  const alert = eng.heatmapScreenSpec(base.map((r) => r.ticker), reference, groupBy, peerScope, trailingDays);
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: eng.heatmapScreenName(reference, peerScope, groupBy),
+    config: { viewMode: "metrics", reference, groupBy, peerScope, trailingDays, minZ, ...(asked.length ? { universePin: pinOf(scope.map((r) => r.ticker)) } : {}) },
+    asked: { reference, group_by: groupBy, peer_scope: peerScope, trailing_days: trailingDays, min_z: minZ },
+    names: base.length, ...leftOut(asked, scope.map((r) => r.ticker)),
+  };
+};
+
+// ── Re-rate and Residence (/val-rerate), its names table: each name's cells by the page's own code (lib/vrrTable
+// vrrSingleRows; a name with no cell has no row), then the page's "Alert me" on the rows (vrrScreenSpec). The settings
+// are read as the table's run reads them (vrrAsked). Reopens on them, pinned to the names asked.
+const vrrScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [T, D, { fetchWorkbookTickers }] = await Promise.all([import("@/lib/vrrTable"), import("@/lib/vrrDefaults"), import("@/lib/fetchWorkbookTickers")]);
+  const { metricKeys, settings } = await vrrAsked(spec);
+  const { asked, inScope } = await scopeOf(spec);
+  // The page's tickers: each workbook name's classification, as its table holds it.
+  const names = (await fetchWorkbookTickers()).filter((t) => inScope(t.ticker)).map((t) => ({
+    ticker: t.ticker, name: t.name, economy: t.economy, sector: t.sector, subsector: t.subsector,
+    industryGroup: t.industryGroup, industry: t.industry, subindustry: t.subindustry,
+  })) as import("@/lib/rerateEngine").TickerMetaLite[];
+  const rows = names.length ? await T.vrrSingleRows(names, metricKeys, settings) : [];
+  const alert = D.vrrScreenSpec(rows.filter((r) => !r.meta.legA).map((r) => r.meta), metricKeys, settings);
+  if ("error" in alert) return { refused: alert.error };
+  const lb = D.LOOKBACKS.find((l) => l.days === settings.lookbackDays);
+  return {
+    spec: alert.spec, summary: alert.summary, name: D.vrrScreenName(metricKeys),
+    config: { metricKeys, ...settings, pairMode: false, ...(asked.length ? { universePin: pinOf(names.map((t) => t.ticker)) } : {}) },
+    asked: { metrics: metricKeys, anchor: settings.levelMode, move: settings.pctMove, ma_type: settings.indMaType, ma_period: settings.indMaPeriod, ma_on: settings.indBasis, basis: settings.basis, lookback: lb ? lb.label : settings.lookbackDays },
+    names: rows.length, ...leftOut(asked, rows.map((r) => r.meta.ticker)),
+  };
+};
+
+// ── Ratings (/ratings): the page's rows in scope (a name with analysts; lib/ratingsEngine buildRatingsRows, whose
+// membership reads no history) and the column filters, as its boxes take them, then its "Alert me" (ratingsScreenSpec).
+// Reopens with the grouping and the filters; the page's scope is its own (typed names add to it, they don't narrow it).
+const ratingsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const eng = await import("@/lib/ratingsEngine");
+  const groupBy = String(spec.groupBy ?? "subindustry");
+  const { state, labels, active } = await filtersAsked(eng.ratingsFilterColumns(groupBy), spec.filters);
+  const raw = await eng.fetchRatingsRaw();
+  const { asked, inScope } = await scopeOf(spec);
+  const rows = eng.buildRatingsRows(raw, raw.filter((t) => inScope(t.ticker)), null);
+  const alert = eng.ratingsScreenSpec(active, rows.map((r) => r.ticker), state, groupBy);
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: eng.ratingsScreenName(labels),
+    config: { groupBy, colFilters: state },
+    asked: { group_by: groupBy, filters: Object.fromEntries(Object.entries(state).filter(([k]) => k !== "__units")) },
+    names: rows.length, ...leftOut(asked, rows.map((r) => r.ticker)),
+  };
+};
+
+// ── Short Interest (/short-interest), its table: every roster name in scope is a row (lib/shortInterestEngine
+// buildSiRows), through the column filters, on the workbook's or FINRA's numbers; its "Alert me" (siScreenSpec).
+// Reopens on the table with the source and the filters; the page's scope is its own.
+const siScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [eng, DS] = await Promise.all([import("@/lib/shortInterestEngine"), import("@/lib/dataService")]);
+  const source = eng.isSiSource(spec.source) ? spec.source : "workbook";
+  const { state, labels, active } = await filtersAsked(eng.SI_COLUMNS, spec.filters);
+  const { asked, inScope } = await scopeOf(spec);
+  const tickers = (await DS.getTickers()).map((t) => String(t.ticker)).filter(inScope);
+  const alert = eng.siScreenSpec(active, tickers, state, source);
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: eng.siScreenName(labels),
+    config: { viewMode: "table", colFilters: state, source },
+    asked: { source, filters: Object.fromEntries(Object.entries(state).filter(([k]) => k !== "__units")) },
+    names: tickers.length, ...leftOut(asked, tickers),
   };
 };
 
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
+  "research-screen-heatmap-conviction": heatmapScreen,
+  "research-screen-val-rerate": vrrScreen,
+  "research-screen-ratings": ratingsScreen,
+  "research-screen-short-interest": siScreen,
 };

@@ -84,7 +84,7 @@ import type { ActiveIndicators } from "@/components/ChartPane";
 import { fixedNoNegZero } from "@/lib/dataService";
 
 import { colHeader, colHelp, colSection } from "@/lib/heatmapEngine";
-import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_TABLE_NAMES, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows } from "@/lib/heatmapEngine";
+import { ALL_COLUMNS, ALL_METRICS, CONVICTION_KEYS, COMPUTED_METRICS, TRAILING_METRICS, MATRIX_TABLE_NAMES, zScoresForColumn, peerPercentilesForColumn, zColor, pctColor, historicalPercentile, meanReversionHalfLife, historicalZScore, fmtVal, shortSubindustry, GROUP_LEVELS, groupByLevel, type ColDef, type ViewMode, type Reference, type DisplayMode, type HeatmapRow, type GroupLevel, fetchHeatmapTrailing, buildTrailingMap, buildHeatmapRows, enrichHeatmapRows, heatmapScreenName, heatmapScreenSpec } from "@/lib/heatmapEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { REPORTED_KPI_COLUMNS } from "@/lib/reportedTemplates";
@@ -1459,15 +1459,8 @@ export default function Heatmap() {
             route="/heatmap"
             presetKey="page:heatmap"
             getConfig={() => serializeHeatmap()}
-            defaultName={`Heatmap conviction · vs ${reference === "history" ? "history" : peerScope === "universe" ? "universe" : groupBy}`}
-            getSpec={() => {
-              if (baseRows.length < 3) return { error: "Need at least 3 names in scope." };
-              const topN = Math.min(10, Math.floor(baseRows.length / 3));
-              return {
-                spec: { tickers: baseRows.map((r) => r.ticker), reference, groupBy, peerScope, trailingDays, topN },
-                summary: `Every night: recompute Conviction for ${baseRows.length} names (vs ${reference === "history" ? "their own history" : peerScope === "universe" ? "the universe" : `${groupBy} peers`}) and report names entering the ${topN} cheapest or ${topN} richest.`,
-              };
-            }}
+            defaultName={heatmapScreenName(reference, peerScope, groupBy)}
+            getSpec={() => heatmapScreenSpec(baseRows.map((r) => r.ticker), reference, groupBy, peerScope, trailingDays)}
             testIdPrefix="heatmap-alert"
           />
         </div>

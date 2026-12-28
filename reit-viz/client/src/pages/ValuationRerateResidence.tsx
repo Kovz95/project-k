@@ -77,7 +77,7 @@ import {
 } from "@/lib/percentileResidence";
 import { fixedNoNegZero } from "@/lib/dataService";
 import { HORIZONS, rerateCellRich, type TickerMetaLite, type IndAnchor, type Cell, type RerateCellSettings } from "@/lib/rerateEngine";
-import { VRR_DEFAULTS, PAIR_CONFIRM_ABOVE, retBarsOf } from "@/lib/vrrDefaults";
+import { VRR_DEFAULTS, PAIR_CONFIRM_ABOVE, retBarsOf, vrrScreenName, vrrScreenSpec } from "@/lib/vrrDefaults";
 import { vrrMetricsOf, vrrShown, vrrTails, vrrZSummary, vrrSingleRows, vrrPairRows, vrrCustomPairRows, vrrCellValue, vrrSortRows, vrrColCtx, fmtMove, cellPfRich, premOf, rrOf, critRatio, MIN_TAIL_N, type MultiRow, type SortCol, type VrrSortCtx } from "@/lib/vrrTable";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useAlertApply } from "@/lib/alerts";
@@ -1167,15 +1167,8 @@ export default function ValuationRerateResidence({ initialTemplate }: { initialT
             route="/val-rerate"
             presetKey="page:val-rerate"
             getConfig={() => serializeVrr()}
-            defaultName={`Re-Rate · ${metricKeys.join(", ").slice(0, 60)} · rich/cheap tails`}
-            getSpec={() => {
-              const names = baseRows.filter((r) => !r.meta.legA).map((r) => r.meta);
-              if (names.length === 0) return { error: "Nothing in scope." };
-              return {
-                spec: { names, metricKeys, settings: rerateSettings, hi: 90, lo: 10 },
-                summary: `Every night: recompute richness for ${names.length} names on ${metricKeys.join(", ")} and report names entering the rich (≥ 90) or cheap (≤ 10) tail of their own history.`,
-              };
-            }}
+            defaultName={vrrScreenName(metricKeys)}
+            getSpec={() => vrrScreenSpec(baseRows.filter((r) => !r.meta.legA).map((r) => r.meta), metricKeys, rerateSettings)}
             testIdPrefix="vrr-alert"
           />
         )}
