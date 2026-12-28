@@ -8,7 +8,7 @@ import { getDates } from "@/lib/dataService";
 import { isPriceOnlyName } from "@/lib/priceOnlyAxis";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
-import { filterByDateRange } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, pairInRange } from "@/lib/optimizerInputSeries";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
@@ -42,13 +42,15 @@ export async function momEvaluateRun(a: MomEvaluateInput): Promise<MomEvaluateOu
   ): Promise<SeriesData | null> => {
     if (ticker === "__PAIR__") {
       const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, globalDates);
-      if (!ratio || ratio.indices.length < 252) return null;
-      const priceDates = ratio.indices.map((idx: number) => globalDates[idx] ?? "");
+      if (!ratio) return null;
+      // The ratio inside the date range, as a name's bars are cut (it was read on every day both legs have).
+      const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);
+      if (inRange.closes.length < 252) return null;
       return {
-        closes: ratio.prices,
-        priceDates,
-        globalIndices: ratio.indices.slice(),
-        revValues: new Array(ratio.prices.length).fill(NaN),
+        closes: inRange.closes,
+        priceDates: inRange.priceDates,
+        globalIndices: inRange.globalIndexMap,
+        revValues: new Array(inRange.closes.length).fill(NaN),
         hasRevisions: false,
       };
     }
