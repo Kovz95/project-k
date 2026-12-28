@@ -336,12 +336,16 @@ export const OPTIMIZE: OptimizePage[] = [
     },
     classified: false,
     refuse: (s) => (s.regime || s.threshold_cross ? undefined : "no signal type is switched on: one of regime, threshold_cross has to be true"),
+    // Pairs on daily bars (the page's load reads them so), the combined basket on any of the page's three.
+    subjects: optimizerSubjects(),
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and a custom date range: the page itself has those",
     // pages/TVAOptimizer.tsx handleRun: the load's settings (lib/tvaEngine TvaRunSettings) and the sweep's payload,
-    // here the page's defaults (lib/tvaDefaults) with what was asked. No pair and no combined basket here.
-    spec: (c, s) => ({
-      settings: { runMode: "basket", resampleMode: tvaResample(c.frequency), frequency: c.frequency, pairTickerA: "", pairTickerB: "" },
+    // here the page's defaults (lib/tvaDefaults) with what was asked. Pairs are its Pair Combo rows (the ratio,
+    // with the first leg's volume), a basket its Basket on "combined".
+    spec: (c, s, subject = { kind: "names" }) => ({
+      settings: { runMode: modeOf(subject.kind), resampleMode: tvaResample(c.frequency), frequency: c.frequency, pairTickerA: "", pairTickerB: "" },
       enabledSignalTypes: tvaEnabledSignalTypes({ includeRegime: s.regime, includeThreshold: s.threshold_cross }),
-      targetReturn: c.target_return_pct! / 100,
+      targetReturn: c.target_return_pct! / 100, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
     }),
     asked: (s) => ({ regime: s.regime, threshold_cross: s.threshold_cross }),
     row: (r, side) => ({

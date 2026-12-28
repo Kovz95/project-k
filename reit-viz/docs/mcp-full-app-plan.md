@@ -513,10 +513,12 @@ of "twelve pages with projected bars" counted pages whose code names them but wh
   (its nightly kind takes `metric`); Z-Score already takes its own metric; Momentum has its own input; Combo
   takes one on the page (to do).
 - **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC, Oscillators,
-  Slow Stochastic, HARSI, Z-Score, Momentum and Combo are done (Oscillators' Evaluate has no combined basket on
-  the page, so none there; the Z-Score, Momentum and Combo Screens take single names, as the pages' do).
+  Slow Stochastic, HARSI, Z-Score, Momentum, Combo and TVA are done (Oscillators' Evaluate has no combined basket
+  on the page, so none there; the Z-Score, Momentum and Combo Screens take single names, as the pages' do; TVA's
+  input is a price series, so it has no metric).
 
-Next: TVA, Dual MA and Range (a metric, pairs, a basket), then a metric on Momentum and Combo.
+Next: Dual MA (a metric on its Optimize and Evaluate, pairs, a basket), Range (its pair and basket loads move out
+of the page first), then a metric on Momentum and Combo.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -981,7 +983,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 289: 236 covered, 18 partly, 14 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 291: 237 covered, 18 partly, 15 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1244,6 +1246,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Pairs (the ratio, with the first leg's volume; daily bars) and the names as one basket (any of the page's bars) on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | Another price series as the input (HL2, OHLC4, Heikin-Ashi, log) | ☐ B5 |
 | **ROC** `/roc-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |

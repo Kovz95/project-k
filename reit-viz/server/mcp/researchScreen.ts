@@ -566,16 +566,19 @@ export const SCREENS: ScreenPage[] = [
       threshold: "the share of the envelope a pressure has to cross (the sweep reads 0.3 to 0.9); threshold_cross only",
     },
     classified: false,
+    // Pairs on daily bars (the page's load reads them so), the combined basket on any of the page's three.
+    subjects: optimizerSubjects(),
     label: (s) => tvaScreenOfSettings(s).label,
     // pages/TVAOptimizer.tsx "Alert me" getSpec (lib/tvaDefaults tvaScreenSpec): the page's state, here its
-    // defaults with what was asked. The input is the price itself (no variant).
-    spec: (c, s, tickers) => tvaScreenSpec({
-      tickerEntries: tickers, combinedBasketDef: null, range: { datePreset: c.period, rollingEnd: false },
-      state: { runMode: "basket", resampleMode: tvaResample(c.frequency), frequency: c.frequency, dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
+    // defaults with what was asked. The input is the price itself (no variant); pairs are its Pair Combo rows
+    // (the ratio, with the first leg's volume), and a basket its Basket on "combined".
+    spec: (c, s, tickers, subject = { kind: "names" }) => tvaScreenSpec({
+      tickerEntries: tickers, combinedBasketDef: subject.kind === "basket" ? subject.def : null, range: { datePreset: c.period, rollingEnd: false },
+      state: { runMode: modeOf(subject.kind), resampleMode: tvaResample(c.frequency), frequency: c.frequency, dateRange: createDateRangeFromPreset(c.period), pairTickerA: "", pairTickerB: "" },
       variant: null, screen: tvaScreenOfSettings(s), targetReturn: TVA_DEFAULTS.targetReturn, firingFilter: c.firingFilter, firingBars: c.firingBars,
     }),
     asked: (s) => ({ signal: s.signal, length: s.length, smoothing: s.smoothing, multiplier: s.multiplier, ...(s.signal === "threshold_cross" ? { threshold: s.threshold } : {}) }),
-    notOffered: "pairs, a combined basket and another input series: the page itself runs those",
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log): the page itself runs that",
   },
   {
     key: "harsi", kind: "harsi-signal",

@@ -332,6 +332,11 @@ With `viz:write`:
       now cuts the ratio by `pairInRange`, as ROC and Oscillators do. Under a year of days in the range is skipped
       as a name is (Z-Score's Evaluate keeps its own floor of fifty days, on the days it reads). Combo already
       clipped a pair by its range.
+    - **TVA** (2026-12-28) takes pairs and the names as one basket on the four tools. A pair is the page's Pair
+      Combo row: the ratio with the first leg's volume, on daily bars (the load reads a pair so whatever bars are
+      picked), and the run hands the load the date axis as the page does. A basket is its Basket on "combined",
+      on daily, weekly or monthly bars. Its input is a price series, never a workbook metric, so there is no
+      `metric` setting.
     - **TVA: a pair follows the date range** (the page changed, 2026-12-28). TVA read a pair's ratio on every
       day both legs have while it loaded leg A's volume inside the date range only, so the bars before the range
       were read with no volume. Its Optimize load (`loadTvaWork`, which its Screen and nightly screen read too)
