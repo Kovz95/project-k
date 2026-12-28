@@ -1863,7 +1863,7 @@ test("research-pair-signals: the Signal Analyzer, Ratio Attribution and Premium 
 
 test("research-book-matrix: the saved Book against its scope, each long against each short, most hedged first, the legs", async () => {
   const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-book-matrix"];
-  const [BR, BM, DS, GS] = await Promise.all([import("@/lib/bookRun"), import("@/lib/bookMatrix"), import("@/lib/dataService"), import("@/lib/groupScope")]);
+  const [BR, BM, DS, GS, BC] = await Promise.all([import("@/lib/bookRun"), import("@/lib/bookMatrix"), import("@/lib/dataService"), import("@/lib/groupScope"), import("@/lib/bookCorr")]);
   const s6 = (v: number | null | undefined) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(6) : null);
   const pos = (t: string, w: number | null, at = "2026-06-01") => ({ t, w, note: "", at });
   const wbRows = await DS.getTickers();
@@ -1904,7 +1904,11 @@ test("research-book-matrix: the saved Book against its scope, each long against 
   assert.deepEqual(wk.whole_book.map((x: any) => [x.ticker, x.side]), [["UP1", "long"], ["UP2", "long"], ["DN1", "short"], ["MID", "short"]]);
   assert.deepEqual(wk.whole_book[0], { ticker: "UP1", side: "long", avg_vs_other_side: s6(Mw.avgOf("UP1", Mw.S)), avg_vs_same_side: s6(Mw.avgOf("UP1", Mw.L)), rho: { UP2: s6(Mw.rho("UP1", "UP2").rho), DN1: s6(Mw.rho("UP1", "DN1").rho), MID: s6(Mw.rho("UP1", "MID").rho) } });
   assert.equal(wk.matrix, undefined);
-  assert.ok(wk.legs.rolling.dates.length >= 18 && wk.legs.rolling.dates.at(-1) === rw.dateRange.to);
+  // The rolling line runs to the page's own last point: a weekly bar is dated by its Friday (lib/bookCorr
+  // toWeeklySeries), so from Monday to Thursday that is after the last price (the range's end).
+  const lastRoll = Mw.legs!.rolling.filter((p) => Number.isFinite(p.rho)).at(-1)!;
+  assert.ok(wk.legs.rolling.dates.length >= 18 && wk.legs.rolling.dates.at(-1) === BC.dayToIso(lastRoll.day));
+  assert.equal(lastRoll.day, BC.weekEndingDay(BC.isoToDay(rw.dateRange.to)), "the week of the last price");
   // A saved scope moves the pool: one subsector and a typed name off the workbook; and an unsized position means equal weights.
   const scope = { source: "workbook", filters: { subsector: ["Office"] }, nations: [], exchanges: [], manual: ["OFF1"], limit: null, start: "all" };
   BOOK = { ...BOOK, longs: [pos("UP1", 10), pos("UP2", null)], scope };
