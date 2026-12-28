@@ -479,12 +479,15 @@ const dailyGroupRun: ResearchRun = async (spec) => {
 // baskets, built here as the browser builds them), sorted as the page sorts (a metric sort on lib/wallData's latest
 // values).
 const wallOrder: ResearchRun = async (spec) => {
+  if (!spec.wall?.source?.kind) throw new Error("a wall is needed");
+  return { tickers: (await wallTickersFor(spec.wall)).tickers };
+};
+/** A wall's tiles as the Walls page resolves and orders them (lib/walls useWallTickers), with the baskets it read. */
+export async function wallTickersFor(wall: import("@/lib/walls").Wall): Promise<{ tickers: string[]; baskets: import("@/lib/useBaskets").Basket[] }> {
   const [W, DS, RO, EX, WD] = await Promise.all([
     import("@/lib/walls"), import("@/lib/dataService"), import("@/lib/reclassificationOverrides"), import("@/lib/excludedTickers"),
     import("@/lib/wallData"),
   ]);
-  const wall = spec.wall;
-  if (!wall?.source?.kind) throw new Error("a wall is needed");
   const rawMetas = (await DS.getTickersRaw()) as any[];
   await RO.whenOverridesHydrated();
   const overrides = RO.loadOverrides();
@@ -504,8 +507,8 @@ const wallOrder: ResearchRun = async (spec) => {
   }
   const raw = W.resolveWallTickers(wall, baskets, metas, W.wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
   const metric = W.wallSortMetricOf(wall);
-  return { tickers: W.orderedWallTickers(wall, raw, baskets, metric ? await WD.fetchLatestValues(metric) : undefined) };
-};
+  return { tickers: W.orderedWallTickers(wall, raw, baskets, metric ? await WD.fetchLatestValues(metric) : undefined), baskets };
+}
 
 // A wall's indicators set by the connector (set_wall_indicators), as the wall page's Indicators panel sets them: the
 // expressions become Charts indicators by Open in Charts' rule and go on by the hand-off's apply (as a saved chart's,

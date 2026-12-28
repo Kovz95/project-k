@@ -37,11 +37,34 @@ export const TEMPLATE_PAGES: Record<string, TemplatePage> = {
   stock: { title: "Stock Screener", key: "reit-viz:screener:presets", universe: true },
 };
 
+/** Pages whose template is the state their nightly screen reopens with (pageScreens PAGE_SCREENS, its `config`):
+ *  their "Alert me" and their Templates bar capture the same state. `keeps` is which names the bar keeps with it;
+ *  `format: "disloc"` is Correlation's own preset list (lib/dislocPresets), not a PagePresets bar. */
+export interface ScreenTemplatePage {
+  title: string;
+  key: string;
+  /** The page screen whose build gives the state. */
+  screen: string;
+  /** "names": the names asked for; "universe": only on the page's Universe scope (no names asked), its names. */
+  keeps: "names" | "universe";
+  format?: "disloc";
+}
+export const SCREEN_TEMPLATE_PAGES: Record<string, ScreenTemplatePage> = {
+  // pages/MTFSetups.tsx: <PagePresets storageKey="reit-viz:mtf-setups:presets" capture={serialize} … universe={() => (scope === "universe" ? universeTickers : null)} />
+  mtf: { title: "MTF Setups", key: "reit-viz:mtf-setups:presets", screen: "mtf_setups", keeps: "universe" },
+  // components/screener/PairsCointegrationScreener.tsx: capture as its "Alert me"'s getConfig, universe={() => tickerList}
+  pairscreener: { title: "Pair Screener", key: "reit-viz:pair-screener:presets", screen: "pair_screener", keeps: "names" },
+  // pages/Correlation.tsx savePreset: its "Alert me"'s state, the names the scan ran on
+  disloc: { title: "Correlation › Dislocations (scan presets)", key: "reit-viz:disloc-scan-presets", screen: "corr_dislocation", keeps: "names", format: "disloc" },
+};
+/** Every page whose templates the connector writes, by its key in save_page_template and delete_saved. */
+export const ALL_TEMPLATE_PAGES: Record<string, { title: string; key: string }> = { ...TEMPLATE_PAGES, ...SCREEN_TEMPLATE_PAGES };
+
 export const templatePrefPath = (key: string): string => `/api/prefs/${encodeURIComponent(key)}`;
 
 /** A page's templates as its bar loads them: a list, or none saved yet. Anything else is refused, as a write would
  *  replace it. */
-export async function storedTemplates(api: Api, need: (a: ApiAnswer, what: string) => any, T: TemplatePage): Promise<PagePreset[]> {
+export async function storedTemplates(api: Api, need: (a: ApiAnswer, what: string) => any, T: { title: string; key: string }): Promise<PagePreset[]> {
   const v = need(await api.get(templatePrefPath(T.key)), `the ${T.title}'s templates`)?.value;
   if (v == null) return [];
   if (!Array.isArray(v)) throw new Error(`the ${T.title}'s templates aren't a list: left as they are`);
