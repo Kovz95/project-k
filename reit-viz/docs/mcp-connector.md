@@ -346,6 +346,13 @@ With `viz:write`:
       picked), and the run hands the load the date axis as the page does. A basket is its Basket on "combined",
       on daily, weekly or monthly bars. Its input is a price series, never a workbook metric, so there is no
       `metric` setting.
+    - **TVA: a pair's first leg takes the price store's volume** (the page changed, 2026-12-28). For a pair the
+      page read the first leg's volume from the workbook alone, and the workbook carries no daily volume for
+      most names, so on production nearly every pair was skipped ("no leg A volume") and Evaluate answered a
+      record with no signal in it. A name already fell back to the alert price store's volume by date; a pair's
+      first leg now does the same (`fetchYahooVolumesByDate`, in the Optimize load and in Evaluate). The
+      workbook's volume still comes first. Where neither has any, the Optimize load skips the pair with its
+      reason as before, and Evaluate says so, as it does for a name.
     - **TVA: a pair follows the date range** (the page changed, 2026-12-28). TVA read a pair's ratio on every
       day both legs have while it loaded leg A's volume inside the date range only, so the bars before the range
       were read with no volume. Its Optimize load (`loadTvaWork`, which its Screen and nightly screen read too)

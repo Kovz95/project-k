@@ -84,7 +84,13 @@ export async function loadTvaWork(
       return { skip: "insufficient pair history" };
     }
     workDates = inRange.priceDates;
-    const volArr = workDates.map((d: string) => volMap.get(d) ?? 0);
+    let volArr = workDates.map((d: string) => volMap.get(d) ?? 0);
+    if (volArr.reduce((a: number, v: number) => a + v, 0) <= 0) {
+      // As a name's bars do below: the workbook carries no daily Volume series for most names, so the first leg's
+      // volume falls back to the alert price store's, by date. (Without it nearly every pair was skipped here.)
+      const ym = await fetchYahooVolumesByDate(legA);
+      volArr = workDates.map((d: string) => ym.get(d) ?? 0);
+    }
     if (volArr.reduce((a: number, v: number) => a + v, 0) <= 0) {
       return { skip: `no leg A volume (${legA})` };
     }
