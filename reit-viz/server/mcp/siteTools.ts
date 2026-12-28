@@ -88,7 +88,7 @@ import { inboxChannelEdit, inboxRouteEdit, type ChannelEdit, type RouteEdit } fr
 import { SCANNER_OPENS, scannerPresetOf } from "@/stock-alerts/lib/scanner-preset";
 import { presetsWithout } from "@/lib/pagePresetList";
 import type { SavedMtfSetup } from "@/stock-alerts/lib/mtf-setup-types";
-import { TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
+import { ALL_TEMPLATE_PAGES, storedTemplates, templateId, templatePrefPath } from "./pageTemplateKeys";
 import { MATRIX_LISTS_KEY, matrixListsWithout } from "@/lib/matrixLists";
 import { storedMatrixLists } from "./matrixLists";
 import type { SavedPreset, ScannerTimeframe } from "@/stock-alerts/lib/store/scanner";
@@ -4598,12 +4598,12 @@ export function siteWriteTools(k: Kit): void {
     // A Research page's Templates bar (components/PagePresets remove → lib/pagePresetList presetsWithout): the list
     // without it, written back to the page's pref. Its id is the page's key and the template's own.
     page_template: {
-      what: `a template on a Research page's Templates bar (${Object.values(TEMPLATE_PAGES).map((T) => T.title).join(", ")})`,
-      list: async () => (await Promise.all(Object.entries(TEMPLATE_PAGES).map(async ([page, T]) =>
+      what: `a template on a page's Templates bar, or a Correlation scan preset (${Object.values(ALL_TEMPLATE_PAGES).map((T) => T.title).join(", ")})`,
+      list: async () => (await Promise.all(Object.entries(ALL_TEMPLATE_PAGES).map(async ([page, T]) =>
         (await storedTemplates(api, need, T)).map((x) => ({ ...x, id: templateId(page, x.id), label: x.name, page: T.title }))))).flat(),
       del: async (id) => {
         const [page, ...own] = String(id).split(":");
-        const T = TEMPLATE_PAGES[page];
+        const T = ALL_TEMPLATE_PAGES[page];
         need(await api.post(templatePrefPath(T.key), { value: presetsWithout(await storedTemplates(api, need, T), own.join(":")) }), "deleting the template");
       },
       shown: (x) => {

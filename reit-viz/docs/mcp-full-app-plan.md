@@ -285,6 +285,13 @@ of A1 above, one pull request a page, after A4's judge builder.
    catalog loads the indicator code. A screen of the same name (exactly, the page's rule) is replaced only with
    `replace`; `delete_saved` takes `universal_screen`. The moved code was run against the old on two seeds (10,002
    checks each: the same; 15 of 16 changes caught, the last a name trimmed again, which both callers trim first).
+9. **Templates from a page's nightly screen** (2026-12-28): `save_page_template` takes three pages whose "Alert me"
+   and Templates bar keep the same state, built as their nightly screen builds it (`pageScreens.ts`, the page's own
+   code; nothing runs): MTF Setups' Templates bar (names kept only on its Universe scope, as its bar keeps them),
+   the Pair Screener's (the names with it) and Correlation's scan presets, the Dislocations panel's own list
+   (`lib/dislocPresets`, its save moved out of the page as it stood: 8,000 checks, 5 of 5 changes caught). They take
+   what `page_screen` takes for their screen (`SCREEN_TEMPLATE_PAGES` in `pageTemplateKeys.ts`); `delete_saved`'s
+   `page_template` lists and deletes them with the rest. A2 is done.
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -989,7 +996,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 258 covered, 0 partly, 14 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 261 covered, 0 partly, 11 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1133,7 +1140,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Predictive signals, ratio attribution, premium vs growth | ✅ `run_page`, `page_runs` |
 |  | Quick pairs, templates, Open in Charts | view only |
 | **Pair Screener** `/pair-screener` | Every pair of a group: stretch, correlation, cointegration, half-life | ✅ `pairs_screen` |
-|  | Save a pair screen preset | ☐ A2 |
+|  | Save a pair screen preset | ✅ `save_page_template`, `delete_saved` |
 |  | Its nightly screen (`pair-screener`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Correlation** `/correlation` | Correlation matrix of a group, clusters and HRP weights | ✅ `run_page`, `page_runs` |
 |  | Pairwise: rolling correlation, beta, lag, across timeframes | ✅ `run_page`, `page_runs` |
@@ -1143,7 +1150,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Save a matrix list (its series, by name), or update or delete one | ✅ `save_matrix_list`, `delete_saved` |
 |  | Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one | ✅ `save_pair_template`, `delete_saved` |
-|  | Save a scan preset | ☐ A2 |
+|  | Save a scan preset | ✅ `save_page_template`, `delete_saved` |
 | **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
 |  | Largest position and days to exit for a fund size; the same for a pair | ✅ `liquidity` |
 
@@ -1326,7 +1333,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ✅ `run_page`, `page_runs` |
 | **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
-|  | Save an MTF setup on its Templates bar | ☐ A2 |
+|  | Save an MTF setup on its Templates bar | ✅ `save_page_template`, `delete_saved` |
 |  | Bookmark a name | ✕ off: kept in the browser alone (localStorage), so nothing on the server can read or write it |
 | **Analogs** `/analogs` | Past stretches most like a name's now, ranked, and what followed | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`analogs`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
