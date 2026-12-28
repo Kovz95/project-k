@@ -2,7 +2,7 @@
 // page and the connector's edit_wall make them alike. Each answers the wall edited; the page saves it (lib/walls
 // upsertWall). A sort, layout or page-size change re-flows every page and so clears a manual arrangement (`slots`):
 // the card asks first when the wall has one (wallHasSlots).
-import type { Wall, WallSort, WallTileTemplate } from "@/lib/walls";
+import type { TileOverride, Wall, WallSort, WallTileTemplate } from "@/lib/walls";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
 
 /** Tiles a page: the wall's own, else every slot of its layout. */
@@ -45,3 +45,21 @@ export function wallPageSized(wall: Wall, typed: string): Wall {
   const n = Math.max(1, Math.min(cols * rows, parseInt(typed, 10) || size));
   return wallPatched(wall, { pageSize: n === cols * rows ? undefined : n, slots: undefined });
 }
+
+/** Set (or clear with null) a ticker's override; returns the new wall.
+ *  Fields left undefined in `override` are removed; an override with
+ *  nothing left is dropped. */
+export function setTileOverride(wall: Wall, ticker: string, override: TileOverride | null): Wall {
+  const tk = ticker.toUpperCase();
+  const next: Record<string, TileOverride> = { ...(wall.tileOverrides ?? {}) };
+  const clean = override ? { ...override } : null;
+  if (clean && clean.metrics && clean.metrics.length === 0) delete clean.metrics;
+  if (clean && clean.overlayClose == null) delete clean.overlayClose;
+  if (clean && !clean.indicators) delete clean.indicators;
+  if (clean && (!clean.view || Object.keys(clean.view).length === 0)) delete clean.view;
+  if (!clean || (!clean.metrics && clean.overlayClose == null && !clean.indicators && !clean.view)) delete next[tk]; else next[tk] = clean;
+  return { ...wall, tileOverrides: Object.keys(next).length ? next : undefined };
+}
+
+/** The card's tile overrides row: a ticker's tile plots its own series (its other own settings kept). */
+export const wallTileSeriesSet = (wall: Wall, ticker: string, metric: string): Wall => setTileOverride(wall, ticker, { ...(wall.tileOverrides?.[ticker] ?? {}), metrics: [metric] });

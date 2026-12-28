@@ -23,7 +23,7 @@ import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
 import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 import { useDataRev } from "@/lib/dataRefresh";
-import { wallPageSize } from "@/lib/wallCardEdits";
+import { setTileOverride, wallPageSize } from "@/lib/wallCardEdits";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -131,21 +131,6 @@ export function effectiveTileTemplate(wall: Wall, ticker: string): {
   };
 }
 
-/** Set (or clear with null) a ticker's override; returns the new wall.
- *  Fields left undefined in `override` are removed; an override with
- *  nothing left is dropped. */
-export function setTileOverride(wall: Wall, ticker: string, override: TileOverride | null): Wall {
-  const tk = ticker.toUpperCase();
-  const next: Record<string, TileOverride> = { ...(wall.tileOverrides ?? {}) };
-  const clean = override ? { ...override } : null;
-  if (clean && clean.metrics && clean.metrics.length === 0) delete clean.metrics;
-  if (clean && clean.overlayClose == null) delete clean.overlayClose;
-  if (clean && !clean.indicators) delete clean.indicators;
-  if (clean && (!clean.view || Object.keys(clean.view).length === 0)) delete clean.view;
-  if (!clean || (!clean.metrics && clean.overlayClose == null && !clean.indicators && !clean.view)) delete next[tk]; else next[tk] = clean;
-  return { ...wall, tileOverrides: Object.keys(next).length ? next : undefined };
-}
-
 /** Do any tiles carry their own indicators or view toggles (i.e. differ
  *  from the wall default)? Used before switching Sync on. */
 export function wallTilesDiffer(wall: Wall): boolean {
@@ -213,8 +198,8 @@ export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
 // connector's save_wall builds a wall with too.
 export { WALLS_PREF_KEY, DEFAULT_WALL_METRIC, newWallId, seedWalls } from "@/lib/wallDefs";
 
-// Tiles a page, with the card's other edits, lives in lib/wallCardEdits (no React).
-export { wallPageSize };
+// Tiles a page and a tile's own settings, with the card's other edits, live in lib/wallCardEdits (no React).
+export { wallPageSize, setTileOverride };
 
 /** Resolve the wall's ticker list from its source (unsorted). `metas` = getTickers()
  *  (the FULL list) — so a "universe" source must drop the workbook exclusions

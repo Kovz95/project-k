@@ -118,11 +118,12 @@ What a person would otherwise click together, left saved for them to open.
   Book's pairs wall is made (no names of its own, the legs in order), or of a basket's members, live, as the Walls
   page's "pairs of a basket" source; each tile plots A's series over B's. Up to 40 names (780 pairs). **A wall's settings** (2026-12-28): `edit_wall` changes
   what its card on the Walls page holds (its name, the tiles' series, + close, axis sync, crosshair, layout, tiles a
-  page, sort and a metric sort's own series) through the card's own edits, moved out of the card as they stood
-  (`lib/wallCardEdits`; the grids into `lib/gridLayouts`, which GridLayoutPicker re-exports). A layout, tiles a page or
+  page, sort, a metric sort's own series, and a tile's own series as the card's tile overrides row sets it) through
+  the card's own edits, moved out of the card as they stood (`lib/wallCardEdits`, with `setTileOverride` and
+  `wallPageSize` from `lib/walls`; the grids into `lib/gridLayouts`, which GridLayoutPicker re-exports). A layout, tiles a page or
   sort re-flows every page and so clears an arrangement made by hand, which the card asks about first: the tool
-  refuses until `clear_arrangement` is given. A wall's tiles (arranged by hand, overridden, given indicators) and a
-  group wall are still the page's.
+  refuses until `clear_arrangement` is given. A wall's tiles arranged by hand or given indicators, a tile's own
+  settings cleared (the row's ×, which drops its indicators too) and a group wall are still the page's.
 - **A pair's chart** (2026-12-27): `save_chart` takes a pair as `A/B`, Charts' pair target, read by the page's own
   rule (`parsePairTicker`, moved out of `Dashboard` into `lib/pairSymbol.ts` as it stood; run against the old on two
   seeds, 20,004 strings each: the same; 6 of 9 changes caught, the other 3 unobservable). Its price pane is the legs'
@@ -1232,8 +1233,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list or a basket and save it to open, or delete one | ✅ `save_wall`, `delete_saved` |
 |  | A pairs wall: every A/B pair of a set of names, or of a basket's members | ✅ `save_wall` |
-|  | A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort | ✅ `edit_wall` |
-|  | A wall's tiles arranged by hand or overridden, or given indicators; a group wall | ☐ A1 |
+|  | A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort, a tile's own series | ✅ `edit_wall` |
+|  | A wall's tiles arranged by hand or given indicators, a tile's own settings cleared; a group wall | ☐ A1 |
 |  | Scan a wall's names for a condition | ☐ B4 |
 |  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Arrange windows, sync tiles, pick a bar | view only |

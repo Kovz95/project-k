@@ -3828,6 +3828,26 @@ test("the tools that change something: only with the box ticked, each as the sit
     assert.deepEqual([renamed.changed, renamed.arrangement_cleared, stored()[0].slots, renamed.now.arranged_by_hand], [true, undefined, arranged.slots, true]);
     const resorted = (await run("edit_wall", { wall: "w-a", sort: "ticker", clear_arrangement: true })).data;
     assert.deepEqual([resorted.arrangement_cleared, stored()[0].slots, stored()[0].sort, resorted.was.arranged_by_hand, resorted.now.arranged_by_hand], [true, undefined, { by: "ticker", dir: "asc" }, true, false]);
+    // A tile's own series, as the card's tile overrides row sets it (its other own settings kept).
+    put({ ...office, tileOverrides: { BBB: { overlayClose: true } } }, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "CCC", metric: "P/FFO FY2" }] })).error!, /tile_series: CCC is no tile of this wall$/);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "aaa", metric: "FFO FY9" }] })).error!, /tile_series AAA: no workbook name has a series called "FFO FY9"/);
+    const own = (await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "aaa", metric: "Dividend Yield" }, { ticker: "BBB", metric: "P/FFO FY2" }] })).data;
+    assert.deepEqual(stored()[0].tileOverrides, { AAA: { metrics: ["Dividend Yield"] }, BBB: { overlayClose: true, metrics: ["P/FFO FY2"] } });
+    assert.deepEqual([own.changed, own.was.tiles_own_series, own.now.tiles_own_series], [true, undefined, { AAA: "Dividend Yield", BBB: "P/FFO FY2" }]);
+    assert.equal((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA", metric: "Dividend Yield" }] })).data.changed, false, "a tile's series as it is");
+    // On a pairs wall a tile is A/B, and a pair taken off the wall is none.
+    put({ ...office, source: { kind: "pairs", legs: ["AAA", "BBB", "CCC"], excluded: ["AAA/CCC"] } }, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA", metric: "P/FFO FY2" }] })).error!, /AAA is no tile of this wall \(a pairs wall's tiles are A\/B\)/);
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA/CCC", metric: "P/FFO FY2" }] })).error!, /AAA\/CCC is no tile of this wall/);
+    await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "bbb/ccc", metric: "P/FFO FY2" }] });
+    assert.deepEqual(stored()[0].tileOverrides, { "BBB/CCC": { metrics: ["P/FFO FY2"] } });
+    // A basket's wall: the basket's members.
+    put({ ...office, source: { kind: "basket", id: "b1" } }, towers);
+    const b1 = (site.baskets as { id: string; tickers: string[] }[]).find((x) => x.id === "b1")!;
+    assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "ZZZ", metric: "P/FFO FY2" }] })).error!, /ZZZ is no tile of this wall/);
+    await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: b1.tickers[0], metric: "P/FFO FY2" }] });
+    assert.deepEqual(Object.keys(stored()[0].tileOverrides), [b1.tickers[0].toUpperCase()]);
     // No walls stored yet: the page's seed, as the page lists it, is what is edited and saved.
     site.prefs.delete(wallsKey);
     const seeded = (await run("edit_wall", { wall: "coverage", layout: "2x2" })).data;
@@ -3847,6 +3867,7 @@ test("the tools that change something: only with the box ticked, each as the sit
       "onChange={(m) => patchTemplate({ metrics: [m] })}",
       "onChange={(e) => patchTemplate({ overlayClose: e.target.checked })}",
       "onChange={(e) => patchTemplate({ sync: e.target.checked })}",
+      "upsertWall(wallTileSeriesSet(wall, addTk, addMetric));",
     ]) assert.ok(page.replace(/\r\n/g, "\n").includes(line), line);
     const sortMenu = page.slice(page.indexOf("data-testid={`wall-sort-${wall.id}`}"), page.indexOf("</select>", page.indexOf("data-testid={`wall-sort-${wall.id}`}")));
     assert.deepEqual([...sortMenu.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]), [...WALL_SORTS]);

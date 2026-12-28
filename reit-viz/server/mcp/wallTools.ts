@@ -3,7 +3,7 @@
 // upsertWall call), so it is on the Walls page and opens at its overview. delete_saved's `wall` deletes one.
 import { z } from "zod";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
-import { wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched } from "@/lib/wallCardEdits";
+import { wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
 import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import type { Wall } from "@/lib/walls";
 import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
@@ -105,6 +105,8 @@ export const wallSettings = (w: Wall): Record<string, unknown> => ({
   name: w.name, series: w.template?.metrics?.[0] ?? DEFAULT_WALL_METRIC, overlay_close: !!w.template?.overlayClose, sync_axis: w.template?.sync !== false,
   crosshair: w.template?.crosshair ?? "window", layout: w.layout, per_page: wallPageSize(w), sort: wallSortValue(w),
   ...(w.sort?.by === "metric" ? { sort_metric: w.sort.metric ?? "the tile's" } : {}), arranged_by_hand: wallHasSlots(w),
+  ...(Object.values(w.tileOverrides ?? {}).some((o) => o.metrics?.length)
+    ? { tiles_own_series: Object.fromEntries(Object.entries(w.tileOverrides ?? {}).filter(([, o]) => o.metrics?.length).map(([t, o]) => [t, o.metrics!.join(" + ")])) } : {}),
 });
 
 /** edit_wall: a wall's card on the Walls page, each control's edit (lib/wallCardEdits) in the card's order, saved as the
@@ -114,15 +116,16 @@ export function editWallTool(k: Kit): void {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   tool("edit_wall", {
     title: "Change a chart wall",
-    description: "Change a wall's settings on Chart Walls, as its card on the Walls page does: `name`; the series each tile plots (`metric`: a stored series by its exact name, list_metrics has them, or close); `overlay_close` (+ close); `sync_axis`; `crosshair` (window, all, off); `layout`; `per_page` (tiles a page, up to the layout's slots); `sort` (source order, ticker A→Z, or the metric low or high first) and `sort_metric` (a metric sort's own series; empty = the tile's). A layout, tiles a page or sort re-flows every page, so on a wall arranged by hand (Arrange) it clears that arrangement, which the card asks about first: refused unless `clear_arrangement` is true. A setting given as it is changes nothing. `wall` is its id or exact name (delete_saved, kind wall, lists them). Its names and its tiles' own edits stay. It answers the settings before and after.",
+    description: "Change a wall's settings on Chart Walls, as its card on the Walls page does: `name`; the series each tile plots (`metric`: a stored series by its exact name, list_metrics has them, or close); `overlay_close` (+ close); `sync_axis`; `crosshair` (window, all, off); `layout`; `per_page` (tiles a page, up to the layout's slots); `sort` (source order, ticker A→Z, or the metric low or high first) and `sort_metric` (a metric sort's own series; empty = the tile's); `tile_series` (one tile's own series, as the card's tile overrides row sets it; on a pairs wall a tile is A/B). A layout, tiles a page or sort re-flows every page, so on a wall arranged by hand (Arrange) it clears that arrangement, which the card asks about first: refused unless `clear_arrangement` is true. A setting given as it is changes nothing. `wall` is its id or exact name (delete_saved, kind wall, lists them). Its names and its tiles' own edits stay. It answers the settings before and after.",
     inputSchema: {
       wall: z.string().min(1).max(120), name: z.string().min(1).max(80).optional(), metric: z.string().min(1).max(80).optional(),
       overlay_close: z.boolean().optional(), sync_axis: z.boolean().optional(), crosshair: z.enum(["window", "all", "off"]).optional(),
       layout: z.enum(WALL_LAYOUTS).optional(), per_page: z.number().int().min(1).max(16).optional(), sort: z.enum(WALL_SORTS).optional(),
       sort_metric: z.string().max(80).optional(), clear_arrangement: z.boolean().default(false),
+      tile_series: z.array(z.object({ ticker: z.string().min(1).max(40), metric: z.string().min(1).max(80) }).strict()).min(1).max(50).optional(),
     },
     annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false, title: "Change a chart wall" },
-  }, (async (a: { wall: string; name?: string; metric?: string; overlay_close?: boolean; sync_axis?: boolean; crosshair?: "window" | "all" | "off"; layout?: GridLayout; per_page?: number; sort?: (typeof WALL_SORTS)[number]; sort_metric?: string; clear_arrangement: boolean }) => {
+  }, (async (a: { wall: string; name?: string; metric?: string; overlay_close?: boolean; sync_axis?: boolean; crosshair?: "window" | "all" | "off"; layout?: GridLayout; per_page?: number; sort?: (typeof WALL_SORTS)[number]; sort_metric?: string; clear_arrangement: boolean; tile_series?: { ticker: string; metric: string }[] }) => {
     const walls = await storedWalls(api, need);
     const byId = walls.find((w) => w.id === a.wall.trim());
     const named = byId ? [byId] : walls.filter((w) => same(w.name, a.wall));
@@ -162,6 +165,25 @@ export function editWallTool(k: Kit): void {
       const m = a.sort_metric.trim();
       if (m) await series(m, "sort_metric");
       if ((m || undefined) !== w.sort.metric) w = wallSortMetricSet(w, m);
+    }
+    if (a.tile_series) {
+      // The row offers the wall's own tiles: a list's names, a basket's members, a pairs wall's A/B pairs, the
+      // workbook's names on a universe wall. A group wall's members are the page's to resolve.
+      const src = w.source;
+      const baskets = src.kind === "basket" || (src.kind === "pairs" && src.basketId)
+        ? ((need(await api.get("/api/baskets"), "the baskets")?.baskets ?? []) as { id: string; tickers: string[] }[]) : [];
+      const legsOf = () => (src.kind === "pairs" ? (src.basketId ? (baskets.find((b) => b.id === src.basketId)?.tickers ?? []) : src.legs) : []);
+      const tiles: Set<string> | null = src.kind === "list" ? new Set(src.tickers.map((t) => t.toUpperCase()))
+        : src.kind === "basket" ? new Set((baskets.find((b) => b.id === src.id)?.tickers ?? []).map((t) => t.toUpperCase()))
+        : src.kind === "pairs" ? new Set(pairKeysFromLegs(legsOf()).filter((k) => !(src.excluded ?? []).map((x) => x.toUpperCase()).includes(k)))
+        : src.kind === "universe" ? new Set((await workbook(api)).map((n) => String(n.ticker).toUpperCase())) : null;
+      for (const t of a.tile_series) {
+        const tk = t.ticker.trim().toUpperCase(), m = t.metric.trim();
+        if (tiles && !tiles.has(tk)) throw new Error(`tile_series: ${tk} is no tile of this wall${src.kind === "pairs" ? " (a pairs wall's tiles are A/B)" : ""}`);
+        await series(m, `tile_series ${tk}`);
+        if (w.tileOverrides?.[tk]?.metrics?.length === 1 && w.tileOverrides[tk].metrics![0] === m) continue;
+        w = wallTileSeriesSet(w, tk, m);
+      }
     }
     if (w === was) return { changed: false, id: was.id, settings: wallSettings(was), note: "every setting given is the wall's already: nothing written" };
     const cleared = wallHasSlots(was) && !wallHasSlots(w);

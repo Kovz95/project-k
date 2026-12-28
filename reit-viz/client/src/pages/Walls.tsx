@@ -24,7 +24,7 @@ import {
   useWalls, useWallTickers, upsertWall, deleteWall, duplicateWall, newWallId, wallPageSize,
   wallPageTickers, swapSlots, setTileOverride, summarizeIndicators, DEFAULT_WALL_METRIC, type Wall, type WallSource,
 } from "@/lib/walls";
-import { wallHasSlots, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched } from "@/lib/wallCardEdits";
+import { wallHasSlots, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
 import { GroupScopeControl } from "@/components/GroupScopeControl";
 import { useGroupScope } from "@/lib/useGroupScope";
 import type { ScopeRow } from "@/lib/groupScope";
@@ -189,7 +189,7 @@ function TileOverridesRow({ wall, tickers }: { wall: Wall; tickers: string[] }) 
   const [addMetric, setAddMetric] = useState("");
   const add = () => {
     if (!addTk || !addMetric) return;
-    upsertWall(setTileOverride(wall, addTk, { ...(wall.tileOverrides?.[addTk] ?? {}), metrics: [addMetric] }));
+    upsertWall(wallTileSeriesSet(wall, addTk, addMetric));
     setAddTk(""); setAddMetric("");
   };
   return (
