@@ -312,7 +312,15 @@ With `viz:write`:
   - `now` is the page's: its reading on the name's best configuration, with the rate of change over that
     configuration's period (and its slow period on a fast/slow run), in percent.
   - The ROC page's minimum hold opens at 1 bar, MA Cross's at 0: each run takes its own page's.
-  - Not in it: the hourly frequency and the Grid Search.
+  - Hourly bars came with B5 (below).
+  - **The Grid Search** (2026-12-28, B5): `signal: grid` runs the page's Grid Search button in place of one signal
+    type: every signal type at once over `grid_size`'s configurations (the page's Grid size menu: quick 16,
+    standard 150, deep 374, exhaustive 2,881), on the same names, pairs, basket, metric and bars Optimize takes. Its
+    per-name run moved out of the page as it stood (`lib/rocEngine.ts` runRocGridItem, which the page calls with its
+    pool of workers; the sizes are `lib/rocDefaults.ts` rocGridConfigs) and runs in the worker as
+    `research-roc-grid` (an entry's `kindOf`). Each configuration the page keeps (the 50 best with a signal) answers
+    the Long and Short sides its grid table shows: signals, score, reached the target at 1M, 3M and 6M, the 3M average
+    return and profit factor, and the date of each side's last signal. `grid_size` without `signal: grid` is refused.
   - **A metric, projected bars, pairs and a basket** (2026-12-28, B5): on Optimize, Screen, the saved screen and
     Evaluate, by the shared pieces RSI Regime uses (`server/mcp/researchInput.ts`, `researchSubject.ts`,
     `evaluateScope`). The page's own code already ran all four (`runRocItem`, `loadRocWork`, `rocEvaluateRun`): the
@@ -382,6 +390,32 @@ With `viz:write`:
       does), Evaluate as `inputMetric`, and the Screen saves it as each page's "Alert me" does: in the settings'
       Input Series, and Momentum's beside them as `metric`. A saved screen reopens the page on it. A pair or a
       basket runs on the price, so a metric with one is refused. No page code changed.
+    - **Hourly bars on Oscillators, ROC, Slow Stochastic and HARSI** (2026-12-28): research_optimize and
+      research_evaluate take `frequency: hourly`, the pages' own Frequency button. The page's own load reads a name's
+      60-minute bars from the price store (`lib/hourlyBars`: adjusted by each session's dividend factor, labelled
+      `YYYY-MM-DD HH:MM` in New York time, a name under 700 bars skipped) and its sweep counts a horizon at 7 bars a
+      session (`barsPerDay`, which the worker adds where the page's handler does: Slow Stochastic and HARSI; ROC's
+      run and Oscillators' settings carry their own). The answer says so (`hourly`). As on the pages: single names
+      on the price (a pair, a basket or a metric is refused, `hourlyRefusal` in `server/mcp/researchInput.ts`), and
+      ROC's relative basis is refused there (the page offers it on hourly bars but runs them absolute: the peers'
+      median is daily). The Screen and the saved screen take none: no nightly screen runs hourly bars, and each
+      page's Alert me refuses an hourly run. A page whose tools take none says which do. Z-Score and Momentum have
+      no hourly bars (the coverage list had said they did); RSI Regime (H and D/H) and MA Slope have them (below).
+      An hourly run takes at most 60 names, as these pages' do (`HOURLY_MAX_NAMES`, checked before a bar is loaded):
+      start_job's 400 are refused there (`hourlyCapRefusal`). MA Slope's runs have no cap (`hourlyAnyNames`).
+    - **RSI Regime's hourly bars, H and D/H** (2026-12-28): research_optimize takes `frequency: hourly` (the RSI on
+      hourly bars) and `daily_on_hourly` (the daily RSI, on the whole daily history, read on each hourly bar from the
+      session's last bar on), which the page's own run (`runRsiRegimeItem`) reads as it does. Its hourly load
+      (`lib/hourlyRsiData`) labels a bar by its session day and takes no date range: the answer says both (`hourly`,
+      and `period` "none: …"), and a period asked with them is refused. Its Evaluate has no hourly run (on H or D/H the
+      page's Evaluate reads the daily RSI on daily bars), so research_evaluate refuses them, saying so; the Screen takes
+      neither. The same single names on the price as the other four.
+    - **MA Slope's hourly bars** (2026-12-28): its four tools take `frequency: hourly`, which the page's own loader
+      reads (`lib/maSlopeData`, for its Scan, Deep Dive and nightly screen alike): the closes as they come, each dated
+      by its session day, a name under 250 bars skipped with the page's reason, and the horizons in its hours (1D, 2D,
+      1W, 2W, 1M; 1M is 130 bars). Its Alert me takes hourly bars, so the Screen and the saved screen do too: the
+      first hourly screen. Every other page's Screen refuses hourly bars and names MA Slope's. Single names on the
+      price. No worker or page code changed.
     - **Finished weeks and months on the projected bars** (the page changed, 2026-12-28). The page's own week
       resampler kept the week (month) still forming, so a cross made mid-week sat on the newest bar, moved a bar
       forward each day and could vanish, and a nightly screen saved on those bars posted it again each night (its

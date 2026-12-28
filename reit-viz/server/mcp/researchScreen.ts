@@ -65,7 +65,7 @@ import {
 } from "@/lib/attributionScreenDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
+import { HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 
 type Row = Record<string, any>;
@@ -74,7 +74,8 @@ type Meta = { ticker: string; name: string } & Record<string, unknown>;
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
 /** The bars a call can ask for: the optimizers' three, and the quarters one page reads (a page says which it offers). */
 const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
-export const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly", ...PROJECTED] as const;
+// Hourly bars only where the page's Alert me takes them (MA Slope): readAsk refuses them elsewhere.
+export const ASK_FREQUENCIES = [...FREQUENCIES, "quarterly", ...PROJECTED, HOURLY] as const;
 /** The date ranges a screen can read (lib/forwardReturns createDateRangeFromPreset reads the same words). */
 const PERIODS = MA_CROSS_PRESETS;
 
@@ -106,6 +107,8 @@ export interface ScreenPage {
   /** The page's own defaults for what every screen is asked. */
   defaults: { frequency: string; datePreset: string; firingBars: number };
   frequencies?: readonly string[];
+  /** What hourly bars are on this page, where it takes them (`frequencies`). */
+  hourlyNote?: string;
   /** The configuration: a strict object, each default the page's. */
   settings: z.ZodObject<z.ZodRawShape>;
   /** A line for every setting. */
@@ -221,7 +224,7 @@ export const slopeScanSettings = (s: Row) => ({
   freshBars: s.fresh_bars as number, minEvents: s.min_events as number, holdoutPct: s.holdout_pct as number,
 });
 export const slopeHorizonBars = (frequency: string, horizon: string): number => {
-  const hs = SLOPE_HORIZONS[frequency as "daily" | "weekly" | "monthly"];
+  const hs = SLOPE_HORIZONS[frequency as "daily" | "weekly" | "monthly" | "hourly"];
   const at = hs.find((h) => h.label === String(horizon).toUpperCase());
   if (!at) throw new Error(`maslope's settings: horizon: no "${horizon}" on ${frequency} bars (${hs.map((h) => h.label).join(", ")})`);
   return at.bars;
@@ -378,7 +381,7 @@ export const SCREENS: ScreenPage[] = [
       });
     },
     asked: (s) => ({ rsi_period: s.rsi_period, oversold: s.oversold, overbought: s.overbought, signal: s.signal, ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars, H and D/H (no nightly screen runs them, so the page's Alert me refuses them: research_optimize takes them), a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "oscillators", kind: "oscillators-signal",
@@ -437,7 +440,7 @@ export const SCREENS: ScreenPage[] = [
     asked: (s) => (s.family === "ewo"
       ? { family: "ewo", ewo_fast: s.ewo_fast, ewo_slow: s.ewo_slow, ewo_threshold_pct: s.ewo_threshold_pct, ...metricAsked(s) }
       : { family: "stoch", k_period: s.k_period, smooth_k: s.smooth_k, smooth_d: s.smooth_d, oversold: s.oversold, overbought: s.overbought, stoch_signals: s.stoch_signals, ...(s.close_only ? { close_only: true } : {}), ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "slowstoch", kind: "slow-stoch-signal",
@@ -488,7 +491,7 @@ export const SCREENS: ScreenPage[] = [
       });
     },
     asked: (s) => ({ signal: s.signal, k_length: s.k_length, smooth_k: s.smooth_k, smooth_d: s.smooth_d, overbought: s.overbought, oversold: s.oversold, ...(s.close_only ? { close_only: true } : {}), min_hold_bars: s.min_hold_bars, ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "roc", kind: "roc-signal",
@@ -543,7 +546,7 @@ export const SCREENS: ScreenPage[] = [
       ...(s.signal === "threshold_cross" || s.signal === "threshold_reversion" ? { threshold_pct: s.threshold_pct } : {}),
       ...(s.signal === "slope_curvature" ? { slope_lookback: s.slope_lookback } : {}), min_hold_bars: s.min_hold_bars, ...metricAsked(s),
     }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "tva", kind: "tva-signal",
@@ -635,7 +638,7 @@ export const SCREENS: ScreenPage[] = [
       });
     },
     asked: (s) => ({ signal: s.signal, ...Object.fromEntries(HARSI_READS[s.signal].map((key) => [key, s[key]])), ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, another price series (the open, a high) as the input, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket, another price series (the open, a high) as the input, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
   },
   {
     key: "momentum", kind: "momentum-signal",
@@ -681,7 +684,7 @@ export const SCREENS: ScreenPage[] = [
       mode: s.mode, ...(s.mode === "revision" ? { rev_metric: s.rev_metric, rev_lookback_days: s.rev_lookback_days } : { lookback_days: s.lookback_days }),
       threshold_pct: s.threshold_pct, signal_side: s.signal_side, ...metricAsked(s),
     }),
-    notOffered: "hourly bars, and a percentile crossing read against its side (a row's Screen on the page): the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
+    notOffered: "a percentile crossing read against its side (a row's Screen on the page): the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "z", kind: "zscore-signal",
@@ -721,7 +724,7 @@ export const SCREENS: ScreenPage[] = [
       firingMode: c.firingFilter, firingN: c.firingBars,
     }),
     asked: (s) => ({ metric: s.metric, transform: s.transform, window: s.window, level: s.level, signal: s.signal, signal_side: s.signal_side, ...(s.transform === "fracdiff" ? { frac_diff_d: s.frac_diff_d } : {}) }),
-    notOffered: "hourly bars: the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
+    notOffered: "Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "combo", kind: "combo-signal",
@@ -1297,7 +1300,7 @@ export const SCREENS: ScreenPage[] = [
       // lib/maCrossDefaults maSignalDetailText words every signal's figures as prices, as the page's table does.
       s.signal === "indicator_cross" && s.indicator !== "price" ? "a row's detail gives the indicator and its average with a $, as the page's table writes them: they are the indicator's values, not prices" : null,
     ].filter(Boolean).join("; ") || undefined,
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "gapfill", kind: "gap-fill",
@@ -1383,6 +1386,9 @@ export const SCREENS: ScreenPage[] = [
     }),
     what: "MA Slope's Scan on one configuration: a turn in the slope of one moving average (`ma_type`, `length`), read as the page's detection settings read it. A name is listed when its newest turn came within `fresh_bars` bars: a turn up is the long side, a turn down the short. Each row carries what followed that kind of turn on the name's own past (the edge at `horizon`).",
     defaults: { frequency: MA_SLOPE_DEFAULTS.freq, datePreset: "", firingBars: 0 },
+    // The page's Frequency buttons: hourly bars too, which its Alert me saves and its nightly screen runs.
+    frequencies: ["daily", "weekly", "monthly", HOURLY],
+    hourlyNote: MA_SLOPE_HOURLY_NOTE,
     noPeriod: "the page has no date range: it reads every bar the name has",
     settings: z.object({
       ma_type: z.enum(MA_TYPES).default(MA_SLOPE_SCAN_DEFAULTS.fixedType as "EMA"),
@@ -1406,7 +1412,7 @@ export const SCREENS: ScreenPage[] = [
       ma_type: `the average's type (${MA_TYPES.join(", ")})`,
       length: "the average's length in bars",
       fresh_bars: "a turn within this many bars is fresh",
-      horizon: "the horizon the turn's past outcomes are read at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly",
+      horizon: "the horizon the turn's past outcomes are read at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly; 1D, 2D, 1W, 2W or 1M on hourly",
       min_events: "the fewest past turns with an outcome the configuration needs on a side for its edge to be given",
       holdout_pct: "the share of the bars, from the end, kept out of the edge to check it on: 0 (off), 20, 30 or 40",
       slope_lookback: "bars the slope is measured over",
@@ -1421,7 +1427,7 @@ export const SCREENS: ScreenPage[] = [
       trend_filter: "off, counter (only up-turns while the long average falls and down-turns while it rises) or with (the opposite)",
     },
     classified: false,
-    refuse: (s) => (SLOPE_HORIZONS.daily.concat(SLOPE_HORIZONS.monthly).some((h) => h.label === String(s.horizon).toUpperCase()) ? undefined : `horizon: no "${s.horizon}" (1W, 2W, 1M, 2M, 3M, 6M, or 1Y on monthly bars)`),
+    refuse: (s) => (SLOPE_HORIZONS.daily.concat(SLOPE_HORIZONS.monthly, SLOPE_HORIZONS.hourly).some((h) => h.label === String(s.horizon).toUpperCase()) ? undefined : `horizon: no "${s.horizon}" (1W, 2W, 1M, 2M, 3M, 6M; 1Y on monthly bars; 1D or 2D on hourly)`),
     label: (s, c) => maSlopeScreenLabel(slopeScanSettings(s), c.frequency),
     noFired: "its window is the scan's own: settings.fresh_bars",
     says: true,
@@ -1437,7 +1443,7 @@ export const SCREENS: ScreenPage[] = [
       ...(s.threshold_mode === "tstat" ? { t_crit: s.t_crit } : { threshold_k: s.threshold_k }),
       confirm_bars: s.confirm_bars, min_bars_between: s.min_bars_between, curvature: s.curvature, trend_filter: s.trend_filter,
     }),
-    notOffered: "each name's best of a grid (the Scan's Auto), a basket followed live, hourly bars, pairs, a metric in place of the price and the as-of replay: the page itself runs those",
+    notOffered: "each name's best of a grid (the Scan's Auto), a basket followed live, pairs, a metric in place of the price and the as-of replay: the page itself runs those",
   },
   {
     key: "scanner", kind: "signal-scanner",
@@ -1675,6 +1681,8 @@ export function screenKit(k: Kit) {
     const no = p.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
     const offered: readonly string[] = p.frequencies ?? FREQUENCIES;
+    // Hourly bars are a screen only where the page's Alert me saves them.
+    if (a.frequency === HOURLY && !offered.includes(HOURLY)) throw new Error(`${a.page}'s Screen takes no hourly bars: hourly screens run on ${SCREENS.filter((x) => x.frequencies?.includes(HOURLY)).map((x) => x.key).join(", ")}, whose Alert me takes them`);
     // The projected bars are a page's own run: taken where its entry lists them.
     if (a.frequency && !offered.includes(a.frequency) && (PROJECTED as readonly string[]).includes(a.frequency)) throw new Error(`${a.page} doesn't take ${a.frequency} here: ${offered.join(", ")} (the projected bars run on ${SCREENS.filter((x) => x.frequencies?.includes(a.frequency!)).map((x) => x.key).join(", ")})`);
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
@@ -1711,7 +1719,7 @@ export function screenKit(k: Kit) {
       ...(p.noFired ? {} : { fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}) }),
     };
     const caution = p.caution?.(s);
-    return { asked, configuration: p.label(s, c, subjectCount(subject, names)), ...subjectNote(subject), ...(caution ? { caution } : {}) };
+    return { asked, configuration: p.label(s, c, subjectCount(subject, names)), ...subjectNote(subject), ...(c.frequency === HOURLY ? { hourly: p.hourlyNote ?? HOURLY_NOTE } : {}), ...(caution ? { caution } : {}) };
   };
 
   /** A page that reads a library: the run that builds it first, joined to the settings. Answers the run while it is

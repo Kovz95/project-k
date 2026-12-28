@@ -6,7 +6,7 @@
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { finishRuleForDates, formingCount, type FinishRule } from "@shared/formingPeriod";
 import { getBasketOhlc } from "@/lib/basketOhlc";
-import { type GridCombo, type CategoryResult, type RocSweepPayload, type RocSweepResult } from "@/lib/rocSweep";
+import { type GridCombo, type CategoryResult, type RocConfig, type RocGridSweepPayload, type RocSweepPayload, type RocSweepResult } from "@/lib/rocSweep";
 import { SIGNAL_META } from "@/lib/rocSignalDetect";
 import { getGroupMedianByIndex } from "@/lib/dataService";
 import { filterByDateRange, fetchInputSeries, pairInRange } from "@/lib/optimizerInputSeries";
@@ -305,6 +305,36 @@ export interface RocOptimizeSettings {
 }
 
 /** One name's optimizer row, or null where the page skips it (too little history, no prices, a failed load). */
+/** One name's Grid Search (moved from pages/ROCOptimizer.tsx runGridSearch's runItem as it stood): its working series
+ *  (loadRocWork), then the grid sweep of `gridConfigs` through `sweep` (the page's pool of workers, or lib/rocSweep
+ *  runRocGridSweep in a thread). null = skipped, as the page skips it. `workingDates` is what a screen's firing reads
+ *  (rocScreenFiring). */
+export async function runRocGridItem(
+  ticker: any,
+  s: RocRunSettings & { hourlyRun: boolean; returnMode: string; bandMin: number; bandMax: number; targetReturn: number; minHold: number },
+  ctx: { dates: string[]; combinedBasket: any },
+  gridConfigs: RocConfig[],
+  sweep: (payload: RocGridSweepPayload) => Promise<GridCombo[] | null | undefined>,
+): Promise<{ ticker: string; name: string; topCombos: GridCombo[]; workingDates: string[] } | null> {
+  const { mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency, returnBasis, peerLevel, hourlyRun, returnMode, bandMin, bandMax, targetReturn, minHold } = s;
+  const w = await loadRocWork(ticker, {
+    mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel,
+  }, ctx);
+  if (!w) return null;
+  const { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase, effectiveFreq } = w;
+
+  const payload: RocGridSweepPayload = {
+    workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase,
+    effectiveFreq, frequency: frequency as string, gridConfigs,
+    returnMode, bandMin, bandMax, targetReturn, minHold,
+    ...(w.priceCloses ? { priceCloses: w.priceCloses } : {}), // outcomes on price (M5)
+    ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
+  };
+  const top50 = (await sweep(payload)) ?? [];
+
+  return { ticker: ticker.ticker, name: ticker.name, topCombos: top50, workingDates };
+}
+
 export async function runRocItem(
   ticker: any,
   s: RocOptimizeSettings,
