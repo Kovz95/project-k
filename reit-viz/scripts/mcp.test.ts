@@ -1669,7 +1669,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
     "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
     "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
-    "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
+    "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "scan_view_link", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
     "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
