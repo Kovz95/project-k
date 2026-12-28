@@ -437,7 +437,7 @@ export const SCREENS: ScreenPage[] = [
     asked: (s) => (s.family === "ewo"
       ? { family: "ewo", ewo_fast: s.ewo_fast, ewo_slow: s.ewo_slow, ewo_threshold_pct: s.ewo_threshold_pct, ...metricAsked(s) }
       : { family: "stoch", k_period: s.k_period, smooth_k: s.smooth_k, smooth_d: s.smooth_d, oversold: s.oversold, overbought: s.overbought, stoch_signals: s.stoch_signals, ...(s.close_only ? { close_only: true } : {}), ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "slowstoch", kind: "slow-stoch-signal",
@@ -488,7 +488,7 @@ export const SCREENS: ScreenPage[] = [
       });
     },
     asked: (s) => ({ signal: s.signal, k_length: s.k_length, smooth_k: s.smooth_k, smooth_d: s.smooth_d, overbought: s.overbought, oversold: s.oversold, ...(s.close_only ? { close_only: true } : {}), min_hold_bars: s.min_hold_bars, ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "roc", kind: "roc-signal",
@@ -543,7 +543,7 @@ export const SCREENS: ScreenPage[] = [
       ...(s.signal === "threshold_cross" || s.signal === "threshold_reversion" ? { threshold_pct: s.threshold_pct } : {}),
       ...(s.signal === "slope_curvature" ? { slope_lookback: s.slope_lookback } : {}), min_hold_bars: s.min_hold_bars, ...metricAsked(s),
     }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "tva", kind: "tva-signal",
@@ -635,7 +635,7 @@ export const SCREENS: ScreenPage[] = [
       });
     },
     asked: (s) => ({ signal: s.signal, ...Object.fromEntries(HARSI_READS[s.signal].map((key) => [key, s[key]])), ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, another price series (the open, a high) as the input, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
+    notOffered: "hourly bars (no nightly screen runs them, so the page's Alert me refuses them: research_optimize and research_evaluate take them), a weighted or rebalanced basket, another price series (the open, a high) as the input, and the page's unsmoothed RSI and Stochastic fit: the page itself runs those",
   },
   {
     key: "momentum", kind: "momentum-signal",
@@ -681,7 +681,7 @@ export const SCREENS: ScreenPage[] = [
       mode: s.mode, ...(s.mode === "revision" ? { rev_metric: s.rev_metric, rev_lookback_days: s.rev_lookback_days } : { lookback_days: s.lookback_days }),
       threshold_pct: s.threshold_pct, signal_side: s.signal_side, ...metricAsked(s),
     }),
-    notOffered: "hourly bars, and a percentile crossing read against its side (a row's Screen on the page): the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
+    notOffered: "a percentile crossing read against its side (a row's Screen on the page): the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "z", kind: "zscore-signal",
@@ -721,7 +721,7 @@ export const SCREENS: ScreenPage[] = [
       firingMode: c.firingFilter, firingN: c.firingBars,
     }),
     asked: (s) => ({ metric: s.metric, transform: s.transform, window: s.window, level: s.level, signal: s.signal, signal_side: s.signal_side, ...(s.transform === "fracdiff" ? { frac_diff_d: s.frac_diff_d } : {}) }),
-    notOffered: "hourly bars: the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
+    notOffered: "Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "combo", kind: "combo-signal",
@@ -1297,7 +1297,7 @@ export const SCREENS: ScreenPage[] = [
       // lib/maCrossDefaults maSignalDetailText words every signal's figures as prices, as the page's table does.
       s.signal === "indicator_cross" && s.indicator !== "price" ? "a row's detail gives the indicator and its average with a $, as the page's table writes them: they are the indicator's values, not prices" : null,
     ].filter(Boolean).join("; ") || undefined,
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "gapfill", kind: "gap-fill",

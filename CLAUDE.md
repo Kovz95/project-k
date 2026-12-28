@@ -664,7 +664,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     that page's settings). A page joins with one entry in `OPTIMIZE`: its worker kind, its settings as a strict
     object whose defaults are the page's defaults module, its spec builder and its row. A page with no date range
     or no target says so (`noPeriod`, `noTarget`) and the tool refuses them for it, as it does a frequency the page
-    doesn't offer (`frequencies`). An entry can add what a run says of itself as a whole (`summary`: a scan's pairs,
+    doesn't offer (`frequencies`). Hourly bars are `hourly` in that list (an Evaluate entry's `hourly: true`): a single
+    name on the price (`hourlyRefusal`, `server/mcp/researchInput.ts`), never a Screen (no nightly screen runs them).
+    An entry can add what a run says of itself as a whole (`summary`: a scan's pairs,
     PCA's group). No tool a page. A setting only some of a page's signals read is refused with a signal that
     doesn't (MA Cross's seven signals, B5: `MA_SIGNAL_TYPES` and the rest in `maCrossDefaults.ts`; a combo leg is
     written as the page labels one, `maLegOf`). What MA Cross's four tools share (the settings its signals read,

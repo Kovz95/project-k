@@ -382,6 +382,17 @@ With `viz:write`:
       does), Evaluate as `inputMetric`, and the Screen saves it as each page's "Alert me" does: in the settings'
       Input Series, and Momentum's beside them as `metric`. A saved screen reopens the page on it. A pair or a
       basket runs on the price, so a metric with one is refused. No page code changed.
+    - **Hourly bars on Oscillators, ROC, Slow Stochastic and HARSI** (2026-12-28): research_optimize and
+      research_evaluate take `frequency: hourly`, the pages' own Frequency button. The page's own load reads a name's
+      60-minute bars from the price store (`lib/hourlyBars`: adjusted by each session's dividend factor, labelled
+      `YYYY-MM-DD HH:MM` in New York time, a name under 700 bars skipped) and its sweep counts a horizon at 7 bars a
+      session (`barsPerDay`, which the worker adds where the page's handler does: Slow Stochastic and HARSI; ROC's
+      run and Oscillators' settings carry their own). The answer says so (`hourly`). As on the pages: single names
+      on the price (a pair, a basket or a metric is refused, `hourlyRefusal` in `server/mcp/researchInput.ts`), and
+      ROC's relative basis is refused there (the page offers it on hourly bars but runs them absolute: the peers'
+      median is daily). The Screen and the saved screen take none: no nightly screen runs hourly bars, and each
+      page's Alert me refuses an hourly run. A page whose tools take none says which do. Z-Score and Momentum have
+      no hourly bars (the coverage list had said they did); RSI Regime (H and D/H) and MA Slope have them, still to do.
     - **Finished weeks and months on the projected bars** (the page changed, 2026-12-28). The page's own week
       resampler kept the week (month) still forming, so a cross made mid-week sat on the newest bar, moved a bar
       forward each day and could vanish, and a nightly screen saved on those bars posted it again each night (its

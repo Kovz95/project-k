@@ -43,6 +43,24 @@ const basketIndex = (tickers: string[]) => {
 };
 /** Each basket the site was asked for: its definition and the date range. */
 const basketAsks: { basket: Record<string, unknown>; dateRange?: { start: string | null; end: string | null } }[] = [];
+/** A name's 60-minute bars as GET /api/intraday/:ticker answers them (server/intradayPrices.ts, from the price store):
+ *  seven a session from 14:30 UTC, each with its session day, around that day's close. AAA and BBB have the last 300
+ *  sessions (2,100 bars), NEW the last 80 (560: under the pages' 700, so skipped). */
+const intraday: Record<string, { timestamps: number[]; opens: number[]; highs: number[]; lows: number[]; closes: number[]; volumes: number[]; days: string[] }> = {};
+for (const [t, sessions] of [["AAA", 300], ["BBB", 300], ["NEW", 80]] as const) {
+  const days = axis.slice(-sessions), daily = series[t].slice(-sessions), out = { timestamps: [] as number[], opens: [] as number[], highs: [] as number[], lows: [] as number[], closes: [] as number[], volumes: [] as number[], days: [] as string[] };
+  let prev = daily[0];
+  days.forEach((day, i) => {
+    for (let j = 0; j < 7; j++) {
+      const k = i * 7 + j, close = daily[i] * (1 + 0.012 * Math.sin(k / 3.3 + t.length) + 0.006 * Math.sin(k / 1.7));
+      out.timestamps.push(Date.UTC(+day.slice(0, 4), +day.slice(5, 7) - 1, +day.slice(8, 10), 14, 30) / 1000 + j * 3600);
+      out.opens.push(prev); out.highs.push(Math.max(prev, close) * 1.002); out.lows.push(Math.min(prev, close) * 0.998); out.closes.push(close);
+      out.volumes.push(1e5 + 4e4 * Math.sin(k / 2)); out.days.push(day);
+      prev = close;
+    }
+  });
+  intraday[t] = out;
+}
 g.fetch = async (u: any, init?: { body?: unknown }) => {
   const url = new URL(String(u), `${BASE}/`);
   const p = url.pathname;
@@ -87,6 +105,8 @@ g.fetch = async (u: any, init?: { body?: unknown }) => {
   // The macro catalog's series (lib/macroStatic fetchMacroSeries), filled by the test that reads them.
   if (p === "/api/macro/catalog") return json(Object.values(macroSeries).map((x) => x.meta));
   if (p === "/api/macro/series") return json(Object.fromEntries(String(url.searchParams.get("ids")).split(",").filter((id) => macroSeries[id]).map((id) => [id, macroSeries[id]])));
+  const hourlyOf = /^\/api\/intraday\/([A-Z0-9]+)$/.exec(p)?.[1];
+  if (hourlyOf && url.searchParams.get("interval") === "60m") return intraday[hourlyOf] ? json(intraday[hourlyOf]) : json({ error: "no hourly prices: FMP has none" }, 404);
   return json({ error: "not stubbed" }, 404);
 };
 const macroSeries: Record<string, { data: { time: string; value: number }[]; meta: Record<string, unknown> }> = {};
@@ -7442,4 +7462,79 @@ test("Combo and Momentum on a metric: the worker's Optimize and Evaluate hand th
   assert.ok(mey.signals > 0, `momentum evaluate on a metric: ${mey.signals} signals`);
   assert.deepEqual([mey.signals, mey.first, mey.last, mey.bars], [mdirect.result.signalCount, mdirect.result.firstSignalDate, mdirect.result.lastSignalDate, mdirect.priceContext.dates.length], "momentum evaluate: the page's handler on the metric");
   assert.notDeepEqual([mey.signals, mey.first, mey.last], [mep.signals, mep.first, mep.last], "momentum evaluate: the reading is the metric's");
+});
+
+// ── Hourly bars (B5): Oscillators, ROC, Slow Stochastic and HARSI on the store's 60-minute bars ──
+import { HOURLY_BARS_PER_DAY, hourlyLabelOf } from "@/lib/hourlyBars";
+import { oscFetchTickerData as OSC_PAGE_FETCH } from "@/lib/oscillatorsEvaluate";
+import { runStochSweep as OSC_STOCH_SWEEP } from "@/lib/oscillatorsRun";
+import { runRocItem as ROC_PAGE_ITEM } from "@/lib/rocEngine";
+import { runRocSweep as ROC_PAGE_SWEEP } from "@/lib/rocSweep";
+import { loadSlowStochSeries as SS_PAGE_LOAD } from "@/lib/slowStochEngine";
+import { runStochOptimizer as SS_PAGE_SWEEP } from "@/lib/slowStochSweep";
+import { loadHarsiItemData as HARSI_PAGE_LOAD } from "@/lib/harsiEngine";
+import { runHarsiSweep as HARSI_PAGE_SWEEP } from "@/lib/harsiSweep";
+import { defaultInputSelection as PRICE_INPUT } from "@/lib/optimizerInputDefaults";
+import { priceVariantOf as PRICE_VARIANT } from "@/lib/priceVariant";
+
+test("hourly bars on Oscillators, ROC, Slow Stochastic and HARSI: the worker's Optimize and Evaluate read the page's own hourly load and count a horizon at 7 bars a session", async () => {
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+  const c = { frequency: "hourly", period: "10y", target_return_pct: 5 } as never, dateRange = createDateRangeFromPreset("10y");
+  const list = [{ ticker: "AAA", name: "AAA" }, { ticker: "NEW", name: "NEW" }, { ticker: "GONE", name: "GONE" }];
+  const h = intraday.AAA, first = hourlyLabelOf(h.timestamps[0]), last = hourlyLabelOf(h.timestamps.at(-1)!);
+  assert.deepEqual([h.closes.length, first.length, last.slice(0, 10)], [2100, 16, axis.at(-1)], "the fake site's hourly bars: 300 sessions of 7, labelled by New York time");
+  const specOf = (key: string, settings: Record<string, unknown> = {}) => { const o = OPT.find((x) => x.key === key)!; return plain(o.spec(c, o.settings.parse(settings) as never, { kind: "names" })); };
+  const optimize = async (kind: string, spec: any) => (await (RESEARCH[kind] as (x: any) => Promise<any>)({ ...spec, list, datePreset: "10y", top: 50 })).rows as any[];
+  const topScores = (xs: number[]) => xs.filter((v) => Number.isFinite(v)).sort((a, b) => b - a).slice(0, 10).map((v) => +v.toFixed(9));
+  const hourlyRow = (rows: any[], what: string) => {
+    assert.deepEqual(rows.map((r) => [r.ticker, !!r.none]), [["AAA", false], ["NEW", true], ["GONE", true]], `${what}: under 700 hourly bars, or none, is skipped`);
+    assert.deepEqual([rows[0].bars, rows[0].from, rows[0].to], [2100, first, last], `${what}: every hourly bar in the range, by its New York label`);
+    return rows[0];
+  };
+
+  // ── Oscillators, the Stochastic: the page's fetchTickerData on hourlyRun, and its sweep with `hourly` on.
+  const oSpec = specOf("oscillators");
+  assert.equal(oSpec.settings.hourly, true, "the page's hourlyRun");
+  const oRow = hourlyRow(await optimize("research-oscillators", oSpec), "oscillators");
+  const oData = (await OSC_PAGE_FETCH("AAA", axis, { hourlyRun: true, pairTickerA: "", pairTickerB: "", dateRange, runMetric: null }))!;
+  const oPage = OSC_STOCH_SWEEP(oData, oSpec.settings, STOCH_GRID)!, oDaily = OSC_STOCH_SWEEP(oData, { ...oSpec.settings, hourly: false }, STOCH_GRID)!;
+  assert.deepEqual([oRow.now.config, oRow.now.signal, topScores(oRow.configs.map((x: any) => x.score))], [oPage.bestCfg.configLabel, oPage.currentSignal, topScores(oPage.configs.map((x: any) => x.bestScore))], "oscillators: the page's own sweep");
+  assert.notDeepEqual(topScores(oPage.configs.map((x: any) => x.bestScore)), topScores(oDaily.configs.map((x: any) => x.bestScore)), "oscillators: the horizons are counted in hours");
+
+  // ── ROC: the page's runRocItem on hourlyRun (its own load, and the sweep's bars a session).
+  const rSpec = specOf("roc");
+  assert.deepEqual([rSpec.settings.hourlyRun, rSpec.settings.timeframeMode], [true, "daily"]);
+  const rRow = hourlyRow(await optimize("research-roc", rSpec), "roc");
+  const rPage = (await ROC_PAGE_ITEM({ ticker: "AAA", name: "AAA" }, { ...rSpec.settings, dateRange, inputSelection: PRICE_INPUT } as any, { dates: axis, combinedBasket: null, sweep: async (p) => ROC_PAGE_SWEEP(p) }))!;
+  assert.deepEqual([rRow.bestScore, rRow.bestCategory, rRow.now.signal, topScores(rRow.configs.map((x: any) => x.score))], [rPage.bestScore, rPage.bestCategory, rPage.currentSignal, topScores(rPage.configs.map((x: any) => x.bestScore))], "roc: the page's own run");
+
+  // ── Slow Stochastic: the page's load on the hourly frequency, and its options' bars a session.
+  const sSpec = specOf("slowstoch", { grid: "quick" });
+  const sRow = hourlyRow(await optimize("research-slow-stoch", sSpec), "slowstoch");
+  const sSeries = (await SS_PAGE_LOAD({ ticker: "AAA", name: "AAA" }, { ...sSpec.settings, dateRange, variant: PRICE_VARIANT(PRICE_INPUT) }, { globalDates: axis, basketObj: null }))!;
+  const sOpts = { ...sSpec.opts, grid: SLOW_GRIDS.quick };
+  const [sPage, sDaily] = [await SS_PAGE_SWEEP("AAA", "AAA", sSeries.closes, sSeries.highs, sSeries.lows, { ...sOpts, barsPerDay: HOURLY_BARS_PER_DAY }), await SS_PAGE_SWEEP("AAA", "AAA", sSeries.closes, sSeries.highs, sSeries.lows, sOpts)];
+  assert.deepEqual([sRow.bestScore, sRow.now.config, topScores(sRow.configs.map((x: any) => x.score))], [sPage!.bestScore, sPage!.bestConfigLabel, topScores(sPage!.configs.map((x: any) => x.bestScore))], "slowstoch: the page's own sweep, 7 bars a session");
+  assert.notDeepEqual(topScores(sPage!.configs.map((x: any) => x.bestScore)), topScores(sDaily!.configs.map((x: any) => x.bestScore)), "slowstoch: the horizons are counted in hours");
+
+  // ── HARSI: the page's load on the hourly frequency, and its optimizerParams' bars a session.
+  const hSpec = specOf("harsi", { grid: "quick" });
+  const hRow = hourlyRow(await optimize("research-harsi", hSpec), "harsi");
+  const hData = (await HARSI_PAGE_LOAD({ ticker: "AAA" }, { ...hSpec.settings, dateRange, variant: PRICE_VARIANT(PRICE_INPUT) }, { dates: axis, combinedBasket: null }))!;
+  const hRun = (params: any) => HARSI_PAGE_SWEEP({ type: "run", ticker: "AAA", name: "AAA", closes: hData.closes, highs: hData.highs, lows: hData.lows, params, frequency: "hourly", timeframe: hSpec.settings.resampleMode } as any)!;
+  const [hPage, hDaily] = [hRun({ ...hSpec.params, grid: HARSI_GRIDS.quick, barsPerDay: HOURLY_BARS_PER_DAY }), hRun({ ...hSpec.params, grid: HARSI_GRIDS.quick })];
+  assert.deepEqual([hRow.now.signal, topScores(hRow.configs.map((x: any) => x.score))], [hPage.currentSignal, topScores(hPage.configs.map((x: any) => x.bestScore))], "harsi: the page's own sweep, 7 bars a session");
+  assert.notDeepEqual(topScores(hPage.configs.map((x: any) => x.bestScore)), topScores(hDaily.configs.map((x: any) => x.bestScore)), "harsi: the horizons are counted in hours");
+
+  // ── Evaluate: each page's handler on hourlyRun reads the same bars, one configuration's record.
+  for (const key of ["slowstoch", "oscillators", "roc", "harsi"]) {
+    const e = EVALUATE.find((x) => x.key === key)!, sc = SCREENS.find((x) => x.key === key)!;
+    const settings = plain(e.settings({ frequency: "hourly", period: "10y", side: "long", targetPct: 5, minHold: e.defaults.minHold } as never, sc.settings.parse({}) as never));
+    assert.equal(settings.hourlyRun, true, `${key} evaluate: the page's hourlyRun`);
+    const rows = (await (RESEARCH[e.kind] as (x: any) => Promise<any>)({ list: list.slice(0, 2), datePreset: "10y", settings })).rows as any[];
+    assert.deepEqual(rows.map((r) => [r.ticker, !!r.none]), [["AAA", false], ["NEW", true]], `${key} evaluate: under 700 hourly bars is skipped`);
+    assert.deepEqual([rows[0].bars, rows[0].from, rows[0].to], [2100, first, last], `${key} evaluate: the hourly bars`);
+    const daily = (await (RESEARCH[e.kind] as (x: any) => Promise<any>)({ list: list.slice(0, 1), datePreset: "10y", settings: { ...settings, hourlyRun: false } })).rows[0];
+    assert.ok(daily.bars > 2500 && /^\d{4}-\d{2}-\d{2}$/.test(daily.from), `${key} evaluate: without it, the daily bars (${daily.bars})`);
+  }
 });

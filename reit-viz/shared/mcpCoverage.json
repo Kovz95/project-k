@@ -250,7 +250,8 @@
     {"research": "maslope"},
     {"nightly": "ma-slope"},
     {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
-    {"what": "Shootout between configurations", "is": "todo", "step": "B5"}
+    {"what": "Shootout between configurations", "is": "todo", "step": "B5"},
+    {"what": "Hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Trend Template", "at": ["/trend-template"], "does": [
     {"research": "trendtemplate"},
@@ -259,19 +260,20 @@
   { "group": "Research", "page": "RSI Regime", "at": ["/rsi-regime"], "does": [
     {"research": "rsi"},
     {"nightly": "rsi-regime-signal"},
-    {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
+    {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "Hourly bars, and the daily RSI carried onto hourly bars (D/H)", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Oscillators", "at": ["/oscillators"], "does": [
     {"research": "oscillators"},
     {"nightly": "oscillators-signal"},
     {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D) and pairs, on Optimize, Screen, the saved screen and Evaluate; the names as one basket on the first three (the page's Evaluate has none)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "Hourly bars", "is": "todo", "step": "B5"}
+    {"what": "Hourly bars (a single name's 60-minute bars from the price store, on the price) on Optimize and Evaluate; the Screen and the saved screen take none, as no nightly screen runs them (the page's Alert me refuses an hourly run)", "is": "tool", "tools": ["research_optimize", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Slow Stochastic", "at": ["/slow-stoch-optimizer"], "does": [
     {"research": "slowstoch"},
     {"nightly": "slow-stoch-signal"},
     {"what": "A metric as the input series, pairs and the names as one basket (the last two on daily bars, as the page offers them), on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "Hourly bars", "is": "todo", "step": "B5"}
+    {"what": "Hourly bars (a single name's 60-minute bars from the price store, on the price) on Optimize and Evaluate; the Screen and the saved screen take none, as no nightly screen runs them (the page's Alert me refuses an hourly run)", "is": "tool", "tools": ["research_optimize", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "HARSI", "at": ["/harsi-optimizer"], "does": [
     {"research": "harsi"},
@@ -279,7 +281,7 @@
     {"nightly": "harsi-deciles"},
     {"what": "The pullback setup on a name or a pair", "is": "tool", "tools": ["harsi_setup"]},
     {"what": "A metric as the input series, pairs and the names as one basket (the last two on daily bars, as the page offers them), on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "Hourly bars", "is": "todo", "step": "B5"}
+    {"what": "Hourly bars (a single name's 60-minute bars from the price store, on the price) on Optimize and Evaluate; the Screen and the saved screen take none, as no nightly screen runs them (the page's Alert me refuses an hourly run)", "is": "tool", "tools": ["research_optimize", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "TVA", "at": ["/tva-optimizer"], "does": [
     {"research": "tva"},
@@ -291,7 +293,8 @@
     {"research": "roc"},
     {"nightly": "roc-signal"},
     {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "The Grid Search and hourly bars", "is": "todo", "step": "B5"}
+    {"what": "Hourly bars (a single name's 60-minute bars from the price store, on the price) on Optimize and Evaluate; the Screen and the saved screen take none, as no nightly screen runs them (the page's Alert me refuses an hourly run)", "is": "tool", "tools": ["research_optimize", "research_evaluate"]},
+    {"what": "The Grid Search", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Reversion Scanner", "at": ["/scanner"], "does": [
     {"research": "scanner"},
@@ -301,15 +304,13 @@
   { "group": "Research", "page": "Z-Score", "at": ["/z-optimizer"], "does": [
     {"research": "z"},
     {"nightly": "zscore-signal"},
-    {"what": "The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "Hourly bars", "is": "todo", "step": "B5"}
+    {"what": "The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Momentum", "at": ["/momentum"], "does": [
     {"research": "momentum"},
     {"nightly": "momentum-signal"},
     {"what": "The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "A metric as the input series (the momentum read on the metric, what followed on the price) on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "Hourly bars", "is": "todo", "step": "B5"}
+    {"what": "A metric as the input series (the momentum read on the metric, what followed on the price) on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Combo", "at": ["/combo-optimizer"], "does": [
     {"research": "combo"},
