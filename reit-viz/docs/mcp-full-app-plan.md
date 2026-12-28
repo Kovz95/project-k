@@ -484,8 +484,10 @@ Oscillators read a pair the same way and was changed before its widening (its pr
 finished periods). Slow Stochastic and HARSI take a metric, pairs and a basket on their four tools (2026-12-28):
 their pair branches already cut the ratio by the date range, and the pages offer a pair and the combined basket
 daily bars alone (they load the basket's daily bars and resample nothing), so the tools refuse another frequency
-for either (`optimizerSubjects({ basketDaily: true })`). The other optimizer pages' pair branches are still to be
-read as each is widened.
+for either (`optimizerSubjects({ basketDaily: true })`). Z-Score and Momentum read a pair on every day both legs
+have, in their Optimize run and their Evaluate, and were changed the same day (`pairInRange`, the one rule); Combo
+already clips a pair by its range. TVA's, Dual MA's and Range's pair branches are still to be read as each is
+widened.
 
 Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
 of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):

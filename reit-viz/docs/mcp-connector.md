@@ -327,6 +327,11 @@ With `viz:write`:
       day, and a range with under a year of days is skipped as a name is). The tools take a `period` with pairs
       on ROC as elsewhere. The rule that refused one (`noPeriod` on a subject, `optimizerSubjects({ pairsAllDays })`)
       stays for a page found doing the same, with no page under it; `mcp.test.ts` holds it directly.
+    - **Z-Score and Momentum: a pair follows the date range** (the pages changed, 2026-12-28). Both read a pair
+      on every day both legs have, in the Optimize run (`runZscoreItem`, `runMomentumItem`) and in Evaluate. Each
+      now cuts the ratio by `pairInRange`, as ROC and Oscillators do. Under a year of days in the range is skipped
+      as a name is (Z-Score's Evaluate keeps its own floor of fifty days, on the days it reads). Combo already
+      clipped a pair by its range.
     - **Slow Stochastic and HARSI** (2026-12-28) take a metric, pairs and the names as one basket on the four
       tools. Both pages already cut a pair's ratio by the date range. They offer a pair and the combined basket
       daily bars alone (the basket's daily bars are loaded and nothing is resampled), so another frequency is
