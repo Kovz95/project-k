@@ -672,11 +672,13 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     relative to its earlier value (the earlier value's sign kept, so it is right under nought), an indicator
     average's by its plain change (it crosses nought), in the turns as in the line for "now". A workbook metric as the input series is a page's `metric` setting (signals on
     the metric, what followed on the price); the projected bars (`weekly_on_daily`, `monthly_on_daily`) are taken
-    by a page whose entry lists them in `frequencies` (MA Cross, RSI Regime and ROC so far). Pairs and the names as one basket are
+    by a page whose entry lists them in `frequencies` (MA Cross, RSI Regime, ROC and Oscillators so far). Pairs and the names as one basket are
     arguments of the four tools themselves (`pairs: ["A/B"]`, or `as_basket` with names), read once in
     `server/mcp/researchSubject.ts`; a page takes them where its entry says so (`subjects`, MA Cross, RSI
-    Regime and ROC so far: the page's Pair Combo rows on daily bars, and its Basket on "combined", the site's own
-    equal-weighted index), and a saved screen reopens the page in that mode (`scopePreset`). A page that applies
+    Regime, ROC and Oscillators so far: the page's Pair Combo rows on daily bars, and its Basket on "combined", the
+    site's own equal-weighted index; Oscillators' Evaluate takes pairs alone, as the page's has no combined basket,
+    and its pair rows are spelled the page's way where the page spells them, `oscPairRows`), and a saved screen
+    reopens the page in that mode (`scopePreset`). A page that applies
     no date range to a pair says so in its rule (`noPeriod`, `optimizerSubjects({ pairsAllDays })`): a period is
     refused with pairs there and the answer says there is none. No page known does now: ROC and Oscillators read a
     pair on every day both legs have until their pages were changed (`pairInRange` in

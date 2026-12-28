@@ -6022,3 +6022,202 @@ test("Oscillators on a pair: the ratio inside the date range in its fetch, its S
     ewoFast: D.ewoFast, ewoSlow: D.ewoSlow, ewoThreshPct: D.ewoThreshPct, evalSide: "long", targetReturn: 0.05, minHold: 0 });
   assert.ok(short && "note" in short, "under a year of days: the page's own note");
 });
+
+// ── Oscillators widened (the plan's B5): a metric as the input, the projected bars, pairs and the names as one basket ──
+test("Oscillators on a metric, on projected bars, on pairs and on the names as one basket: the Stochastic of that series, each crossing counted again", async () => {
+  const e = EVALUATE.find((x) => x.key === "oscillators")!, sc = SCREENS.find((x) => x.key === "oscillators")!, op = OPT.find((x) => x.key === "oscillators")!;
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+  const priceOf = (t: string) => series[t].slice(from), metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from);
+  const ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1", names: Subject = { kind: "names" };
+  // The bars a series is read on: a name and a basket with the test site's high and low (1% either side), a metric and
+  // a ratio as their own high and low.
+  type Bars = { h: number[]; l: number[]; c: number[] };
+  const withRange = (c: number[]): Bars => ({ h: c.map((v) => v * 1.01), l: c.map((v) => v * 0.99), c }), flat = (c: number[]): Bars => ({ h: c, l: c, c });
+  type Cfg = { k: number; sk: number; sd: number; os: number; ob: number };
+  const cfgOf = (s: Record<string, any>): Cfg => ({ k: s.k_period, sk: s.smooth_k, sd: s.smooth_d, os: s.oversold, ob: s.overbought });
+  // %K crossing up out of oversold (a buy) or down out of overbought (a sell), from `start` on.
+  const crossed = (line: (number | null)[], cfg: Cfg, start: number) => {
+    const out: { at: number; dir: number }[] = [];
+    for (let i = Math.max(1, start); i < line.length; i++) {
+      const [cur, prev] = [line[i], line[i - 1]];
+      if (cur == null || prev == null) continue;
+      if (prev <= cfg.os && cur > cfg.os) out.push({ at: i, dir: 1 }); else if (prev >= cfg.ob && cur < cfg.ob) out.push({ at: i, dir: -1 });
+    }
+    return out;
+  };
+  const dailyK = (b: Bars, cfg: Cfg) => stochSeries(b.h, b.l, b.c, cfg.k, cfg.sd, cfg.sk).k;
+  // Projected bars: the Stochastic on each finished week's last bar (its high, low and close), carried onto the days
+  // from that bar on. A week counts once no weekday is left in it.
+  const weekOf = (d: string) => Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7);
+  const weeklyK = (b: Bars, cfg: Cfg, ds: string[] = dates) => {
+    const ends: number[] = [];
+    for (let i = 0; i < ds.length; i++) if (i === ds.length - 1 || weekOf(ds[i + 1]) !== weekOf(ds[i])) ends.push(i);
+    const newest = ds.at(-1)!, today = new Date().toISOString().slice(0, 10);
+    if (weekOf(today) === weekOf(newest) && new Date(`${newest}T00:00:00Z`).getUTCDay() !== 5) ends.pop();
+    const wk = stochSeries(ends.map((i) => b.h[i]), ends.map((i) => b.l[i]), ends.map((i) => b.c[i]), cfg.k, cfg.sd, cfg.sk).k, out: (number | null)[] = b.c.map(() => null);
+    let j = -1;
+    for (let a = 0; a < b.c.length; a++) { while (j + 1 < ends.length && ends[j + 1] <= a) j++; if (j >= 0) out[a] = wk[j]; }
+    return out;
+  };
+  const lengths = (cfg: Cfg) => cfg.k + cfg.sk + cfg.sd, carried = (cfg: Cfg) => Math.max(lengths(cfg) * 5, 21) + 126;
+
+  // ── Evaluate: a signal after the three lengths and 5 bars; on the projected bars, the lengths in weeks and half a year.
+  const evalRun = async (subject: Subject, ask: Record<string, any>, settings: Record<string, unknown>) => {
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const list = subjectMetas(subject) ?? ["AAA", "BBB", "T1"].map((ticker) => ({ ticker, name: ticker }));
+    const data = await RESEARCH[e.kind]({ list, datePreset: c.period, settings: e.settings(c, s) }) as { rows: any[] };
+    return { c, s: s as Record<string, any>, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const sideOf = (xs: { at: number; dir: number }[], side: string) => xs.filter((x) => x.dir === (side === "long" ? 1 : -1)).map((x) => x.at);
+  let counted = 0;
+  for (const [ask, settings] of [[{}, {}], [{ side: "short", minHold: 10 }, { k_period: 5, smooth_k: 1, smooth_d: 3, oversold: 25, overbought: 75 }], [{ targetPct: 3 }, { k_period: 21 }]] as [Record<string, any>, Record<string, any>][]) {
+    const what = JSON.stringify([ask, settings]);
+    // A metric: %K of the metric (its own high and low), and the price's return after each signal.
+    const m = await evalRun(names, ask, { ...settings, metric: "P/FFO LTM" }), cfg = cfgOf(m.s);
+    for (const t of ["AAA", "BBB", "T1"]) {
+      holdRecord(m.row(t), recountRecord(priceOf(t), dates, sideOf(crossed(dailyK(flat(metricOf(t)), cfg), cfg, lengths(cfg) + 5), m.c.side), m.c.side, m.c.targetPct, m.c.minHold), `oscillators on a metric ${what} ${t}`);
+      counted += m.row(t).signals;
+    }
+    assert.notDeepEqual((await evalRun(names, ask, settings)).row("AAA").record.map((x: any) => x.date), m.row("AAA").record.map((x: any) => x.date));
+    // Pairs: %K of the ratio and the ratio's own return, inside the date range.
+    const p = await evalRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), ask, settings);
+    for (const label of ["AAA/BBB", "T1/SOLO"]) {
+      const [a, b] = label.split("/"), x = ratioOf(a, b);
+      assert.deepEqual([p.row(label).bars, p.row(label).from], [x.length, dates[0]]);
+      holdRecord(p.row(label), recountRecord(x, dates, sideOf(crossed(dailyK(flat(x), cfg), cfg, lengths(cfg) + 5), p.c.side), p.c.side, p.c.targetPct, p.c.minHold), `oscillators on a pair ${what} ${label}`);
+      counted += p.row(label).signals;
+    }
+    assert.deepEqual([p.row("AAA/NEW").none, typeof p.row("AAA/NEW").why], [true, "string"], "a leg with under a year of days: the page's own note");
+    // Projected bars: the weekly %K carried onto the days, the signals and the returns on the days.
+    const w = await evalRun(names, { ...ask, frequency: "weekly_on_daily" }, settings);
+    for (const t of ["AAA", "BBB", "T1"]) {
+      const px = priceOf(t);
+      assert.equal(w.row(t).bars, px.length, "daily bars");
+      holdRecord(w.row(t), recountRecord(px, dates, sideOf(crossed(weeklyK(withRange(px), cfg), cfg, carried(cfg)), w.c.side), w.c.side, w.c.targetPct, w.c.minHold), `oscillators W/D ${what} ${t}`);
+      counted += w.row(t).signals;
+    }
+    // A metric on projected bars.
+    const mw = await evalRun(names, { ...ask, frequency: "weekly_on_daily" }, { ...settings, metric: "P/FFO LTM" });
+    holdRecord(mw.row("AAA"), recountRecord(priceOf("AAA"), dates, sideOf(crossed(weeklyK(flat(metricOf("AAA")), cfg), cfg, carried(cfg)), mw.c.side), mw.c.side, mw.c.targetPct, mw.c.minHold), `oscillators W/D on a metric ${what}`);
+    counted += mw.row("AAA").signals;
+  }
+  assert.ok(counted >= 300, `${counted} signals counted again`);
+  // On a metric the page reads the Stochastic on closes alone and names the metric to its handler; the EWO reads a metric too.
+  assert.deepEqual([e.settings({ frequency: "daily", side: "long", targetPct: 5, minHold: 0, period: "10y" } as never, sc.settings.parse({ metric: "P/FFO LTM" })).closeOnlyRun, e.settings({ frequency: "daily", side: "long", targetPct: 5, minHold: 0, period: "10y" } as never, sc.settings.parse({})).runMetric], [true, null]);
+  const ewoPlain = (await evalRun(names, {}, { family: "ewo" })).row("AAA"), ewoMetric = (await evalRun(names, {}, { family: "ewo", metric: "P/FFO LTM" })).row("AAA");
+  assert.ok(ewoMetric.signals > 0 && JSON.stringify(ewoMetric.record.map((x: any) => x.date)) !== JSON.stringify(ewoPlain.record.map((x: any) => x.date)), "the EWO of the metric fires on other bars");
+  near(ewoMetric.record[0].entry, priceOf("AAA")[dates.indexOf(ewoMetric.record[0].date)], "and its entry is the price");
+  assert.equal((await evalRun(names, {}, { metric: "No Such Metric" })).row("AAA").none, true);
+
+  // ── Screen: the last crossing, either way, within the window.
+  const hitsOf = async (subject: Subject, ask: Partial<ScreenAsk>, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+    const c: ScreenAsk = { frequency: sc.defaults.frequency, period: sc.defaults.datePreset, firingFilter: "recent", firingBars: sc.defaults.firingBars, ...ask };
+    const spec = JSON.parse(JSON.stringify(sc.spec(c, sc.settings.parse(settings), subjectMetas(subject) ?? list!, subject)));
+    return { spec, hits: await ADAPTERS[sc.kind](spec) };
+  };
+  const heldHits = (hits: any[], want: { subject: string; last: { at: number; dir: number } | undefined }[], within: number, what: string) => {
+    const firing = want.filter((x) => x.last && dates.length - 1 - x.last.at <= within);
+    assert.deepEqual(hits.map((h) => h.subject).sort(), firing.map((x) => x.subject).sort(), what);
+    for (const h of hits) { const x = firing.find((y) => y.subject === h.subject)!; assert.deepEqual([h.date, h.direction], [dates[x.last!.at], x.last!.dir], `${what} ${h.subject}`); }
+    return hits.length;
+  };
+  const five = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker }));
+  let screened = 0;
+  for (const [settings, within] of [[{}, 15], [{ k_period: 5, smooth_k: 1, smooth_d: 3, oversold: 25, overbought: 75 }, 5], [{ k_period: 21, smooth_k: 5 }, 40]] as [Record<string, any>, number][]) {
+    const cfg = cfgOf(sc.settings.parse(settings)), what = JSON.stringify(settings);
+    const onMetric = await hitsOf(names, { firingBars: within }, { ...settings, metric: "P/FFO LTM" }, five);
+    screened += heldHits(onMetric.hits, five.map((x) => ({ subject: x.ticker, last: crossed(dailyK(flat(metricOf(x.ticker)), cfg), cfg, 1).at(-1) })), within, `oscillators screen on a metric ${what}`);
+    assert.deepEqual([onMetric.spec.metric, onMetric.spec.tickerList.length, onMetric.spec.combinedBasket], ["P/FFO LTM", 5, null]);
+    assert.ok(onMetric.hits.every((h) => h.key.startsWith("P/FFO LTM|") && h.label.endsWith(" on P/FFO LTM")), onMetric.hits[0]?.label);
+    const labels = ["AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA", "AAA/NEW"];
+    const onPairs = await hitsOf(pairsOf(...labels), { firingBars: within }, settings);
+    screened += heldHits(onPairs.hits, labels.filter((l) => l !== "AAA/NEW").map((l) => { const [a, b] = l.split("/"); return { subject: l, last: crossed(dailyK(flat(ratioOf(a, b)), cfg), cfg, 1).at(-1) }; }), within, `oscillators screen on pairs ${what}`);
+    assert.deepEqual([onPairs.spec.tickerList[0], onPairs.spec.combinedBasket, "metric" in onPairs.spec], [{ ticker: "__PAIR__:AAA:BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }, null, false]);
+    const onBasket = await hitsOf(basketOf(...BASKET), { firingBars: within }, settings);
+    screened += heldHits(onBasket.hits, [{ subject: basketRow, last: crossed(dailyK(withRange(indexOf(BASKET)), cfg), cfg, 1).at(-1) }], within, `oscillators screen on a basket ${what}`);
+    assert.deepEqual([onBasket.spec.combinedBasket, onBasket.spec.tickerList], [{ name: "AAA+BBB+T1", tickers: BASKET }, [{ ticker: basketRow, name: basketRow }]]);
+    const onWeeks = await hitsOf(names, { firingBars: within, frequency: "weekly_on_daily" }, settings, five);
+    screened += heldHits(onWeeks.hits, five.map((x) => ({ subject: x.ticker, last: crossed(weeklyK(withRange(priceOf(x.ticker)), cfg), cfg, 1).at(-1) })), within, `oscillators screen W/D ${what}`);
+    assert.equal(onWeeks.spec.frequency, "weekly_on_daily");
+  }
+  assert.ok(screened >= 12, `${screened} firing series held to the recount`);
+
+  // ── Optimize, the Stochastic: every third of the fifty best configurations' buys and sells, counted from its warm-up
+  // (the three lengths and half a year) on.
+  const run2 = RESEARCH[op.kind] as (spec: any) => Promise<any>;
+  const optRun = async (subject: Subject, frequency: string, settings: Record<string, unknown>, list?: { ticker: string; name: string }[], period = "10y") => {
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency, period, target_return_pct: 5 }, op.settings.parse(settings) as never, subject)));
+    return { spec, rows: (await run2({ ...spec, list: subjectMetas(subject) ?? list, datePreset: period, top: 162 })).rows as any[] };
+  };
+  const holdSweep = (row: any, lineFor: (cfg: Cfg) => (number | null)[], startOf: (cfg: Cfg) => number, what: string, every = 3) => {
+    assert.equal(row.swept, 162, what);
+    let sides = 0;
+    for (const c of (row.configs as any[]).filter((_, k) => k % every === 0)) {
+      const [, k, sk, sd, os, ob] = /^Stoch(?: close-only)?\((\d+),(\d+),(\d+)\) (\d+)\/(\d+)$/.exec(c.label)!.map(Number), cfg = { k, sk, sd, os, ob }, xs = crossed(lineFor(cfg), cfg, startOf(cfg));
+      for (const s of c.sides) { assert.equal(s.signals, xs.filter((x) => x.dir === (s.direction === "buy" ? 1 : -1)).length, `${what} ${c.label} ${s.side}`); sides++; }
+    }
+    assert.ok(sides >= 30, `${what}: ${sides} sides counted again`);
+  };
+  const one = [{ ticker: "AAA", name: "AAA" }], half = (cfg: Cfg) => lengths(cfg) + 126;
+  holdSweep((await optRun(names, "daily", {}, one)).rows[0], (cfg) => dailyK(withRange(priceOf("AAA")), cfg), half, "oscillators on a name");
+  const onMetric = await optRun(names, "daily", { metric: "P/FFO LTM" }, one);
+  assert.deepEqual([onMetric.spec.metric, onMetric.spec.settings.closeOnly, onMetric.rows[0].configs[0].label.startsWith("Stoch close-only(")], ["P/FFO LTM", true, true]);
+  holdSweep(onMetric.rows[0], (cfg) => dailyK(flat(metricOf("AAA")), cfg), half, "oscillators on a metric");
+  const onPairs = await optRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), "daily", {});
+  assert.deepEqual(["combinedBasket" in onPairs.spec, onPairs.rows.map((r) => [r.ticker, !!r.none, r.bars ?? null])], [false, [["AAA/BBB", false, dates.length], ["T1/SOLO", false, dates.length], ["AAA/NEW", true, null]]]);
+  holdSweep(onPairs.rows[0], (cfg) => dailyK(flat(ratioOf("AAA", "BBB")), cfg), half, "oscillators on a pair");
+  holdSweep(onPairs.rows[1], (cfg) => dailyK(flat(ratioOf("T1", "SOLO")), cfg), half, "oscillators on another pair");
+  const onBasket = await optRun(basketOf(...BASKET), "daily", {});
+  assert.deepEqual([onBasket.spec.combinedBasket, onBasket.rows.map((r) => r.ticker)], [{ name: "AAA+BBB+T1", tickers: BASKET }, [basketRow]]);
+  holdSweep(onBasket.rows[0], (cfg) => dailyK(withRange(indexOf(BASKET)), cfg), half, "oscillators on a basket");
+  // Projected bars, every listed configuration on four names over three date ranges: a configuration starts its
+  // three lengths in weeks (× 5 bars) and half a year in, so a crossing before that is in no count.
+  let early = 0;
+  for (const period of ["10y", "5y", "3y"]) {
+    const start = createDateRangeFromPreset(period).start as string, lo = axis.findIndex((d) => d >= start), ds = axis.slice(lo);
+    const onWeeks = await optRun(names, "weekly_on_daily", {}, ["AAA", "BBB", "T1", "SOLO"].map((ticker) => ({ ticker, name: ticker })), period);
+    assert.deepEqual([onWeeks.spec.settings.frequency, onWeeks.rows[0].bars], ["weekly_on_daily", ds.length]);
+    for (const row of onWeeks.rows) {
+      const bars = withRange(series[row.ticker].slice(lo));
+      holdSweep(row, (cfg) => weeklyK(bars, cfg, ds), carried, `oscillators W/D ${period} ${row.ticker}`, 1);
+      for (const c of row.configs as any[]) {
+        const [, k, sk, sd, os, ob] = /^Stoch\((\d+),(\d+),(\d+)\) (\d+)\/(\d+)$/.exec(c.label)!.map(Number), cfg = { k, sk, sd, os, ob };
+        early += crossed(weeklyK(bars, cfg, ds), cfg, half(cfg)).filter((x) => x.at < carried(cfg)).length;
+      }
+    }
+  }
+  assert.ok(early >= 5, `${early} crossings in the weeks before a configuration starts, left out`);
+  // A side's average return a month on is the price's after a metric's signal, and the ratio's own on a pair.
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  let held = 0;
+  for (const [row, bars, returnOn] of [[onMetric.rows[0], flat(metricOf("AAA")), priceOf("AAA")], [onPairs.rows[0], flat(ratioOf("AAA", "BBB")), ratioOf("AAA", "BBB")]] as [any, Bars, number[]][]) {
+    for (const c of (row.configs as any[]).filter((_, k) => k % 3 === 0)) {
+      const [, k, sk, sd, os, ob] = /^Stoch(?: close-only)?\((\d+),(\d+),(\d+)\) (\d+)\/(\d+)$/.exec(c.label)!.map(Number), cfg = { k, sk, sd, os, ob };
+      for (const s of c.sides) {
+        const after = crossed(dailyK(bars, cfg), cfg, half(cfg)).filter((x) => x.dir === (s.direction === "buy" ? 1 : -1) && x.at + 21 < returnOn.length).map((x) => returnOn[x.at + 21] / returnOn[x.at] - 1);
+        if (after.length) { near(s.summary.avgReturn["1M"], mean(after), `${c.label} ${s.side}: the return a month after the signal`); held++; }
+      }
+    }
+  }
+  assert.ok(held >= 40, `${held} sides' returns held`);
+  // The EWO runs on each too, on its own grid; a name without the metric says why, a short basket is skipped.
+  for (const [what, subject, settings] of [["a metric", names, { family: "ewo", metric: "P/FFO LTM" }], ["a pair", pairsOf("AAA/BBB"), { family: "ewo" }], ["a basket", basketOf(...BASKET), { family: "ewo" }]] as [string, Subject, Record<string, unknown>][]) {
+    const r = (await optRun(subject, "daily", settings, one)).rows[0];
+    assert.ok(!r.none && r.swept > 1000 && r.bars === dates.length && /^EWO\(/.test(r.configs[0].label), `the EWO on ${what}: ${r.swept} configurations`);
+  }
+  const none = (await optRun(names, "daily", { metric: "No Such Metric" }, one)).rows[0];
+  assert.deepEqual([none.none, none.why], [true, 'no "No Such Metric" on this name, or under a year of it']);
+  assert.deepEqual([(await optRun(basketOf("NEW", "NEW2"), "daily", {})).rows[0].none, (await optRun(names, "daily", {}, [{ ticker: "NEW", name: "NEW" }])).rows[0].none], [true, true]);
+
+  // The bars each entry offers are the page's Frequency buttons for a list of names, less the hourly ones; the page's
+  // Evaluate has a Pair mode and no combined basket.
+  const page = fs.readFileSync("client/src/pages/Oscillators.tsx", "utf8"), evalMod = fs.readFileSync("client/src/lib/oscillatorsEvaluate.ts", "utf8");
+  assert.ok(page.includes('mode === "pair" || mode === "pairCombo" ? ["daily"]') && page.includes(": priceOnlyMode || pickedMetric ? undefined") && page.includes(': ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]'));
+  assert.ok(page.includes("const closeOnlyRun = stochCloseOnly || !!runMetric;") && page.includes("const runMetric = priceOnlyMode ? null : pickedMetric;"));
+  assert.ok(evalMod.includes('mode === "pair" ? "__PAIR__" : mode === "single" ? selectedTicker : filteredAllTickers[0]?.ticker ?? "";') && !/basket/i.test(evalMod.slice(evalMod.indexOf("export async function oscEvaluateRun"))));
+  assert.deepEqual([op.frequencies, sc.frequencies, Object.keys(e.subjects ?? {}), Object.keys(sc.subjects ?? {})], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["pairs"], ["pairs", "basket"]]);
+});

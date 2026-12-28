@@ -208,24 +208,33 @@ export const OPTIMIZE: OptimizePage[] = [
       stoch_signals: z.enum(STOCH_SIGNAL_MODES).default(OSCILLATORS_DEFAULTS.stochSignalMode as "cross_out_of_band"),
       close_only: z.boolean().default(false),
       min_hold_bars: MIN_HOLD(OSCILLATORS_DEFAULTS.minHold),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
       family: "stoch (the slow Stochastic) or ewo (the Elliott Wave Oscillator)",
       stoch_signals: "cross_out_of_band (%K crossing up through oversold is a buy, down through overbought a sell) or k_crosses_d_in_zone (%K crossing %D while both sit in the zone); the Stochastic only",
       close_only: "read the Stochastic on closes alone",
       min_hold_bars: "bars a signal must stand before the opposite one counts",
     },
     classified: false,
+    // The page's Frequency buttons for a list of names: its three, and the oscillator on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    // Its Pair Combo rows and its Basket on "combined".
+    subjects: optimizerSubjects(),
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/Oscillators.tsx runOptimizer's `runSettings` (lib/oscillatorsRun OscRunSettings): the page's state, here
-    // its defaults (lib/oscillatorsDefaults) with what was asked. No hourly bars and no metric input here.
-    spec: (c, s) => {
+    // its defaults (lib/oscillatorsDefaults) with what was asked. No hourly bars here. On a metric the Stochastic is
+    // read on closes alone, as the page reads it (`closeOnlyRun`: the metric is its own high and low).
+    spec: (c, s, subject = { kind: "names" }) => {
       const D = OSCILLATORS_DEFAULTS;
       return { family: s.family, settings: {
-        frequency: c.frequency, stochSignalMode: s.stoch_signals, closeOnly: s.close_only,
+        frequency: c.frequency, stochSignalMode: s.stoch_signals, closeOnly: s.close_only || !!metricOf(s),
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars, hourly: false,
-      } };
+      }, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
     },
-    asked: (s) => ({ family: s.family, ...(s.family === "stoch" ? { stoch_signals: s.stoch_signals, close_only: s.close_only } : {}), min_hold_bars: s.min_hold_bars }),
+    asked: (s) => ({ family: s.family, ...(s.family === "stoch" ? { stoch_signals: s.stoch_signals, close_only: s.close_only } : {}), min_hold_bars: s.min_hold_bars, ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target and a custom date range: the page itself has those",
     row: (r, side) => ({
       // The Stochastic's %K (0 to 100), or the EWO with its size against the name's average price.
       now: { configuration: r.now?.config ?? null, value: four(r.now?.value), ...(r.now?.valuePct != null ? { value_pct_of_price: three(r.now.valuePct) } : {}), reading: r.now?.signal ?? null },

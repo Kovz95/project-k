@@ -142,9 +142,12 @@ export const EVALUATE: EvaluatePage[] = [
     what: "Oscillators' Evaluate: every time one Stochastic or EWO configuration signalled on a name on the side asked for (a buy for long, a sell for short), and what the price did after each.",
     defaults: { frequency: OSCILLATORS_DEFAULTS.frequency, datePreset: OSCILLATORS_DEFAULTS.datePreset, side: OSC_EVAL_DEFAULTS.side, targetPct: OSCILLATORS_DEFAULTS.targetReturn * 100, minHold: OSCILLATORS_DEFAULTS.minHold },
     // pages/Oscillators.tsx runEvaluate (lib/oscillatorsEvaluate oscEvaluateRun): the Evaluate tab's state.
-    settings: (c, s) => ({ frequency: c.frequency, ht: oscFreqKey(c.frequency), closeOnlyRun: s.close_only, subMode: s.family, stochSignalMode: s.stoch_signals, stochK: s.k_period, stochSmoothK: s.smooth_k, stochSmoothD: s.smooth_d,
+    // On a metric the oscillator is read on closes alone, as the page reads it (`closeOnlyRun`). A pair is the
+    // page's Pair mode; its Evaluate has no combined basket.
+    settings: (c, s) => ({ frequency: c.frequency, ht: oscFreqKey(c.frequency), closeOnlyRun: s.close_only || !!metricOf(s), runMetric: metricOf(s), subMode: s.family, stochSignalMode: s.stoch_signals, stochK: s.k_period, stochSmoothK: s.smooth_k, stochSmoothD: s.smooth_d,
       stochOS: s.oversold, stochOB: s.overbought, ewoFast: s.ewo_fast, ewoSlow: s.ewo_slow, ewoThreshPct: s.ewo_threshold_pct, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
-    notOffered: `hourly bars, ${NOT_OFFERED}`,
+    subjects: { pairs: optimizerSubjects().pairs },
+    notOffered: "hourly bars, a combined basket (the page's Evaluate has none), weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "roc", kind: "research-roc-evaluate",

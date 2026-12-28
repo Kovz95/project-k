@@ -107,18 +107,29 @@ const rsiRegime: ResearchRun = async (spec) => {
 // on the page's own per-name fetch (lib/oscillatorsEngine fetchOscTickerData). spec: { family: "stoch" | "ewo",
 // list: metas, settings: OscRunSettings, datePreset, top }. The page reads "now" on the name's best configuration.
 const oscillators: ResearchRun = async (spec) => {
-  const [eng, run, pool, ds, fr] = await Promise.all([
+  const [eng, run, pool, ds, fr, basketOhlc, signal] = await Promise.all([
     import("@/lib/oscillatorsEngine"), import("@/lib/oscillatorsRun"), import("@/lib/workerPool"), import("@/lib/dataService"), import("@/lib/forwardReturns"),
+    import("@/lib/basketOhlc"), import("@/lib/signalSeries"),
   ]);
   const allDates = await ds.getDates();
   const dateRange = fr.createDateRangeFromPreset(spec.datePreset);
   const s = spec.settings;
+  // `metric`: the page's Input Series on a workbook metric (the oscillator on the metric, its high and low the
+  // metric too; what followed on the price). The page loads it for a list of names in one request.
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  if (metric && (spec.list as any[]).length > 1) await signal.primeSignalMetric((spec.list as any[]).map((m) => m.ticker), metric);
+  // `combinedBasket`: the page's Basket › combined, its bars as the page shapes them (pages/Oscillators.tsx runOne).
+  const basket = spec.combinedBasket ?? null;
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   // The EWO's kernels hold a name's whole grid while they run (about 22,000 configurations): one name at a time.
   const lanes = spec.family === "ewo" ? 1 : SWEEP_LANES;
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    const none = { ticker: meta.ticker, none: true };
-    const priceData = await eng.fetchOscTickerData(meta.ticker, allDates, { pairTickerA: "", pairTickerB: "", dateRange });
+    const none = { ticker: meta.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
+    // A pair comes as its row (pairA, pairB): the page's own spelling for one is "__PAIR__:A:B", under the pair's label.
+    const priceData = basket
+      ? await basketOhlc.getBasketOhlc(basket, dateRange).then((d: any) => (d ? { closes: d.closes, highs: d.highs, lows: d.lows, volumes: d.volumes, priceDates: d.priceDates, globalIndices: [] } : null))
+      : await eng.fetchOscTickerData(meta.pairA && meta.pairB ? `__PAIR__:${meta.pairA}:${meta.pairB}` : meta.ticker, allDates, { pairTickerA: "", pairTickerB: "", dateRange, ...(metric ? { metric } : {}) });
+    // Under a year of bars (a basket's index can be that short) is skipped by the sweep itself, as on the page.
     if (!priceData) return none;
     let found: { configs: any[]; swept: number; dates: string[]; now: Record<string, unknown> };
     if (spec.family === "ewo") {
@@ -946,9 +957,12 @@ const tvaEvaluate: ResearchRun = async (spec) => {
 const oscEvaluate: ResearchRun = async (spec) => {
   const ev = await import("@/lib/oscillatorsEvaluate");
   const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.oscEvaluateRun({
-    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredAllTickers: [],
-    dateRange, frequency: s.frequency, ht: s.ht, hourlyRun: false, runMetric: null, closeOnlyRun: s.closeOnlyRun,
+  // A pair's row (pairA, pairB) is the page's Pair mode on those legs; the page's Evaluate has no combined basket.
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.oscEvaluateRun({
+    ...(meta.pairA && meta.pairB ? { mode: "pair", pairTickerA: meta.pairA, pairTickerB: meta.pairB, selectedTicker: "" } : { mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker }),
+    filteredAllTickers: [],
+    // `runMetric`: the page's Input Series on a workbook metric.
+    dateRange, frequency: s.frequency, ht: s.ht, hourlyRun: false, runMetric: s.runMetric ?? null, closeOnlyRun: s.closeOnlyRun,
     subMode: s.subMode, stochSignalMode: s.stochSignalMode, stochK: s.stochK, stochSmoothK: s.stochSmoothK, stochSmoothD: s.stochSmoothD, stochOS: s.stochOS, stochOB: s.stochOB,
     ewoFast: s.ewoFast, ewoSlow: s.ewoSlow, ewoThreshPct: s.ewoThreshPct, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
   }));
