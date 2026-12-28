@@ -568,8 +568,8 @@
   "pattern-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "ma-slope": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "wall-scan": {"save": {"is": "todo", "step": "A3"}},
-  "earnings-reaction": {"save": {"is": "todo", "step": "A3"}},
-  "macro-regime-flip": {"save": {"is": "todo", "step": "A3"}}
+  "earnings-reaction": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
+  "macro-regime-flip": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}}
  },
  "routes": {
   "GET /.well-known/oauth-authorization-server": {"is": "none", "why": "the connector's own sign-in"},

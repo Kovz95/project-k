@@ -2,6 +2,7 @@
 // off its schema: never a second copy of a default or a choice. Also the settings both modules take.
 import { z } from "zod";
 import { DISLOC_MODES } from "@/lib/correlationRuns";
+import { DRIVERS, REGIME_PRESETS, normalizeSpec as normalizeRegimeSpec, type DriverId, type RegimeSpec } from "@shared/macroRegimes";
 
 type Row = Record<string, any>;
 
@@ -11,6 +12,27 @@ export const DISLOC_SETTINGS = {
   mode: z.enum(DISLOC_MODES as [string, ...string[]]), window: z.number().int().min(20).max(500),
   z: z.number().min(0.5).max(10), anchor: z.number().min(0.1).max(10), min_baseline: z.number().min(0).max(0.9), base: z.enum(["daily", "weekly"]),
 };
+
+/** A macro regime as Performance › Regimes sets one, as its reading (macro_regimes) and its nightly screen take it: a
+ *  preset, or a driver read one way, with any of the page's settings on top. */
+export const REGIME_FIELDS = {
+  preset: z.enum(REGIME_PRESETS.map((p) => p.key) as [string, ...string[]]).optional(), driver: z.enum(Object.keys(DRIVERS) as [string, ...string[]]).optional(), mode: z.enum(["direction", "level", "percentile"]).optional(),
+  transform: z.enum(["yoy", "ann3m", "ann6m"]).optional(), lookback_days: z.number().int().min(5).max(730).optional(), band: z.number().min(0).optional(),
+  hi: z.number().optional(), lo: z.number().optional(), pct_years: z.number().int().min(0).max(30).optional(), pct_hi: z.number().min(1).max(99).optional(), pct_lo: z.number().min(1).max(99).optional(),
+  confirm_days: z.number().int().min(0).max(120).optional(),
+};
+export type RegimeAsk = {
+  preset?: string; driver?: string; mode?: "direction" | "level" | "percentile"; transform?: "yoy" | "ann3m" | "ann6m"; lookback_days?: number; band?: number; hi?: number; lo?: number;
+  pct_years?: number; pct_hi?: number; pct_lo?: number; confirm_days?: number;
+};
+/** The page's own spec: a preset's, or the driver's defaults (shared/macroRegimes normalizeSpec), with what was given on top. */
+export function regimeSpecOf(a: RegimeAsk): RegimeSpec {
+  const from = a.preset ? REGIME_PRESETS.find((p) => p.key === a.preset)!.spec : normalizeRegimeSpec({ driver: a.driver as DriverId, mode: a.mode });
+  const given = Object.fromEntries(Object.entries({
+    mode: a.mode, transform: a.transform, lookbackDays: a.lookback_days, band: a.band, hi: a.hi, lo: a.lo, pctYears: a.pct_years, pctHi: a.pct_hi, pctLo: a.pct_lo, confirmDays: a.confirm_days,
+  }).filter(([, v]) => v !== undefined));
+  return normalizeRegimeSpec({ ...from, ...given });
+}
 
 /** The workbook's classification levels, as the pages' "within" and group settings take them. */
 export const CLASS_LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;

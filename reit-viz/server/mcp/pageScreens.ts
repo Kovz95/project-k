@@ -13,7 +13,12 @@
 import { z } from "zod";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { ANALOG_CONDITION, DISLOC_SETTINGS, choiceOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, choiceOf, regimeSpecOf, settingOf } from "./settingDoc";
+import { REGIME_ALERT_KEY, REGIME_CFG_DEFAULTS } from "@/lib/regimeAlert";
+import {
+  EARNINGS_DEFAULTS as ER, EARNINGS_MINS as ER_MINS, HORIZON_CHOICES as ER_HORIZONS, POOLS as ER_POOLS, REPORTED_SURPRISE_METRICS, RUNUP_WINDOWS, SURPRISES as ER_SURPRISES,
+  SURPRISE_BARS, SURPRISE_BASES as ER_BASES, SURPRISE_METRICS, YEARS_CHOICES as ER_YEARS, withSurpriseBasis, type Pool, type Surprise, type SurpriseBasis,
+} from "@/lib/earningsReactionDefaults";
 import { FUNDAMENTAL_PRINTS_NAME, fundamentalPrintsScreen } from "@/lib/fundamentalPrintScreen";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import { LOOKBACKS as VRR_LOOKBACKS, VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES } from "@/lib/vrrDefaults";
@@ -389,6 +394,80 @@ export const PAGE_SCREENS: PageScreen[] = [
       const d = t.data as Row;
       if (d?.refused) throw new Error(`the page wouldn't save this screen: ${d.refused}`);
       return d as Built;
+    },
+  }),
+  // ── Performance › Regimes (/performance): the view's "Alert me" (lib/regimeAlert). ──
+  screen({
+    screen: "regime_flip", kind: "macro-regime-flip", page: "Event Lab › Performance › Regimes", at: "/performance",
+    does: "the regime entering a new state, with the names that did best and worst in that state before",
+    about: [
+      "Regimes' \"Alert me\": a regime as macro_regimes takes it (a preset, or a driver read one way, any setting not given at the page's default for that driver), crossed with a second if `cross` is given.",
+      "Every night it labels today's state and posts when it changes, with the five workbook names that ranked best in that state before and the three weakest,",
+      "against their sub-industry (`basis: rel`, the page's default) or alone (`abs`), on price or a workbook metric (`outcome`, `change`), on the page's bars. A try answers the state that holds now and since when.",
+    ].join(" "),
+    names: { none: "it ranks every workbook name" }, presetKey: REGIME_ALERT_KEY,
+    reopens: "Performance on its Regimes view with the regime, the cross, the basis, the outcome metric and the bars; the view's other settings at their defaults",
+    settings: {
+      ...REGIME_FIELDS,
+      cross: z.object(REGIME_FIELDS).strict().optional().describe("a second regime, given as the first is: the page's Cross"),
+      basis: z.enum(["rel", "abs"]).default(REGIME_CFG_DEFAULTS.basis),
+      outcome: z.string().min(1).max(80).optional().describe("a workbook metric instead of price: what the names are ranked on"),
+      change: z.enum(["pct", "level"]).optional().describe("the outcome's change: % or in its unit"),
+      bars: z.enum(["daily", "weekly", "monthly"]).default("daily"),
+    },
+    async build(s, x) {
+      if (s.preset && s.driver) throw new Error("give a preset or a driver, one of the two");
+      if (!s.preset && !s.driver) throw new Error("give the regime: a preset or a driver (macro_regimes lists them)");
+      if (s.cross && s.cross.preset && s.cross.driver) throw new Error("cross: give a preset or a driver, one of the two");
+      if (s.cross && !s.cross.preset && !s.cross.driver) throw new Error("cross: give the second regime's preset or driver");
+      if (s.change && !s.outcome) throw new Error("change is for an outcome metric: price moves are % changes");
+      // The page keeps the preset a regime came from until one of its settings is edited.
+      const edited = Object.keys(REGIME_FIELDS).some((f) => f !== "preset" && (s as Row)[f] !== undefined);
+      const spec = regimeSpecOf(s), spec2 = s.cross ? regimeSpecOf(s.cross) : null;
+      return onPage("macro-regime-flip", () => ({ spec, spec2, preset: s.preset && !edited ? s.preset : null, basis: s.basis, metric: s.outcome ?? "close", change: s.change, bar: s.bars }))(s, x);
+    },
+  }),
+  // ── Event Lab › Earnings reaction (/earnings-reaction): the Screen view's "Alert me" (lib/earningsReactionDefaults). ──
+  screen({
+    screen: "earnings_reaction", kind: "earnings-reaction", page: "Event Lab › Earnings reaction", at: "/earnings-reaction",
+    does: "a name (or a pair whose top leg) that just reported, whose past prints with a reaction like this one say Follow or Fade",
+    about: [
+      "The Screen view's \"Alert me\": every night, each name that reported in the last `last_days` trading days has its reaction matched with its past prints within ± `band` pp",
+      "(with the surprise sign and size asked, on the surprise basis asked, after a run-up in a band if `run_up` is given, pooled with its peers if `pool`), and it is posted when those prints' `horizon`-day history says Follow or Fade, with n ≥ `min_n`.",
+      "Names, or `pairs` (\"A/B\", the page's pair set: each pair's ratio on leg A's prints, or either leg's with `pair_prints: either`), none given = every workbook name. On price, as the page's alert is.",
+    ].join(" "),
+    names: "optional", presetKey: "reit-viz:earnings-reaction:presets",
+    reopens: "Event Lab's Earnings reaction with these settings and the pair set; names typed into its scope join the whole workbook (the page adds typed names), so they don't narrow it",
+    settings: {
+      pairs: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/)).min(1).max(200).optional().describe("\"A/B\": the page's pair set, in place of names"),
+      pair_prints: z.enum(["a", "either"]).default(ER.pairPrints).describe("pairs: rows on leg A's prints, or on either leg's (the reporter on top)"),
+      band: z.number().min(ER_MINS.band).default(ER.band).describe("± pp around the reaction"),
+      years: z.number().int().refine((y) => (ER_YEARS as readonly number[]).includes(y), `years is one of ${ER_YEARS.join(", ")} (0 = all)`).default(ER.years),
+      horizon: z.number().int().refine((h) => ER_HORIZONS.includes(h), `horizon is one of ${ER_HORIZONS.join(", ")} trading days`).default(ER.primaryH),
+      min_n: z.number().int().min(ER_MINS.minN).default(ER.minN), pool: z.enum(ER_POOLS as [Pool, ...Pool[]]).default(ER.pool),
+      last_days: z.number().int().min(ER_MINS.lastDays).default(ER.lastDays),
+      surprise: z.enum(ER_SURPRISES as [Surprise, ...Surprise[]]).default(ER.surprise), surprise_basis: z.enum(ER_BASES as [SurpriseBasis, ...SurpriseBasis[]]).default(ER.surpriseBasis),
+      surprise_metric: z.enum(SURPRISE_METRICS.map((m) => m.key) as [string, ...string[]]).optional().describe(`the revision or reported basis's metric (${ER.surpriseMetric}; reported: one with uploaded fundamentals, else auto)`),
+      surprise_bars: z.number().int().refine((b) => (SURPRISE_BARS as readonly number[]).includes(b), `surprise_bars is one of ${SURPRISE_BARS.join(", ")}`).default(ER.surpriseBars),
+      surprise_min: z.number().min(ER_MINS.surpriseMin).default(ER.surpriseMin).describe("with a surprise sign: |surprise| at least this many %"),
+      run_up: z.object({
+        bars: z.number().int().refine((b) => (RUNUP_WINDOWS as readonly number[]).includes(b), `bars is one of ${RUNUP_WINDOWS.join(", ")}`).default(ER.runUpBars),
+        lo: z.number().default(ER.runUpLo), hi: z.number().default(ER.runUpHi),
+      }).strict().optional().describe("only prints after a run-up between lo and hi % over bars; absent = off"),
+    },
+    async build(s, x) {
+      if (s.pairs && x.names.length) throw new Error("give names or pairs, one of the two");
+      if (!s.pairs && s.pair_prints !== ER.pairPrints) throw new Error("pair_prints goes with pairs");
+      if (s.surprise_basis === "fmp" && s.surprise_metric) throw new Error("the FMP basis is GAAP EPS: leave surprise_metric out");
+      if (s.surprise_basis === "reported" && s.surprise_metric && !REPORTED_SURPRISE_METRICS.some((m) => m.key === s.surprise_metric)) throw new Error(`the reported basis reads ${REPORTED_SURPRISE_METRICS.map((m) => m.key).join(", ")}`);
+      // The page's own switch of basis: the reported basis keeps a metric it can read, else "auto".
+      const based = withSurpriseBasis({ ...ER, surpriseMetric: s.surprise_metric ?? ER.surpriseMetric }, s.surprise_basis);
+      const settings = {
+        band: s.band, years: s.years, primaryH: s.horizon, minN: s.min_n, pool: s.pool, lastDays: s.last_days, pairPrints: s.pair_prints,
+        surprise: s.surprise, surpriseBasis: based.surpriseBasis, surpriseMetric: based.surpriseMetric, surpriseBars: s.surprise_bars, surpriseMin: s.surprise_min,
+        ...(s.run_up ? { runUpOn: true, runUpBars: s.run_up.bars, runUpLo: s.run_up.lo, runUpHi: s.run_up.hi } : {}),
+      };
+      return onPage("earnings-reaction", () => ({ settings, pairs: s.pairs?.map((p: string) => x.k.upper(p)) }))(s, x);
     },
   }),
 ];

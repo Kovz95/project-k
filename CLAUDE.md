@@ -820,7 +820,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `ratingsScreenSpec`, `lib/shortInterestEngine.ts` `siScreenSpec`, `lib/trendTemplate.ts` `trendTemplateScreenSpec`,
   `lib/setupsScreenDefaults.ts` `setupsScreenSpec`, `lib/analogsRun.ts` `analogsScreenSpec`, `lib/harsiDecilesAlert.ts`
   `harsiCellAlertCfg`, `lib/pairRankSettings.ts` `pairRankScreenSpec`, `lib/pairScreenerAlert.ts` `pairScreenerScreenSpec`
-  with the page's defaults and field limits, `lib/correlationRuns.ts` `dislocScreenSpec`), and where
+  with the page's defaults and field limits, `lib/correlationRuns.ts` `dislocScreenSpec`, `lib/regimeAlert.ts`
+  `regimeScreenSpec` with the Regimes view's settings, `lib/earningsReactionDefaults.ts` `earningsReactionScreenSpec` with
+  Earnings reaction's settings, menus and choices, which `lib/earningsReaction` re-exports), and where
   the page builds it from what it has loaded, the spec is built in the screens' worker by the page's own code
   (`server/alerts/pageScreenSpecs.ts` `SCREEN_SPECS`, ids `research-screen-<kind>`), which answers it with the
   page's name, reopen state, and the names it left out; a page's refusal comes back as `{ refused }`. No names = the
@@ -829,7 +831,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   (`lib/columnFilters.ts` `withFilter`, the units stamp included; `activeFiltersOf` is the table's `active`). A page
   whose run already reads its settings reads them the same way for its screen (`pageRuns.ts` `vrrAsked`, `setupsAsked`,
   `analogsAsked`, `pairRankSetup`; Pair Rank's settings as the connector takes them are `server/mcp/pairRankAsk.ts`,
-  for its run and its screen, and the fields both a run and a screen take are `server/mcp/settingDoc.ts`'s). A page whose "Alert me" passes no preset kind (Trend Template, HARSI deciles) is saved with its keys,
+  for its run and its screen, and the fields two tools take are `server/mcp/settingDoc.ts`'s: Dislocations', and a macro
+  regime's, `REGIME_FIELDS` / `regimeSpecOf`, which `macro_regimes` reads too). A page whose "Alert me" passes no preset kind (Trend Template, HARSI deciles) is saved with its keys,
   which it doesn't apply when the screen is opened: the tool says so.
   A screen that hasn't run once is never saved. Tests: `page-runs` and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the

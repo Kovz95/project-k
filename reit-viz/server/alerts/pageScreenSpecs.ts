@@ -57,8 +57,9 @@ async function filtersAsked<T>(columns: FilterColumn<T>[], asked: unknown): Prom
 /** What every run answers: the spec and the screen's name as the page's "Alert me" makes them, the page's state to
  *  reopen with (null: its "Alert me" passes none), the settings as read, and the names asked for that the page holds
  *  no row for. A screen the page would refuse to save answers `refused` with the page's own words. */
+/** `names`: how many names it runs on (none for a screen that takes none, which reads every name its page holds). */
 export type ScreenBuilt =
-  | { spec: Record<string, unknown>; summary: string; name: string; config: Record<string, unknown> | null; asked: Record<string, unknown>; names: number; left_out?: string[] }
+  | { spec: Record<string, unknown>; summary: string; name: string; config: Record<string, unknown> | null; asked: Record<string, unknown>; names?: number; left_out?: string[] }
   | { refused: string };
 
 // ── Ranking › Table (/ranking): the names the page ranks (a value for one metric or more, among the names given; none
@@ -305,6 +306,49 @@ const dislocScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   };
 };
 
+// ── Performance › Regimes (pages/eventlab/RegimesSection.tsx): its "Alert me" (lib/regimeAlert) on the regime asked,
+// on Performance's own outcome metric (PerfFamily's metricMv: lib/metricView on the bars), the view's other settings
+// at their defaults. Built here for the metric's label and default change, which are the client's.
+const regimeFlipScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [R, MV, mr, bm] = await Promise.all([import("@/lib/regimeAlert"), import("@/lib/metricView"), import("@shared/macroRegimes"), import("@shared/barMode")]);
+  const s1 = mr.normalizeSpec(spec.spec), s2 = spec.spec2 ? mr.normalizeSpec(spec.spec2) : null;
+  const bar = bm.parseBarMode(spec.bar);
+  const mv = MV.withBar(MV.metricView(typeof spec.metric === "string" ? spec.metric : "close", spec.change === "pct" || spec.change === "level" ? spec.change : undefined), bar);
+  const cfg = R.hydrateRegimeCfg({ ...R.REGIME_CFG_DEFAULTS, spec: s1, spec2: s2, preset: spec.preset ?? null, basis: spec.basis });
+  const alert = R.regimeScreenSpec(cfg.spec, cfg.spec2, cfg.basis, mv, bar);
+  return {
+    spec: alert.spec, summary: alert.summary, name: R.regimeScreenName(cfg.spec, cfg.spec2, mv), config: R.regimeScreenConfig(cfg, mv, bar),
+    asked: { regime: mr.specLabel(cfg.spec), cross: cfg.spec2 ? mr.specLabel(cfg.spec2) : null, basis: cfg.basis, outcome: mv.isPrice ? "price" : mv.metric, ...(mv.isPrice ? {} : { change: mv.mode }), bars: bar },
+  };
+};
+
+// ── Event Lab › Earnings reaction (/earnings-reaction), its Screen view: the workbook's names in scope (none given = all
+// of them, each with the page's own row for its group), or a pair set's ratios (lib/earningsReactionDefaults
+// pairSubjects), on the page's settings; its "Alert me" (earningsReactionScreenSpec) on price. Reopens with the settings
+// and the pair set; typed names join the page's whole workbook (its scope adds them), so they don't narrow it.
+const earningsReactionScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [E, DS, CF, G] = await Promise.all([import("@/lib/earningsReactionDefaults"), import("@/lib/dataService"), import("@/lib/classFilterCore"), import("@/lib/scanScopeDefaults")]);
+  const settings = { ...E.EARNINGS_DEFAULTS, ...(spec.settings ?? {}) };
+  const pairs = Array.isArray(spec.pairs) ? (spec.pairs as string[]) : [];
+  const pairMode = pairs.length > 0;
+  const { asked, inScope } = await scopeOf(spec);
+  const rows = pairMode ? [] : ((await DS.getTickers()) as Array<{ ticker: string; subsector?: string; sector?: string }>).filter((t) => inScope(String(t.ticker)));
+  const subjects = pairMode ? E.pairSubjects(pairs, [], settings.pairPrints) : rows;
+  const alert = E.earningsReactionScreenSpec(subjects, pairMode, settings, true);
+  if ("error" in alert) return { refused: alert.error };
+  const { tickers: _t, groups: _g, pairs: _p, ...read } = alert.spec;
+  return {
+    spec: alert.spec, summary: alert.summary, name: E.earningsReactionScreenName(subjects.length, pairMode, settings.primaryH),
+    // pages/eventlab/EarningsFamily.tsx presetConfig's keys, on price.
+    config: {
+      settings, pairSet: { legs: [], explicit: pairs, flipped: [], excluded: [] }, classFilters: CF.serializeClassFilters(CF.emptyClassFilters()), search: "",
+      manualTickers: asked.length ? rows.map((r) => String(r.ticker)) : [], basketId: "", groupScope: G.wholeWorkbookScope(),
+    },
+    asked: { ...(pairMode ? { pairs: pairs.length, pair_prints: settings.pairPrints } : {}), settings: read },
+    names: subjects.length, ...(pairMode ? {} : leftOut(asked, rows.map((r) => r.ticker))),
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
@@ -316,4 +360,6 @@ export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-analogs": analogsScreen,
   "research-screen-pair-rank": pairRankScreen,
   "research-screen-corr-dislocation": dislocScreen,
+  "research-screen-macro-regime-flip": regimeFlipScreen,
+  "research-screen-earnings-reaction": earningsReactionScreen,
 };
