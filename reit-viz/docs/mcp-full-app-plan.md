@@ -323,18 +323,22 @@ legs have), and the projected bars read finished weeks and months (the page kept
 cross made mid-week moved a bar forward each day and a nightly screen posted it again each night). The rule
 that refused a `period` with pairs (a subject's `noPeriod`) stays for a page found doing the same.
 Oscillators read a pair the same way and was changed before its widening (its projected bars already read
-finished periods). The other optimizer pages' pair branches are still to be read as each is widened.
+finished periods). Slow Stochastic and HARSI take a metric, pairs and a basket on their four tools (2026-12-28):
+their pair branches already cut the ratio by the date range, and the pages offer a pair and the combined basket
+daily bars alone (they load the basket's daily bars and resample nothing), so the tools refuse another frequency
+for either (`optimizerSubjects({ basketDaily: true })`). The other optimizer pages' pair branches are still to be
+read as each is widened.
 
 Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
 of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):
 - **Projected bars (W/D, M/D)**: MA Cross, RSI Regime, ROC and Oscillators (done), Z-Score, Momentum, Combo.
   Slow Stochastic, HARSI, Dual MA, TVA and Range offer daily, weekly and monthly only.
-- **A metric as the input**: MA Cross, RSI Regime, ROC and Oscillators (done), Slow Stochastic, HARSI, Range
-  (their nightly kinds take `metric`); Z-Score already takes its own metric; Momentum has its own input.
-- **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC and
-  Oscillators are done (Oscillators' Evaluate has no combined basket on the page, so none there).
+- **A metric as the input**: MA Cross, RSI Regime, ROC, Oscillators, Slow Stochastic and HARSI (done), Range
+  (its nightly kind takes `metric`); Z-Score already takes its own metric; Momentum has its own input.
+- **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC, Oscillators,
+  Slow Stochastic and HARSI are done (Oscillators' Evaluate has no combined basket on the page, so none there).
 
-Next: Slow Stochastic and HARSI (a metric, pairs, a basket), then Z-Score, Momentum and Combo.
+Next: Z-Score, Momentum and Combo (projected bars, pairs, a basket), then TVA, Dual MA and Range.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -799,7 +803,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 256: 205 covered, 18 partly, 14 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 260: 207 covered, 18 partly, 16 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 38 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 81 covered, 0 partly, 3 to build, 47 off, 2 need none |
@@ -1038,12 +1042,16 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`slow-stoch-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | A metric as the input series, pairs and the names as one basket (the last two on daily bars, as the page offers them), on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | Hourly bars | ☐ B5 |
 | **HARSI** `/harsi-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`harsi-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Its nightly screen (`harsi-deciles`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | The pullback setup on a name or a pair | ✅ `harsi_setup` |
+|  | A metric as the input series, pairs and the names as one basket (the last two on daily bars, as the page offers them), on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | Hourly bars | ☐ B5 |
 | **TVA** `/tva-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |

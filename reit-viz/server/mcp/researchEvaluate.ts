@@ -126,8 +126,9 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: SLOW_STOCH_DEFAULTS.frequency, datePreset: SLOW_STOCH_DEFAULTS.datePreset, side: SLOW_STOCH_EVAL_DEFAULTS.side, targetPct: SLOW_STOCH_DEFAULTS.targetReturn * 100, minHold: SLOW_STOCH_DEFAULTS.minHold },
     // pages/SlowStochOptimizer.tsx handleEvaluate (lib/slowStochEvaluate slowStochEvaluateRun): the Evaluate tab's state.
     settings: (c, s) => ({ freqKey: slowStochFreqKey(c.frequency), stochCloseOnly: s.close_only, evalSignalKind: s.signal, evalKLength: s.k_length, evalSmoothK: s.smooth_k, evalSmoothD: s.smooth_d,
-      evalOBThr: s.overbought, evalOSThr: s.oversold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
-    notOffered: `hourly bars, ${NOT_OFFERED}`,
+      evalOBThr: s.overbought, evalOSThr: s.oversold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
+    subjects: optimizerSubjects({ basketDaily: true }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "tva", kind: "research-tva-evaluate",
@@ -167,8 +168,9 @@ export const EVALUATE: EvaluatePage[] = [
     // unsmoothed RSI and the Stochastic fit are the page's own switches, at what the page opens on.
     settings: (c, s) => ({ resampleMode: harsiResample(c.frequency), candleSmoothing: s.candle_smoothing, rsiSmoothed: HARSI_DEFAULTS.rsiSmoothed, stochFit: HARSI_DEFAULTS.stochFit,
       evalSignalKind: s.signal, evalCandleLen: s.candle_length, evalRsiLen: s.rsi_length, evalStochLen: s.stoch_length, evalSmoothK: s.smooth_k, evalSmoothD: s.smooth_d,
-      evalObThreshold: s.overbought, evalOsThreshold: s.oversold, evalConfirmation: s.confirmation, evalCompositeLookback: s.lookback, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
-    notOffered: `hourly bars, the page's unsmoothed RSI and Stochastic fit, ${NOT_OFFERED}`,
+      evalObThreshold: s.overbought, evalOsThreshold: s.oversold, evalConfirmation: s.confirmation, evalCompositeLookback: s.lookback, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
+    subjects: optimizerSubjects({ basketDaily: true }),
+    notOffered: "hourly bars, the page's unsmoothed RSI and Stochastic fit, a weighted or rebalanced basket, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "z", kind: "research-zscore-evaluate",

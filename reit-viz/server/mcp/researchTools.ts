@@ -290,26 +290,33 @@ export const OPTIMIZE: OptimizePage[] = [
       grid: z.enum(SLOW_STOCH_GRID_SIZES).default(SLOW_STOCH_DEFAULTS.gridSize),
       close_only: z.boolean().default(SLOW_STOCH_DEFAULTS.closeOnly),
       min_hold_bars: MIN_HOLD(SLOW_STOCH_DEFAULTS.minHold),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
       signal: "kd_cross (%K crossing %D), k_threshold (%K leaving the oversold or overbought zone) or kd_cross_in_zone (%K crossing %D inside the zone)",
       grid: "quick (one configuration), standard or deep: how many %K lengths, smoothings and levels are swept",
-      close_only: "read the Stochastic on closes alone (highs and lows replaced by the close)",
+      close_only: "read the Stochastic on closes alone (highs and lows replaced by the close); a metric is read that way whatever this says",
       min_hold_bars: "bars after a signal in which the next one isn't counted",
+      ...METRIC_DOC,
     },
     classified: false,
+    // The page offers pairs and its combined basket daily bars alone.
+    subjects: optimizerSubjects({ basketDaily: true }),
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/SlowStochOptimizer.tsx handleRun: the series settings (lib/slowStochEngine SlowStochRunSettings) and the
     // sweep's options (lib/slowStochSweep OptimizerOptions), here the page's defaults (lib/slowStochDefaults) with
-    // what was asked. The page sends `closeOnly` only when it is on. No hourly bars, no pair and no metric input.
-    spec: (c, s) => {
+    // what was asked. The page sends `closeOnly` only when it is on. Pairs are its Pair Combo rows, a basket its
+    // Basket on "combined", a metric its Input Series.
+    spec: (c, s, subject = { kind: "names" }) => {
       const D = SLOW_STOCH_DEFAULTS;
       return {
-        settings: { mode: "basket", frequency: c.frequency, freqKey: slowStochFreqKey(c.frequency), pairTickerA: "", pairTickerB: "", ...(s.close_only ? { closeOnly: true } : {}) },
+        settings: { mode: modeOf(subject.kind), frequency: c.frequency, freqKey: slowStochFreqKey(c.frequency), pairTickerA: "", pairTickerB: "", ...(s.close_only ? { closeOnly: true } : {}) },
         opts: { kind: s.signal, targetReturn: c.target_return_pct! / 100, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, minHold: s.min_hold_bars },
-        gridSize: s.grid,
+        gridSize: s.grid, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
       };
     },
-    asked: (s) => ({ signal: s.signal, grid: s.grid, close_only: s.close_only, min_hold_bars: s.min_hold_bars }),
+    asked: (s) => ({ signal: s.signal, grid: s.grid, close_only: s.close_only, min_hold_bars: s.min_hold_bars, ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, another price series (the open, a high) as the input, a return band in place of a target and a custom date range: the page itself has those",
     row: (r, side) => ({
       now: { configuration: r.now?.config ?? null, k: four(r.now?.k), d: four(r.now?.d), reading: r.now?.signal ?? null },
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), signals: c.signals, sides: (c.sides as Row[]).map(side) })),
@@ -378,25 +385,32 @@ export const OPTIMIZE: OptimizePage[] = [
       signal: z.enum(HARSI_SIGNAL_KINDS as [string, ...string[]]).default(HARSI_DEFAULTS.signalKind),
       grid: z.enum(HARSI_GRID_SIZES as [string, ...string[]]).default(HARSI_DEFAULTS.gridSize),
       min_hold_bars: MIN_HOLD(HARSI_DEFAULTS.minHold),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
       signal: "rsi_threshold, stoch_kd_cross, ha_flip or composite",
       grid: "quick, standard or deep: how many candle, RSI and Stochastic lengths, smoothings and levels are swept",
       min_hold_bars: "bars after a signal in which the next one isn't counted",
+      ...METRIC_DOC,
     },
     classified: false,
+    // The page offers pairs and its combined basket daily bars alone.
+    subjects: optimizerSubjects({ basketDaily: true }),
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/HarsiOptimizer.tsx handleRunOptimizer: the load's settings (lib/harsiEngine HarsiRunSettings) and the
     // page's optimizerParams (lib/harsiSweep HarsiSweepParams), here the page's defaults (lib/harsiDefaults) with
-    // what was asked. The RSI's smoothing, the candle smoothing and the Stochastic's fit stay the page's own.
-    spec: (c, s) => {
+    // what was asked. The RSI's smoothing, the candle smoothing and the Stochastic's fit stay the page's own. Pairs
+    // are its Pair Combo rows, a basket its Basket on "combined", a metric its Input Series.
+    spec: (c, s, subject = { kind: "names" }) => {
       const D = HARSI_DEFAULTS;
       return {
-        settings: { runMode: "basket", frequency: c.frequency, resampleMode: harsiResample(c.frequency), pairTickerA: "", pairTickerB: "" },
+        settings: { runMode: modeOf(subject.kind), frequency: c.frequency, resampleMode: harsiResample(c.frequency), pairTickerA: "", pairTickerB: "" },
         params: { kind: s.signal, rsiSmoothed: D.rsiSmoothed, candleSmoothing: D.candleSmoothing, stochFit: D.stochFit, targetReturn: c.target_return_pct! / 100, returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, minHold: s.min_hold_bars },
-        gridSize: s.grid,
+        gridSize: s.grid, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
       };
     },
-    asked: (s) => ({ signal: s.signal, grid: s.grid, min_hold_bars: s.min_hold_bars }),
+    asked: (s) => ({ signal: s.signal, grid: s.grid, min_hold_bars: s.min_hold_bars, ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, another price series (the open, a high) as the input, a return band in place of a target and a custom date range: the page itself has those",
     row: (r, side) => ({
       // The RSI is centred on 0 (−50 to 50); %K and %D are the Stochastic of it.
       now: { configuration: r.now?.config ?? null, rsi: four(r.now?.rsi), k: four(r.now?.k), d: four(r.now?.d), reading: r.now?.signal ?? null },
