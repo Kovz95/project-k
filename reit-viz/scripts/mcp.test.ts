@@ -73,7 +73,7 @@ import { CHART_KEYS, PAIRWISE_VIEW_OPENING, PAIR_TEMPLATES_KEY, pairTemplateOf, 
 import { BUILT_IN_VIEW_LABELS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS, PRESET_VIEWS, chartViewToSave } from "../client/src/lib/chartViews";
 import { WALLS_PREF_KEY, seedWalls, wallFromTickers, withUpsertedWall } from "../client/src/lib/wallDefs";
 import { WALL_LAYOUTS, WALL_SORTS } from "../server/mcp/wallTools";
-import { wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSorted, wallTemplatePatched } from "../client/src/lib/wallCardEdits";
+import { setTileOverride, summarizeIndicators, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSorted, wallTemplatePatched } from "../client/src/lib/wallCardEdits";
 import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
 import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
@@ -2970,7 +2970,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "edit_wall", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -4044,6 +4044,23 @@ test("the tools that change something: only with the box ticked, each as the sit
     assert.deepEqual(stored()[0].tileOverrides, { AAA: { metrics: ["Dividend Yield"] }, BBB: { overlayClose: true, metrics: ["P/FFO FY2"] } });
     assert.deepEqual([own.changed, own.was.tiles_own_series, own.now.tiles_own_series], [true, undefined, { AAA: "Dividend Yield", BBB: "P/FFO FY2" }]);
     assert.equal((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA", metric: "Dividend Yield" }] })).data.changed, false, "a tile's series as it is");
+    // A tile's own settings cleared, as the row's × does (lib/wallCardEdits setTileOverride with none): its series,
+    // + close, indicators and view all go.
+    const ind = { maLines: { sma: [{ period: 20 }, { period: 50 }] }, rsi: true, hiddenSubCharts: ["x"] };
+    put({ ...office, tileOverrides: { AAA: { metrics: ["Dividend Yield"] }, BBB: { overlayClose: true, indicators: ind, view: { logScale: true } } } }, towers);
+    assert.match((await run("edit_wall", { wall: "w-a", clear_tiles: ["CCC"] })).error!, /clear_tiles: CCC has no settings of its own on this wall \(the tiles with their own are AAA, BBB\)/);
+    assert.match((await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"], tile_series: [{ ticker: "aaa", metric: "P/FFO FY2" }] })).error!, /AAA is in tile_series and clear_tiles: give it one of the two/);
+    const cl = (await run("edit_wall", { wall: "w-a", clear_tiles: ["bbb", "BBB"] })).data;
+    const pageCleared = setTileOverride({ ...office, tileOverrides: { AAA: { metrics: ["Dividend Yield"] }, BBB: { overlayClose: true, indicators: ind, view: { logScale: true } } } } as never, "BBB", null);
+    assert.deepEqual(stored()[0].tileOverrides, pageCleared.tileOverrides, "the row's × as the card presses it");
+    assert.deepEqual(stored()[0].tileOverrides, { AAA: { metrics: ["Dividend Yield"] } });
+    assert.deepEqual(cl.tiles_cleared, { BBB: { series: "the wall's", overlay_close: true, indicators: summarizeIndicators(ind as never), view: true } });
+    assert.deepEqual(summarizeIndicators(ind as never), ["SMA×2", "RSI"], "the card's own label for them");
+    put({ ...office, tileOverrides: { AAA: { indicators: { hiddenSubCharts: ["x"] } } } }, towers);
+    assert.deepEqual((await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"] })).data.tiles_cleared, { AAA: { series: "the wall's", indicators: "own indicators" } }, "the card's words where its label is empty");
+    await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"] });
+    assert.equal("tileOverrides" in stored()[0], false, "the last one cleared leaves none");
+    assert.match((await run("edit_wall", { wall: "w-a", clear_tiles: ["AAA"] })).error!, /AAA has no settings of its own on this wall \(no tile has its own\)/);
     // On a pairs wall a tile is A/B, and a pair taken off the wall is none.
     put({ ...office, source: { kind: "pairs", legs: ["AAA", "BBB", "CCC"], excluded: ["AAA/CCC"] } }, towers);
     assert.match((await run("edit_wall", { wall: "w-a", tile_series: [{ ticker: "AAA", metric: "P/FFO FY2" }] })).error!, /AAA is no tile of this wall \(a pairs wall's tiles are A\/B\)/);
@@ -4065,6 +4082,8 @@ test("the tools that change something: only with the box ticked, each as the sit
     const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8");
     for (const line of [
       "const patch = (p: Partial<Wall>) => upsertWall(wallPatched(wall, p));",
+      "onClick={() => upsertWall(setTileOverride(wall, tk, null))}",
+      "{o.indicators ? ` · ${summarizeIndicators(o.indicators).join(\", \") || \"own indicators\"}` : \"\"}",
       "const patchTemplate = (p: Partial<Wall[\"template\"]>) => upsertWall(wallTemplatePatched(wall, p));",
       "const hasSlots = wallHasSlots(wall);",
       "const sortValue = wallSortValue(wall);",

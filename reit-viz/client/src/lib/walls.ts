@@ -173,27 +173,8 @@ export function applyTileEdit(wall: Wall, ticker: string, edit: { indicators?: A
   });
 }
 
-/** Human list of what an indicator config contains ("SMA×2, RSI, BOLLINGER"). */
-const IND_BOOKKEEPING = new Set(["hiddenSubCharts", "subTransforms", "subPaneOrder", "showLookbackWindow", "rsiFreq", "maFreq"]);
-export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
-  if (!ind) return [];
-  const out: string[] = [];
-  for (const [k, v] of Object.entries(ind as Record<string, unknown>)) {
-    if (IND_BOOKKEEPING.has(k) || v == null || v === false) continue;
-    if (Array.isArray(v)) { if (v.length) out.push(k.toUpperCase()); continue; }
-    if (typeof v === "object") {
-      const entries = Object.entries(v as Record<string, unknown>);
-      if (k === "maLines" || k === "instances") {
-        for (const [t, list] of entries) if (Array.isArray(list) && list.length) out.push(list.length > 1 ? `${t.toUpperCase()}×${list.length}` : t.toUpperCase());
-        continue;
-      }
-      if (k === "indicatorOverlays" || k === "registry") { for (const [t] of entries) out.push(t.toUpperCase()); continue; }
-      if (!entries.length) continue;
-    }
-    out.push(k.toUpperCase());
-  }
-  return [...new Set(out)];
-}
+// The card's label for a tile's indicators lives in lib/wallCardEdits (no React), which the connector reads too.
+export { summarizeIndicators } from "@/lib/wallCardEdits";
 
 // The store's key, the tile default, ids and the first-run seed live in lib/wallDefs (no React), which the
 // connector's save_wall builds a wall with too.

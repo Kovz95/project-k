@@ -4,6 +4,7 @@
 // the card asks first when the wall has one (wallHasSlots).
 import type { TileOverride, Wall, WallSort, WallTileTemplate } from "@/lib/walls";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
+import type { ActiveIndicators } from "@/components/ChartPane";
 
 /** Tiles a page: the wall's own, else every slot of its layout. */
 export function wallPageSize(wall: Wall): number {
@@ -63,3 +64,25 @@ export function setTileOverride(wall: Wall, ticker: string, override: TileOverri
 
 /** The card's tile overrides row: a ticker's tile plots its own series (its other own settings kept). */
 export const wallTileSeriesSet = (wall: Wall, ticker: string, metric: string): Wall => setTileOverride(wall, ticker, { ...(wall.tileOverrides?.[ticker] ?? {}), metrics: [metric] });
+
+/** Human list of what an indicator config contains ("SMA×2, RSI, BOLLINGER"). */
+const IND_BOOKKEEPING = new Set(["hiddenSubCharts", "subTransforms", "subPaneOrder", "showLookbackWindow", "rsiFreq", "maFreq"]);
+export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
+  if (!ind) return [];
+  const out: string[] = [];
+  for (const [k, v] of Object.entries(ind as Record<string, unknown>)) {
+    if (IND_BOOKKEEPING.has(k) || v == null || v === false) continue;
+    if (Array.isArray(v)) { if (v.length) out.push(k.toUpperCase()); continue; }
+    if (typeof v === "object") {
+      const entries = Object.entries(v as Record<string, unknown>);
+      if (k === "maLines" || k === "instances") {
+        for (const [t, list] of entries) if (Array.isArray(list) && list.length) out.push(list.length > 1 ? `${t.toUpperCase()}×${list.length}` : t.toUpperCase());
+        continue;
+      }
+      if (k === "indicatorOverlays" || k === "registry") { for (const [t] of entries) out.push(t.toUpperCase()); continue; }
+      if (!entries.length) continue;
+    }
+    out.push(k.toUpperCase());
+  }
+  return [...new Set(out)];
+}

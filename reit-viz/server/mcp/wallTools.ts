@@ -6,7 +6,7 @@ import { deserializeClassFilters, serializeClassFilters } from "@/lib/classFilte
 import { ALL_CLASS_KEYS, type ClassKey } from "@/lib/classTaxonomy";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
 import type { SavedScope } from "@/lib/scopeResolve";
-import { wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
+import { setTileOverride, summarizeIndicators, wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
 import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import type { Wall } from "@/lib/walls";
 import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
@@ -248,16 +248,18 @@ export function editWallTool(k: Kit): void {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   tool("edit_wall", {
     title: "Change a chart wall",
-    description: "Change a wall's settings on Chart Walls, as its card on the Walls page does: `name`; the series each tile plots (`metric`: a stored series by its exact name, list_metrics has them, or close); `overlay_close` (+ close); `sync_axis`; `crosshair` (window, all, off); `layout`; `per_page` (tiles a page, up to the layout's slots); `sort` (source order, ticker A→Z, or the metric low or high first) and `sort_metric` (a metric sort's own series; empty = the tile's); `tile_series` (one tile's own series, as the card's tile overrides row sets it; on a pairs wall a tile is A/B). A layout, tiles a page or sort re-flows every page, so on a wall arranged by hand (Arrange) it clears that arrangement, which the card asks about first: refused unless `clear_arrangement` is true. A setting given as it is changes nothing. `wall` is its id or exact name (delete_saved, kind wall, lists them). Its names and its tiles' own edits stay. It answers the settings before and after.",
+    description: "Change a wall's settings on Chart Walls, as its card on the Walls page does: `name`; the series each tile plots (`metric`: a stored series by its exact name, list_metrics has them, or close); `overlay_close` (+ close); `sync_axis`; `crosshair` (window, all, off); `layout`; `per_page` (tiles a page, up to the layout's slots); `sort` (source order, ticker A→Z, or the metric low or high first) and `sort_metric` (a metric sort's own series; empty = the tile's); `tile_series` (one tile's own series, as the card's tile overrides row sets it; on a pairs wall a tile is A/B). A layout, tiles a page or sort re-flows every page, so on a wall arranged by hand (Arrange) it clears that arrangement, which the card asks about first: refused unless `clear_arrangement` is true. A setting given as it is changes nothing. `clear_tiles` gives tiles back the wall's own settings, as the row's × does: their series, + close, indicators and view are dropped. `wall` is its id or exact name (delete_saved, kind wall, lists them). Its names stay. It answers the settings before and after.",
     inputSchema: {
       wall: z.string().min(1).max(120), name: z.string().min(1).max(80).optional(), metric: z.string().min(1).max(80).optional(),
       overlay_close: z.boolean().optional(), sync_axis: z.boolean().optional(), crosshair: z.enum(["window", "all", "off"]).optional(),
       layout: z.enum(WALL_LAYOUTS).optional(), per_page: z.number().int().min(1).max(16).optional(), sort: z.enum(WALL_SORTS).optional(),
       sort_metric: z.string().max(80).optional(), clear_arrangement: z.boolean().default(false),
       tile_series: z.array(z.object({ ticker: z.string().min(1).max(40), metric: z.string().min(1).max(80) }).strict()).min(1).max(50).optional(),
+      clear_tiles: z.array(z.string().min(1).max(40)).min(1).max(50).optional(),
     },
-    annotations: { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false, title: "Change a chart wall" },
-  }, (async (a: { wall: string; name?: string; metric?: string; overlay_close?: boolean; sync_axis?: boolean; crosshair?: "window" | "all" | "off"; layout?: GridLayout; per_page?: number; sort?: (typeof WALL_SORTS)[number]; sort_metric?: string; clear_arrangement: boolean; tile_series?: { ticker: string; metric: string }[] }) => {
+    // Destructive: clear_tiles drops a tile's own series and indicators, and clear_arrangement a hand-made arrangement.
+    annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: true, openWorldHint: false, title: "Change a chart wall" },
+  }, (async (a: { wall: string; name?: string; metric?: string; overlay_close?: boolean; sync_axis?: boolean; crosshair?: "window" | "all" | "off"; layout?: GridLayout; per_page?: number; sort?: (typeof WALL_SORTS)[number]; sort_metric?: string; clear_arrangement: boolean; tile_series?: { ticker: string; metric: string }[]; clear_tiles?: string[] }) => {
     const walls = await storedWalls(api, need);
     const byId = walls.find((w) => w.id === a.wall.trim());
     const named = byId ? [byId] : walls.filter((w) => same(w.name, a.wall));
@@ -317,6 +319,26 @@ export function editWallTool(k: Kit): void {
         w = wallTileSeriesSet(w, tk, m);
       }
     }
+    // The card's tile overrides row ×: the tile goes back to the wall's own settings (its series, + close, indicators
+    // and view all dropped: lib/wallCardEdits setTileOverride with none).
+    const tilesCleared: Record<string, Record<string, unknown>> = {};
+    if (a.clear_tiles) {
+      const own = Object.keys(w.tileOverrides ?? {});
+      for (const t of a.clear_tiles) {
+        const tk = t.trim().toUpperCase();
+        if (a.tile_series?.some((x) => x.ticker.trim().toUpperCase() === tk)) throw new Error(`${tk} is in tile_series and clear_tiles: give it one of the two`);
+        if (tilesCleared[tk]) continue;
+        const o = w.tileOverrides?.[tk];
+        if (!o) throw new Error(`clear_tiles: ${tk} has no settings of its own on this wall (${own.length ? `the tiles with their own are ${own.join(", ")}` : "no tile has its own"})`);
+        const ind = summarizeIndicators(o.indicators);
+        tilesCleared[tk] = {
+          series: o.metrics?.join(" + ") ?? "the wall's", ...(o.overlayClose == null ? {} : { overlay_close: o.overlayClose }),
+          // The row's label: the indicators' names, or "own indicators" where it has none to give.
+          ...(o.indicators ? { indicators: ind.length ? ind : "own indicators" } : {}), ...(o.view ? { view: true } : {}),
+        };
+        w = setTileOverride(w, tk, null);
+      }
+    }
     if (w === was) return { changed: false, id: was.id, settings: wallSettings(was), note: "every setting given is the wall's already: nothing written" };
     const cleared = wallHasSlots(was) && !wallHasSlots(w);
     if (cleared && !a.clear_arrangement) {
@@ -328,6 +350,7 @@ export function editWallTool(k: Kit): void {
     need(await api.post(wallsPrefPath, { value: { walls: next } }), "saving the wall");
     return {
       changed: true, id: stamped.id, was: wallSettings(was), now: wallSettings(stamped), ...(cleared ? { arrangement_cleared: true } : {}),
+      ...(Object.keys(tilesCleared).length ? { tiles_cleared: tilesCleared } : {}),
       ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : {}),
     };
   }), true);
