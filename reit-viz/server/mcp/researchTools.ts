@@ -252,8 +252,7 @@ export const OPTIMIZE: OptimizePage[] = [
     // The page's Frequency buttons for a list of names: its three, and the ROC on weeks or months carried onto the days.
     frequencies: WITH_PROJECTED,
     // Its Pair Combo rows and its Basket on "combined": neither has a peer group, so neither takes the relative basis.
-    // A pair is read on every day both legs have (lib/rocEngine's pair branch takes no date range).
-    subjects: optimizerSubjects({ relative: (s) => s.basis === "relative", pairsAllDays: true }),
+    subjects: optimizerSubjects({ relative: (s) => s.basis === "relative" }),
     allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/ROCOptimizer.tsx runOptimize's `runSettings` (lib/rocEngine RocOptimizeSettings): the page's state, here
     // its defaults (lib/rocDefaults) with what was asked. No hourly bars here.

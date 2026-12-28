@@ -28,7 +28,8 @@ export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", 
  *  each doesn't go with, by the pages' own rule. A pair runs on daily bars alone (the pages offer no other
  *  frequency in their pair modes), both run on the price (a metric is ignored there, so here it is refused), and
  *  neither has a peer group (a relative basis reads a name's class). `relative`: whether the settings ask for one.
- *  `pairsAllDays`: the page reads a pair on every day both legs have, whatever its date range says (ROC). */
+ *  `pairsAllDays`: the page reads a pair on every day both legs have, whatever its date range says (ROC did until
+ *  its page was changed, 2026-12-28; no entry asks for it now, and a page found doing the same can). */
 export const PAIRS_ALL_DAYS = "the page reads a pair on every day both legs have: its date range isn't applied to pairs";
 export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketBars?: string; pairsAllDays?: boolean } = {}) => {
   const refuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row): string | undefined => {

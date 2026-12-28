@@ -321,16 +321,20 @@ With `viz:write`:
       days; a configuration starts max(period × 5, 21) + 126 bars in (period × 21 + 126 on months).
     - Pairs are the page's Pair Combo rows, on daily bars; a basket its Basket on "combined", on any of the five
       bars. Neither reads a metric nor, on Optimize, the relative basis (a pair and a basket have no peers).
-    - **A pair has no period.** The page reads a pair on every day both legs have, whatever its date range says
-      (its pair branch takes none, in `runRocItem`, `loadRocWork` and `rocEvaluateRun` alike). The tools refuse a
-      `period` with pairs on ROC and the answer's `period` says there is none (a subject's `noPeriod`, in
-      `researchSubject.ts`). MA Cross and RSI Regime apply their date range to a pair. Not changed on the page.
-    - **The week still forming.** On its projected bars the page keeps the week (month) still forming
-      (`downsampleWeeklyLocal`), where its weekly and monthly bars leave it out. A cross made mid-week sits on the
-      newest bar, moves a bar forward each day until the week ends, and is gone if the week closes back. The
-      nightly screen's key carries the cross's bar, so a screen saved on those bars can post the same cross again
-      each night of that week. Said with the answer (a Screen's `caution`, Evaluate's `bars_note`). Not changed on
-      the page.
+    - **A pair follows the date range** (the page changed, 2026-12-28). The page read a pair on every day both
+      legs have, whatever range was picked: its three pair branches took none. Each now cuts the ratio by the rule
+      a name's bars are cut by (`pairInRange` in `lib/rocEngine.ts`, on `filterByDateRange`; "All" keeps every
+      day, and a range with under a year of days is skipped as a name is). The tools take a `period` with pairs
+      on ROC as elsewhere. The rule that refused one (`noPeriod` on a subject, `optimizerSubjects({ pairsAllDays })`)
+      stays for a page found doing the same, with no page under it; `mcp.test.ts` holds it directly.
+    - **Finished weeks and months on the projected bars** (the page changed, 2026-12-28). The page's own week
+      resampler kept the week (month) still forming, so a cross made mid-week sat on the newest bar, moved a bar
+      forward each day and could vanish, and a nightly screen saved on those bars posted it again each night (its
+      key carries the cross's bar). `downsampleWeeklyLocal` is the shared `weeklyDownsamplePrices` now, as RSI
+      Regime's projected bars are: the one period rule, finished periods only. Before the copy went, the two
+      were run against each other on 800 series (weeks and months, gaps, weekend sessions) with the forming
+      period kept: the same grouping each time. A screen saved on those bars before the change fires on finished
+      weeks from its next run.
     - A saved screen reopens the page in that mode, on that Input Series and frequency, with the signal type and
       the wait; the page's own saved state has always carried its pair list.
     - Checked on the real runs: every Evaluate signal on a metric, on pairs, on a basket and on the projected

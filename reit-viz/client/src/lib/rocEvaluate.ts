@@ -8,7 +8,7 @@ import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { ROC_SIGNAL_HANDLERS, detectSignals, SIGNAL_META } from "@/lib/rocSignalDetect";
 import { mapWeeklyToDaily, rocWarmup } from "@/lib/rocSweep";
-import { downsampleWeeklyLocal, fetchTickerPriceData } from "@/lib/rocEngine";
+import { downsampleWeeklyLocal, fetchTickerPriceData, pairInRange } from "@/lib/rocEngine";
 import { loadHourlyOhlc } from "@/lib/hourlyBars";
 import { downsampleWeekly } from "@/lib/weeklyDownsample";
 import { buildBacktestResult, type BacktestResult } from "@/lib/backtestResult";
@@ -54,11 +54,16 @@ export async function rocEvaluateRun(a: RocEvaluateInput): Promise<RocEvaluateOu
     if (!ratio || ratio.indices.length < 252) {
       return null;
     }
-    closes = ratio.prices;
-    highs = ratio.prices.slice();
-    lows = ratio.prices.slice();
-    priceDates = ratio.indices.map((i: number) => dates[i] ?? "");
-    globalIndexMap = ratio.indices.slice();
+    // Inside the date range, as a name's bars are (lib/rocEngine pairInRange).
+    const inRange = pairInRange(ratio.indices, ratio.prices, dates, dateRange);
+    if (inRange.closes.length < 252) {
+      return null;
+    }
+    closes = inRange.closes;
+    highs = closes.slice();
+    lows = closes.slice();
+    priceDates = inRange.priceDates;
+    globalIndexMap = inRange.globalIndexMap;
   } else if (mode === "basket") {
     if (basketTickers.length === 0) {
       return null;
