@@ -50,6 +50,8 @@ import { universalScreenKind } from "./universalScreens";
 import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
 import type { BuiltSavedChart } from "@/lib/savedChart";
 import { parsePairTicker } from "@/lib/pairSymbol";
+import { chartLink, encodeScanView, scanViewLink, SCAN_VIEW_MAX_CHARS } from "@/lib/chartLinks";
+import { paneConditions, scanChartSpec, SCAN_CHART_TF_ENUM, SCAN_CHART_TF_NAME } from "@/stock-alerts/viz/scan-charts";
 import { ratioCandlesAt } from "@/lib/ratioCandles";
 import { AFTER_H, AFTER_LABEL, DRIVERS, MIN_EPISODES, REGIME_PRESETS, driverOf, normalizeSpec as normalizeRegimeSpec, specLabel, stateNames, type DriverId, type RankValidateResult, type RegimeCourse, type RegimeSpec, type SensAxes, type SensCell } from "@shared/macroRegimes";
 import { courseCounts } from "@/lib/courseColumns";
@@ -2563,7 +2565,74 @@ export function siteReadTools(k: Kit): void {
     const all = (need(await api.get("/api/custom-charts"), "the saved charts") ?? []) as SavedChartRow[];
     const t = a.ticker ? upper(a.ticker) : "", q = (a.search ?? "").trim().toLowerCase();
     const rows = all.map(savedChartSummary).filter((c) => (!t || String(c.ticker ?? "").toUpperCase() === t) && (!q || String(c.name).toLowerCase().includes(q)));
-    return { saved_charts: all.length, ...(rows.length < all.length ? { matching: rows.length } : {}), charts: rows.slice(0, a.limit), where: "Charts, the My Charts menu" };
+    // Each with its link (lib/chartLinks `?chart=<id>`), which Charts opens as its My Charts menu opens one.
+    const linked = rows.slice(0, a.limit).map((c) => ({ ...c, ...(d.origin && typeof c.id === "number" ? { open_it: chartLink(d.origin, c.id) } : {}) }));
+    return { saved_charts: all.length, ...(rows.length < all.length ? { matching: rows.length } : {}), charts: linked, where: "Charts, the My Charts menu" };
+  }));
+
+  // A scan's own view on Charts (stock-alerts/viz/scan-charts), as a link: the view the Scanner's chart icon opens on a
+  // result, built by the page's own scanChartSpec and carried whole in the link (lib/chartLinks `?scanview=`), which
+  // Charts opens over its layout. Nothing is stored. Each chart is read once as the view reads it
+  // (scanner-actions.getIndicatorSeries), so a test or a name the engine can't read is refused here, not on the page.
+  tool("scan_view_link", {
+    title: "A link to a scan's view on Charts",
+    description: [
+      "A link that opens a scan's own view on Charts for one name or a pair (A/B, A ÷ B): what the Scanner's chart icon opens on a result, one chart per timeframe the scan reads, on the alert engine's bars, with each test's answer on every bar. Nothing is saved: the link carries the view, and Back goes to the Scanner.",
+      "The scan is `conditions` (engine tests, as screen takes them) joined by `logic` on `timeframe`, or `groups` of { timeframe, conditions, logic } joined by `group_logic`. `match_date` (YYYY-MM-DD) is the bar a look-back scan matched on, `lookback_bars` its look-back, `label` its name.",
+      "Each chart is read once as the view reads it: a test the engine can't read, or a name it has no bars for, is refused.",
+    ].join(" "),
+    inputSchema: {
+      ticker: z.string().min(1).max(40),
+      conditions: z.array(z.string().min(1).max(300)).max(30).optional(),
+      logic: z.enum(["AND", "OR"]).default("AND"),
+      timeframe: TF.default("daily"),
+      groups: z.array(z.object({ timeframe: TF, conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND") }).strict()).min(1).max(4).optional(),
+      group_logic: z.enum(["AND", "OR"]).default("AND"),
+      lookback_bars: z.number().int().min(0).max(250).default(0),
+      match_date: z.string().regex(/^[0-9]{4}-[0-9]{2}-[0-9]{2}$/).optional(),
+      label: z.string().max(80).optional(),
+    },
+    annotations: { ...READ_ONLY, title: "A link to a scan's view on Charts" },
+  }, (async (a: {
+    ticker: string; conditions?: string[]; logic: "AND" | "OR"; timeframe: keyof typeof SCAN_TF; groups?: { timeframe: keyof typeof SCAN_TF; conditions: string[]; logic: "AND" | "OR" }[];
+    group_logic: "AND" | "OR"; lookback_bars: number; match_date?: string; label?: string;
+  }, ctx: Ctx) => {
+    if (!a.conditions?.length === !a.groups?.length) throw new Error("give `conditions` (one timeframe) or `groups` (several), one of the two");
+    if (!d.origin) throw new Error("the site's address isn't known on this connection, so no link can be made");
+    const pair = a.ticker.includes("/") ? parsePairTicker(a.ticker) : null;
+    if (a.ticker.includes("/") && !pair) throw new Error(`"${a.ticker}" isn't a pair as A/B`);
+    if (pair && (pair.a.startsWith("BASKET:") || pair.b.startsWith("BASKET:"))) throw new Error("a basket leg isn't taken here: the Scanner's pairs are two names");
+    const legs = pair ? [pair.a, pair.b] : [upper(a.ticker.trim())];
+    if (pair && pair.a === pair.b) throw new Error(`${pair.a}/${pair.b} is one name over itself`);
+    // The Scanner's results are the alert price database's symbols, which the view reads.
+    const { symbol } = await alertSymbols(api, legs, ctx);
+    const missing = legs.filter((t) => !symbol.has(t));
+    if (missing.length) throw new Error(`not in the alert price database: ${missing.join(", ")}`);
+    // The scan as the Scanner's question holds one (viz/scan-alerts ScanQuestion), then the page's own view of it.
+    const q = {
+      timeframe: SCAN_TF[a.timeframe], mixed: !!a.groups, conditions: a.conditions ?? [], combinationLogic: a.logic,
+      groups: (a.groups ?? []).map((g) => ({ timeframe: SCAN_TF[g.timeframe], conditions: g.conditions, logic: g.logic })),
+      groupLogic: a.group_logic, lookbackDays: a.lookback_bars,
+    };
+    const spec = scanChartSpec(q as unknown as Parameters<typeof scanChartSpec>[0], {
+      ticker: symbol.get(legs[0])!, ...(pair ? { ticker2: symbol.get(legs[1])!, isRatio: true } : {}), matchDate: a.match_date ?? null,
+    }, { label: a.label ?? null });
+    const param = encodeScanView(spec);
+    if (param.length > SCAN_VIEW_MAX_CHARS) throw new Error(`the view is too long for a link (${param.length} characters, at most ${SCAN_VIEW_MAX_CHARS}): fewer or shorter tests`);
+    const charts: Record<string, unknown>[] = [];
+    for (const p of spec.panes) {
+      const tf = SCAN_CHART_TF_NAME[p.tf];
+      const r = await sa<{ error?: string; bars?: { time: string | null }[] }>(api, "scanner-actions", "getIndicatorSeries",
+        [{ ticker: spec.ticker, ...(spec.ticker2 ? { ticker2: spec.ticker2 } : {}), timeframe: SCAN_CHART_TF_ENUM[p.tf], conditions: paneConditions(p), maxBars: 300 }], ctx);
+      if (r.error) throw new Error(`${tf}: ${r.error}`);
+      if (!r.bars?.length) throw new Error(`${tf}: no price history for ${spec.name}`);
+      charts.push({ timeframe: tf.toLowerCase(), tests: paneConditions(p), newest_bar: r.bars[r.bars.length - 1].time?.slice(0, p.tf === "1h" ? 16 : 10) ?? null });
+    }
+    return {
+      open_it: scanViewLink(d.origin, spec), name: spec.name, ...(spec.label ? { label: spec.label } : {}), charts,
+      ...(spec.panes.length > 1 ? { group_logic: spec.groupLogic } : {}), ...(spec.matchDate ? { matched_on: spec.matchDate } : {}),
+      saved: "nothing: the link carries the view",
+    };
   }));
 
   tool("tags", {
@@ -4211,7 +4280,9 @@ export function siteWriteTools(k: Kit): void {
       ...((built.panes ?? []).length ? { on_panes: Object.fromEntries((built.panes ?? []).map((p) => [p.metric, {
         drawn: p.drawn, ...(p.engine.length ? { engine_lines: p.engine } : {}), ...(p.omitted.length ? { not_drawn: p.omitted } : {}),
       }])) } : {}),
-      open_it: `Charts, the My Charts menu: it is listed under ${t}`, saved_charts: have.length + (twin ? 0 : 1),
+      // Its link (lib/chartLinks `?chart=<id>`) opens it as the My Charts menu does.
+      open_it: d.origin && typeof (stored?.id ?? twin?.id) === "number" ? chartLink(d.origin, (stored?.id ?? twin?.id)!) : `Charts, the My Charts menu: it is listed under ${t}`,
+      listed: `Charts, the My Charts menu, under ${t}`, saved_charts: have.length + (twin ? 0 : 1),
     };
   }), true);
 

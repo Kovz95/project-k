@@ -183,8 +183,21 @@ What a person would otherwise click together, left saved for them to open.
   Refused too: one Charts draws on candles only (a registry indicator that neither `worksOnCloseOnly` nor takes
   `ownCandles`: ChartPane draws nothing for it on a line, CCI for one), a valuation (a pane of its own), a test, a
   pane not in `panes`, the price pane, and a pair (the hand-off puts nothing on a pair's panes).
-- **Still to build under A1** (§8): a scan's own view on Charts saved to open, and a link that opens a saved chart
-  directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
+- **Links that open Charts** (2026-12-28, `client/src/lib/chartLinks.ts`, pure). Charts reads two parameters of the
+  address's query when it mounts (`pages/Dashboard.tsx`), as it reads `?ticker=`, and takes both out once read, so a
+  reload opens Charts as usual:
+  - `?chart=<id>` opens a saved chart by the My Charts menu's own loader (`handleLoadCustomChart`). The first name's
+    auto-load waits for it; a workspace restore that lands within 15 s of it (the start-up load) is applied and the
+    chart opened again over it; a chart that isn't there says so and Charts opens as usual. `save_chart` and
+    `list_charts` answer each chart's link (`open_it`).
+  - `?scanview=<…>` is a scan's own view (`viz/scan-charts`), the one the Scanner's chart icon opens on a result,
+    carried whole in the link (base64url JSON, at most 6,000 characters for nginx's 8 KB request line), so nothing is
+    stored and the link keeps. Charts opens it over its layout as it opens the icon's hand-off, which it wins over. A
+    link is typed, so each chart in it is checked too (`scanViewFromSearch`; the hand-off's check is
+    `isScanChartSpec`). `scan_view_link` builds it with the page's own `scanChartSpec` from a scan (a name or a pair,
+    `conditions` on a timeframe or `groups` of timeframes, the look-back, the matched bar, a label), reads each chart
+    once as the view does (`scanner-actions.getIndicatorSeries`) and refuses what the view would fail on.
+- **A1 is built** (§8).
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
 preset (its list and filters), a multi-timeframe setup. Each needs the page's builder as a pure module first, the
@@ -948,8 +961,8 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 282: 232 covered, 18 partly, 11 to build, 8 off, 13 need none |
-| Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
+| Things a person does on viz's pages | 283: 233 covered, 18 partly, 11 to build, 8 off, 13 need none |
+| Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
 
@@ -971,6 +984,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Create an alert from what is on the chart | ✅ `create_alerts` |
 |  | Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open | ✅ `save_chart` |
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
+|  | A link that opens a saved chart (?chart=<id>), as the My Charts menu opens one | ✅ `save_chart`, `list_charts` |
 |  | A saved chart of a pair (A ÷ B: its candles, its indicators and its series) | ✅ `save_chart` |
 |  | A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %) | ✅ `save_chart` |
 |  | A saved chart with indicators on a metric pane | ✅ `save_chart` |
@@ -1346,7 +1360,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Alerts from a scan; a nightly scan alert | ✅ `create_alerts`, `save_nightly_scan` |
 |  | Save a Scanner template, or delete one you saved | ✅ `save_scan_setup`, `delete_saved` |
 |  | Save a preset with its list and filters, or delete one | ✅ `save_scanner_preset`, `delete_saved` |
-|  | A scan's own view on Charts, saved to open | ☐ A1 |
+|  | A scan's own view on Charts, as a link that opens it (the chart icon's view, carried whole in the link) | ✅ `scan_view_link` |
 |  | Its nightly screen (`alert-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_nightly_scan` |
 | **Breadth** `/stock-alerts/breadth` | Share of each group above its averages, and what followed | ✅ `breadth` |
 | **Direction Ranks** `/stock-alerts/direction` | Which way every stock and pair of a group points | ✅ `direction_ranks` |

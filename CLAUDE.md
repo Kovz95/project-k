@@ -814,6 +814,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   name's own. The benchmark handed in must be on those daily bars: `benchmarkOnBars` (`lib/peerBenchmark.ts`). A
   date preset (`createDateRangeFromPreset`) is calendar time: 10Y is ten years to the day. Tests:
   `forward-returns`, and `research-run` for MA Cross and ROC on daily, weekly and monthly bars.
+- **Links into Charts** (`client/src/lib/chartLinks.ts`): `?chart=<id>` opens a saved chart (`save_chart` and
+  `list_charts` answer it), `?scanview=` a scan's own view carried whole (`scan_view_link`, built by the page's
+  `scanChartSpec`). Charts reads both when it mounts and takes them out of the address.
 - **A chart saved to open** (`save_chart`): one of Charts' own saved charts (My Charts, `/api/custom-charts`), never a
   workspace, which reloads the app with every page it doesn't carry at its defaults. Its state is built in the
   screens' worker (`research-chart-state`, `client/src/lib/savedChart.ts`) from the page's own pieces: a view's
