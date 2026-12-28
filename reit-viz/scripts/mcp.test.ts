@@ -9187,7 +9187,7 @@ test("research_evaluate, Slow Stochastic, TVA, Oscillators and ROC: each page's 
       // A configuration the page's Screen refuses is refused here in the Screen's words.
       [{ page: "oscillators", settings: { family: "ewo", ewo_fast: 34, ewo_slow: 34 } }, /oscillators's settings: ewo_fast has to be under ewo_slow/],
       [{ page: "roc", settings: { signal: "fast_slow_cross", roc_period: 50, slow_period: 50 } }, /roc's settings: roc_period has to be under slow_period/],
-      [{ page: "slowstoch", settings: { signal: "kd" } }, /slowstoch's settings: signal/], [{ page: "tva", frequency: "hourly" }, /^tva takes no hourly bars here: hourly bars run on slowstoch, oscillators, roc, harsi$/],
+      [{ page: "slowstoch", settings: { signal: "kd" } }, /slowstoch's settings: signal/], [{ page: "tva", frequency: "hourly" }, /^tva takes no hourly bars here: hourly bars run on slowstoch, oscillators, roc, harsi, maslope$/],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await call(args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
@@ -9822,7 +9822,7 @@ test("research tools, Z-Score and Momentum widened: the projected bars on every 
         [{ page, pairs: ["AAA/BBB"], frequency: "weekly" }, new RegExp(`${page}: pairs run on daily bars: the page offers no other frequency for them \\(asked for weekly\\)`)],
         [{ page, pairs: ["AAA/BBB"], frequency: "weekly_on_daily" }, new RegExp(`${page}: pairs run on daily bars`)],
       ];
-      for (const [args, why] of [...pairBars, [{ page, tickers: ["AAA"], frequency: "hourly" }, new RegExp(`^${page} takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi$`)]] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args));
+      for (const [args, why] of [...pairBars, [{ page, tickers: ["AAA"], frequency: "hourly" }, new RegExp(`^${page} takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi, maslope$`)]] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args));
       assert.equal(site.tryPosts.length, tries, `${page}: refused before anything runs`);
 
       // ── research_screen: the projected bars; the page's Screen takes names alone.
@@ -9942,7 +9942,7 @@ test("research tools, Combo widened: the projected bars on every run, pairs and 
       [{ page, pairs: ["AAA/BBB"], frequency: "weekly_on_daily", settings: { trigger } }, /combo: pairs run on daily bars/],
     ];
     for (const [args, why] of pairBars) assert.match((await run("research_optimize", { ...args, settings: {} })).error ?? "", why, JSON.stringify(args));
-    assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", /^combo takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi$/);
+    assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", /^combo takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi, maslope$/);
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
     // ── research_screen: the projected bars; the page's Screen takes names alone.
@@ -10165,8 +10165,8 @@ test("research tools, hourly bars on Oscillators, ROC, Slow Stochastic and HARSI
   assert.match((await run("research_optimize", { page: "roc", tickers: ["AAA"], frequency: "hourly", settings: { basis: "relative" } })).error ?? "",
     /roc: hourly runs read each name's own returns: the peers' median is daily, and the page runs hourly bars absolute whatever its basis says/);
   // A page whose run takes no hourly bars says which do.
-  for (const page of ["tva", "z", "momentum"]) assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi$`), page);
-  for (const page of ["z", "tva"]) assert.match((await run("research_evaluate", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on slowstoch, oscillators, roc, harsi$`), page);
+  for (const page of ["tva", "z", "momentum"]) assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi, maslope$`), page);
+  for (const page of ["z", "tva"]) assert.match((await run("research_evaluate", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on slowstoch, oscillators, roc, harsi, maslope$`), page);
   await c.close();
 });
 
@@ -10277,8 +10277,8 @@ test("research tools, hourly bars on MA Slope: Optimize, Evaluate, the Screen an
     // ── save_research_screen: what the page's Alert me saves on hourly bars, reopening the page on them.
     const before = site.screens.length;
     const saved = (await run("save_research_screen", { page: "maslope", tickers: ["AAA", "GLOB"], frequency: "hourly", name: "Hourly turns" })).data;
-    const made = site.screens.at(-1) as { kind: string; spec: Record<string, any>; config: Record<string, any> };
-    assert.deepEqual([site.screens.length, made.kind, made.spec.freq, made.spec.primaryHorizonBars, made.config.settings.freq, made.config.primaryH], [before + 1, "ma-slope", "hourly", 130, "hourly", 130]);
+    const made = site.screens.at(-1) as { screenId: string; spec: Record<string, any>; config: Record<string, any> };
+    assert.deepEqual([site.screens.length, made.screenId, made.spec.freq, made.spec.primaryHorizonBars, made.config.settings.freq, made.config.primaryH], [before + 1, "ma-slope", "hourly", 130, "hourly", 130]);
     assert.match(saved.hourly, NOTE);
     // ── Refused before anything runs.
     const tries = site.tryPosts.length;
@@ -12060,7 +12060,7 @@ test("save_research_screen: what each page's Alert me posts for a screen that ha
   for (const [bad, why] of [
     [{ page: "roc", tickers: names, settings: { signal: "fast_slow_cross", roc_period: 60 } }, /roc_period has to be under slow_period/], [{ page: "tva", tickers: names, settings: { mult: 5 } }, /no setting "mult"/],
     [{ page: "rsi", tickers: names, fired: "latest_bar", within_bars: 3 }, /within_bars goes with fired: recent/], [{ page: "rsi" }, /give tickers or a saved list/], [{ page: "nosuchpage", tickers: names }, /page/],
-    [{ page: "tva", tickers: names, frequency: "hourly" }, /frequency/],
+    [{ page: "tva", tickers: names, frequency: "hourly" }, /^tva's Screen takes no hourly bars: hourly screens run on maslope, whose Alert me takes them$/],
   ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_research_screen", bad)).error!, why);
   assert.deepEqual([site.screens.length, site.tryPosts.length], [count2, tries2], "nothing ran and nothing was saved");
   // A screen that fails isn't saved; one still on its first run isn't saved yet, and is once it has run.
