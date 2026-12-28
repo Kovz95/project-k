@@ -4,8 +4,7 @@
 // through the per-instance API (getMaLines / setMaLines, getInstances / setInstances), so it is stored exactly as one
 // added by hand, and one already there isn't added twice.
 import type { ActiveIndicators } from "@/components/ChartPane";
-import type { PaneInfo, PlottedSeries } from "@/pages/Dashboard";
-import { flagSetting, handoffSeriesLabel, type HandoffIndicator, type HandoffSeries } from "@/lib/chartIndicatorHandoff";
+import { flagSetting, type HandoffIndicator } from "@/lib/chartIndicatorHandoff";
 import { getInstances, nextIid, setInstances, textOf } from "@/lib/indicatorInstances";
 import { ALERT_EXPR_ID, ALERT_EXPR_PRICE_ID } from "@/lib/indicatorRegistry";
 import { getMaLines, MA_KEYS, setMaLines, type MaKey } from "@/lib/maLines";
@@ -81,43 +80,4 @@ export function applyHandoffIndicators(
     }
   }
   return { ind, applied, labels };
-}
-
-/** The panes' series, by pane (ChartArea's seriesByPane, moved out as it stood): a series whose pane isn't there goes
- *  to the first pane. */
-export function seriesByPaneOf(panes: readonly PaneInfo[], plottedSeries: readonly PlottedSeries[]): Record<number, PlottedSeries[]> {
-    const map: Record<number, PlottedSeries[]> = {};
-    for (const p of panes) {
-      map[p.id] = [];
-    }
-    for (const s of plottedSeries) {
-      if (map[s.paneIndex] !== undefined) {
-        map[s.paneIndex].push(s);
-      } else if (panes.length > 0) {
-        // Fallback to first pane
-        map[panes[0].id]?.push(s);
-      }
-    }
-    return map;
-}
-
-/** The pane a hand-off's indicators go on (ChartArea's hand-off, moved out as it stood); none while it isn't there. */
-export function handoffTargetPane(
-  panes: readonly PaneInfo[], seriesByPane: Record<number, PlottedSeries[]>, activeTicker: string, hs: HandoffSeries | undefined,
-): PaneInfo | undefined {
-    const upper = activeTicker.toUpperCase();
-    const closeTicker = (p: PaneInfo) => (p.ticker || (seriesByPane[p.id] || []).find((s) => s.metric === "close")?.ticker || "").toUpperCase();
-    const hasClose = (p: PaneInfo) => (seriesByPane[p.id] || []).some((s) => s.metric === "close");
-    // Only THIS ticker's pane for the researched series — never another
-    // ticker's pane that happens to have loaded first. Price research targets
-    // the close pane; a metric (P/FFO…) targets that metric's pane; a ratio
-    // targets the A/B ratio pane.
-    // Derived (RSI of price…) and price-variant (HL/2, Log…) panes are named series.
-    const derivedName = hs?.kind === "derived" || (hs?.kind === "price" && hs.variant && hs.variant !== "close") ? handoffSeriesLabel(hs) : null;
-    const target = hs?.kind === "metric" || derivedName
-      ? panes.find((p) => (p.ticker || "").toUpperCase() === upper && (seriesByPane[p.id] || []).some((s) => s.metric === (derivedName ?? (hs as { metric: string }).metric)))
-      : hs?.kind === "ratio"
-      ? panes.find((p) => (seriesByPane[p.id] || []).some((s) => s.metric === "ratio"))
-      : panes.find((p) => closeTicker(p) === upper && hasClose(p));
-    return target;
 }

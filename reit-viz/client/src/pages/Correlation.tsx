@@ -33,7 +33,6 @@ import type { CorrFrequency, LegTransform } from "@/lib/correlationEngine";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import { HourlyTimeZone } from "@/components/TimeZonePicker";
 import type { ActiveIndicators } from "@/components/ChartPane";
-import { CHART_KEYS, PAIRWISE_VIEW_OPENING, PAIR_TEMPLATES_KEY, pairTemplateOf, pairTemplatesWithout, sanitizeTransform, withPairTemplate, type LegChange, type LegChanges, type PairTemplate } from "@/lib/corrPairTemplates";
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import IndicatorsPanel, { cloneIndicators } from "@/components/IndicatorsPanel";
 import type { PaneInfo, PlottedSeries } from "@/pages/Dashboard";
@@ -142,7 +141,6 @@ import { useGlobalUniverse } from "@/lib/globalUniverse";
 import { CORR_PARTS, corrHint } from "@/lib/hints/correlation";
 import { getHint, type Hint } from "@/lib/hints/types";
 import { ValuationAsOfChip } from "@/components/ValuationAsOf";
-import { MATRIX_LISTS_KEY, matrixListsUpdated, matrixListsWithSaved, matrixListsWithout, sanitizeMatrixLists, type MatrixList } from "@/lib/matrixLists";
 
 // ── Types ──
 interface TickerMeta {
@@ -253,6 +251,7 @@ const MULTI_WINDOW_COLORS: Record<number, string> = {
   252: "#f59e0b",
 };
 
+const CHART_KEYS = ["levels", "rolling", "rollingBeta", "tfDivergence", "scatter", "crossCorr", "acfA", "acfB"] as const;
 const CHART_LABELS: Record<string, string> = {
   levels: "Levels",
   rolling: "Rolling Corr",
@@ -290,7 +289,10 @@ const CORR_FREQS: { value: CorrFrequency; label: string }[] = [
 ];
 const asCorrFreq = (v: unknown): CorrFrequency | undefined => CORR_FREQS.find((f) => f.value === v)?.value;
 
-// LegChange / LegChanges (a leg's sensitivity mode, kept with its metric): lib/corrPairTemplates.
+/** Sensitivity mode: how a leg's metric is measured, when chosen. Kept with the metric it was chosen
+ *  for, so a new ticker keeps it and a new metric starts on its own default. */
+interface LegChange { metric: string; mode: ChangeMode }
+type LegChanges = { a?: LegChange; b?: LegChange };
 /** The stock metric whose change can be measured either way; null for price, macro and basket legs,
  *  and for an indicator that replaces the metric's units. */
 function changeableMetric(spec: string, t: LegTransform | null): string | null {
@@ -330,7 +332,37 @@ function legLabel(spec: string, t?: LegTransform | null): string {
   return t ? `${TRANSFORM_TAGS[t.kind]}${t.period}(${base})` : base;
 }
 
-// Pairwise templates (PairTemplate, the key, how the Save makes one): lib/corrPairTemplates.
+// ── Pairwise templates: everything about the analysis EXCEPT the tickers ──
+// (metrics per leg, transforms, lag, mode, frequency, windows, plots, layout,
+// indicators). Applying keeps the current tickers and swaps the config in.
+interface PairTemplate {
+  id: string;
+  name: string;
+  metricA: string | null;   // stock metric for leg A; null when the leg was macro
+  macroA: string | null;    // full MACRO: spec (used verbatim)
+  metricB: string | null;
+  macroB: string | null;
+  transformA: LegTransform | null;
+  transformB: LegTransform | null;
+  corrMode: string;
+  corrFreq: CorrFrequency;
+  corrWindow: string;
+  corrLag: string;
+  visibleWindows: number[];
+  customWindow: string;
+  customWindowOn: boolean;
+  visibleCorrCharts: string[];
+  corrLayout: GridLayout;
+  corrPanesVisible: number | "all";
+  corrTimeRange: string;
+  corrSample?: CorrSample;
+  corrChange?: LegChanges;
+  indicators: Record<number, ActiveIndicators>;
+}
+
+// Templates/presets are server-synced (shared across computers); localStorage
+// is only the boot cache — see serverPrefs.ts.
+const PAIR_TEMPLATES_KEY = "reit-viz:corr-pair-templates";
 function loadPairTemplates(): PairTemplate[] {
   try {
     const raw = JSON.parse(localStorage.getItem(PAIR_TEMPLATES_KEY) || "[]");
@@ -343,8 +375,14 @@ function persistPairTemplates(list: PairTemplate[]): void {
   saveServerPref(PAIR_TEMPLATES_KEY, list);
 }
 
-// Named custom lists for the Matrix tab's Custom scope (server-synced): lib/matrixLists, which the connector's
-// save_matrix_list saves with.
+// Named custom lists for the Matrix tab's Custom scope (server-synced).
+interface MatrixList { id: string; name: string; specs: string[] }
+const MATRIX_LISTS_KEY = "reit-viz:corr-matrix-lists";
+function sanitizeMatrixLists(raw: any): MatrixList[] {
+  if (!Array.isArray(raw)) return [];
+  return raw.filter((l) => l && typeof l.id === "string" && typeof l.name === "string" && Array.isArray(l.specs))
+    .map((l) => ({ id: l.id, name: l.name, specs: l.specs.filter((s: any) => typeof s === "string") }));
+}
 function loadMatrixLists(): MatrixList[] {
   try {
     return sanitizeMatrixLists(JSON.parse(localStorage.getItem(MATRIX_LISTS_KEY) || "[]"));
@@ -353,7 +391,14 @@ function loadMatrixLists(): MatrixList[] {
   }
 }
 
-// sanitizeTransform (a transform a template or a link carries): lib/corrPairTemplates.
+function sanitizeTransform(raw: any): LegTransform | null {
+  if (!raw || typeof raw !== "object") return null;
+  const kinds = ["rsi", "sma", "ema", "roc", "zscore", "vol"];
+  if (!kinds.includes(raw.kind)) return null;
+  const period = parseInt(raw.period);
+  if (!Number.isFinite(period) || period < 2 || period > 500) return null;
+  return { kind: raw.kind, period };
+}
 
 // ── Helpers ──
 
@@ -3195,15 +3240,15 @@ export default function Correlation() {
   const [corrMode, setCorrMode] = useState<string>(initialHandoff?.mode ?? PAIRWISE_DEFAULTS.mode);
   const [corrWindow, setCorrWindow] = useState(initialHandoff?.window ? String(initialHandoff.window) : String(PAIRWISE_DEFAULTS.window));
   // Which rolling windows are visible (user can toggle)
-  const [visibleWindows, setVisibleWindows] = useState<Set<number>>(new Set(PAIRWISE_VIEW_OPENING.visibleWindows));
+  const [visibleWindows, setVisibleWindows] = useState<Set<number>>(new Set([60, 252]));
   // Which pairwise charts are visible (user can toggle)
   const [visibleCorrCharts, setVisibleCorrCharts] = useState<Set<string>>(() => new Set(CHART_KEYS));
   // Chart-area layout (mirrors the Charts tab): grid organization + panes shown at once
-  const [corrLayout, setCorrLayout] = useState<GridLayout>(PAIRWISE_VIEW_OPENING.corrLayout);
-  const [corrPanesVisible, setCorrPanesVisible] = useState<number | "all">(PAIRWISE_VIEW_OPENING.corrPanesVisible);
+  const [corrLayout, setCorrLayout] = useState<GridLayout>("2x2");
+  const [corrPanesVisible, setCorrPanesVisible] = useState<number | "all">(4);
   // Visible time window for the LWC panes (Charts parity): data stays loaded,
   // so anything tighter than Max leaves room to pan/scroll back through history.
-  const [corrTimeRange, setCorrTimeRange] = useState(initialHandoff?.timeRange ?? PAIRWISE_VIEW_OPENING.corrTimeRange);
+  const [corrTimeRange, setCorrTimeRange] = useState(initialHandoff?.timeRange ?? "1Y");
   // History the cards, scatter, lag profile and diagnostics use.
   const [corrSample, setCorrSample] = useState<CorrSample>(initialHandoff?.sample ?? PAIRWISE_DEFAULTS.sample);
 
@@ -3266,7 +3311,7 @@ export default function Correlation() {
   // Custom rolling window (bars) alongside the 30/60/120/252 presets. A quarterly run's window is
   // shown on its own line: the presets are 7 to 63 years of quarters.
   const handoffCustom = initialHandoff?.freq === "quarterly" && initialHandoff.window ? String(initialHandoff.window) : null;
-  const [customWindow, setCustomWindow] = useState(handoffCustom ?? PAIRWISE_VIEW_OPENING.customWindow);
+  const [customWindow, setCustomWindow] = useState(handoffCustom ?? "90");
   const [customWindowOn, setCustomWindowOn] = useState(!!handoffCustom);
   // Lag in bars: correlate A(t) with B(t − lag); same series + lag = autocorrelation
   const [corrLag, setCorrLag] = useState(String(initialHandoff?.lag ?? PAIRWISE_DEFAULTS.lag));
@@ -3312,14 +3357,19 @@ export default function Correlation() {
     setMatrixLists(next);
     saveServerPref(MATRIX_LISTS_KEY, next);
   }, []);
-  // Saving under an existing name overwrites that list (case-insensitive): lib/matrixLists.
+  // Saving under an existing name overwrites that list (case-insensitive).
   const saveMatrixList = useCallback(() => {
     if (matrixSpecs.length === 0) return;
-    persistMatrixLists(matrixListsWithSaved(matrixLists, matrixListName, matrixSpecs, Date.now()));
+    const name = matrixListName.trim() || `List ${matrixLists.length + 1}`;
+    const existing = matrixLists.find((l) => l.name.toLowerCase() === name.toLowerCase());
+    const next = existing
+      ? matrixLists.map((l) => (l.id === existing.id ? { ...l, specs: [...matrixSpecs] } : l))
+      : [...matrixLists, { id: `ml_${Date.now().toString(36)}`, name, specs: [...matrixSpecs] }];
+    persistMatrixLists(next);
     setMatrixListName("");
   }, [matrixSpecs, matrixListName, matrixLists, persistMatrixLists]);
   const deleteMatrixList = useCallback((id: string) => {
-    persistMatrixLists(matrixListsWithout(matrixLists, id));
+    persistMatrixLists(matrixLists.filter((l) => l.id !== id));
   }, [matrixLists, persistMatrixLists]);
 
   const toggleWindow = useCallback((w: number) => {
@@ -3440,11 +3490,30 @@ export default function Correlation() {
 
   const saveCurrentTemplate = useCallback(() => {
     const name = templateName.trim() || `Template ${pairTemplates.length + 1}`;
-    const tpl = pairTemplateOf({
-      specA, specB, corrTransformA, corrTransformB, corrMode, corrFreq, corrWindow, corrLag, visibleWindows, customWindow, customWindowOn,
-      visibleCorrCharts, corrLayout, corrPanesVisible, corrTimeRange, corrSample, corrChange, indicatorsMap,
-    }, name, Date.now());
-    const next = withPairTemplate(pairTemplates, tpl);
+    const legInfo = (spec: string) =>
+      spec.startsWith("MACRO:")
+        ? { metric: null as string | null, macro: spec }
+        : isBasketSpec(spec)
+          // Basket legs are close-only — no metric to carry; applying the
+          // template keeps the current basket leg as-is.
+          ? { metric: null as string | null, macro: null as string | null }
+          : { metric: spec.split(":").slice(1).join(":") || "close", macro: null as string | null };
+    const a = legInfo(specA);
+    const b = legInfo(specB);
+    const tpl: PairTemplate = {
+      id: `tpl-${Date.now()}`,
+      name,
+      metricA: a.metric, macroA: a.macro,
+      metricB: b.metric, macroB: b.macro,
+      transformA: corrTransformA, transformB: corrTransformB,
+      corrMode, corrFreq, corrWindow, corrLag,
+      visibleWindows: Array.from(visibleWindows),
+      customWindow, customWindowOn,
+      visibleCorrCharts: Array.from(visibleCorrCharts),
+      corrLayout, corrPanesVisible, corrTimeRange, corrSample, corrChange,
+      indicators: indicatorsMap,
+    };
+    const next = [...pairTemplates.filter((t) => t.name !== name), tpl];
     setPairTemplates(next);
     persistPairTemplates(next);
     setTemplateName("");
@@ -3485,7 +3554,7 @@ export default function Correlation() {
 
   const deletePairTemplate = useCallback((id: string) => {
     setPairTemplates((prev) => {
-      const next = pairTemplatesWithout(prev, id);
+      const next = prev.filter((t) => t.id !== id);
       persistPairTemplates(next);
       return next;
     });
@@ -4418,7 +4487,7 @@ export default function Correlation() {
                         <span className="text-[9px] text-muted-foreground dark:text-muted-foreground/85">{l.specs.length}</span>
                         <Hinted id="matrix-list-update"><button
                           className="opacity-0 group-hover:opacity-100 p-0.5 text-[9px] text-muted-foreground hover:text-primary"
-                          onClick={() => persistMatrixLists(matrixListsUpdated(matrixLists, l.id, matrixSpecs))}
+                          onClick={() => persistMatrixLists(matrixLists.map((x) => (x.id === l.id ? { ...x, specs: [...matrixSpecs] } : x)))}
                           disabled={matrixSpecs.length === 0}
                           data-testid={`matrix-list-update-${slug}`}
                         >

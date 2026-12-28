@@ -113,7 +113,6 @@ test("Create alert: Add Alert gets each template's groups as a ratio alert, pair
 });
 
 // n × (n − 1) / 2 is −0 for no names, and (−0).toLocaleString() prints "-0" ("0 tickers → -0 ratio pairs").
-const RAW_PAIR_COUNT = /\(\s*(\w+(?:\.length)?)\s*\*\s*\(\s*\1\s*-\s*1\s*\)\s*\)\s*\/\s*2|(\w+)\s*\*\s*\(\s*\2\s*-\s*1\s*\)\s*\/\s*2/;
 test("pair counts never show -0", async () => {
   const { pairCountOf } = await import("../client/src/lib/boundedRun");
   assert.ok(Object.is(pairCountOf(0), 0) && Object.is(pairCountOf(1), 0));
@@ -124,14 +123,10 @@ test("pair counts never show -0", async () => {
     "client/src/components/screener/PairsCointegrationScreener.tsx",
     "client/src/components/DislocRankPanel.tsx",
     "client/src/components/pairRank/PairRatiosTab.tsx",
-    // Daily Ranks' editor (components/dailyRanks/SetupEditor.tsx) reads its counts from here, where they moved as they stood.
-    "client/src/lib/dailySetupChecks.ts",
+    "client/src/components/dailyRanks/SetupEditor.tsx",
   ]) {
     const src = fs.readFileSync(path.join(ROOT, f), "utf8");
     assert.match(src, /pairCountOf\(/, `${f} counts pairs with pairCountOf`);
-    assert.doesNotMatch(src, RAW_PAIR_COUNT, `${f} has no raw n × (n − 1) / 2`);
+    assert.doesNotMatch(src, /\(\s*(\w+(?:\.length)?)\s*\*\s*\(\s*\1\s*-\s*1\s*\)\s*\)\s*\/\s*2|(\w+)\s*\*\s*\(\s*\2\s*-\s*1\s*\)\s*\/\s*2/, `${f} has no raw n × (n − 1) / 2`);
   }
-  const editor = fs.readFileSync(path.join(ROOT, "client/src/components/dailyRanks/SetupEditor.tsx"), "utf8");
-  assert.match(editor, /dailyGroupFit\(/, "the editor's counts are dailySetupChecks'");
-  assert.doesNotMatch(editor, RAW_PAIR_COUNT, "the editor has no raw n × (n − 1) / 2");
 });

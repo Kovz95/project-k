@@ -5,7 +5,7 @@
 import { getDates, getTickerSlim, metricMultiplier } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { sliceDateRange } from "@/lib/datePresets";
-import { resampleWeekly } from "@/lib/optimizerInputSeries";
+import { pairInRange, resampleWeekly } from "@/lib/optimizerInputSeries";
 import { weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -41,11 +41,14 @@ export async function zEvaluateRun(a: ZEvaluateInput): Promise<ZEvaluateOutput |
 
   if (mode === "pair") {
     const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, globalDates);
-    if (!ratio || ratio.indices.length < 50) { return null; }
-    indices = ratio.indices.slice();
-    priceVals = ratio.prices.slice();
-    metricVals = ratio.prices.slice();
-    dates = indices.map((g: number) => globalDates[g] || "");
+    if (!ratio) { return null; }
+    // The ratio inside the date range, as a name's bars are cut (it was read on every day both legs have).
+    const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);
+    if (inRange.closes.length < 50) { return null; }
+    indices = inRange.globalIndexMap;
+    priceVals = inRange.closes;
+    metricVals = inRange.closes.slice();
+    dates = inRange.priceDates;
   } else if (mode === "basket") {
     if (basketTickers.length === 0) { return null; }
     if (basketMode === "combined") {

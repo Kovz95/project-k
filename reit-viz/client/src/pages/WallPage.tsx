@@ -15,8 +15,7 @@ import { GridLinesRows } from "@/components/GridLinesRows";
 import type { GridLines } from "@/lib/gridPref";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
 import type { ActiveIndicators } from "@/components/ChartPane";
-import IndicatorsPanel, { type PanelPane } from "@/components/IndicatorsPanel";
-import { wallIndicatorsForAll } from "@/lib/wallCardEdits";
+import IndicatorsPanel, { cloneIndicators, type PanelPane } from "@/components/IndicatorsPanel";
 import { deleteIndicatorBadge, getInstances, setInstances } from "@/lib/indicatorInstances";
 import type { PlottedSeries } from "@/pages/Dashboard";
 import { parseGrid } from "@/components/GridLayoutPicker";
@@ -45,7 +44,7 @@ import {
   useWalls, useWallTickers, priceOnlyTileNote, wallPageTickers, wallPageSize, upsertWall, removeTickerFromWall, materializeSlots, wallOverviewUrl,
   effectiveTileTemplate, setTileOverride, wallPairOpt, applyTileEdit, clearTileEdits, wallTilesDiffer,
   wallReplayState, goLive, replayDateOf, withoutReplay,
-  type Wall, type TileView,
+  type Wall, type TileOverride as TileOverrideT, type TileView,
 } from "@/lib/walls";
 
 const EMPTY_INDICATORS: ActiveIndicators = {};
@@ -378,10 +377,14 @@ export default function WallPage() {
     }
     setAnchorPick("off");
   }, [wall, pageTickers, anchorPick]);
-  // The panel's apply to all (lib/wallCardEdits wallIndicatorsForAll, which the connector's set_wall_indicators calls).
   const applyIndicatorsToAll = useCallback((ind: ActiveIndicators) => {
     if (!wall) return;
-    upsertWall(wallIndicatorsForAll(wall, ind));
+    const overrides: Record<string, TileOverrideT> = {};
+    for (const [tk, o] of Object.entries(wall.tileOverrides ?? {})) {
+      const { indicators: _drop, ...rest } = o;
+      if (rest.metrics?.length || rest.overlayClose != null || rest.view) overrides[tk] = rest;
+    }
+    upsertWall({ ...wall, template: { ...wall.template, indicators: cloneIndicators(ind) }, tileOverrides: Object.keys(overrides).length ? overrides : undefined });
   }, [wall]);
   const copyIndicatorToPane = useCallback((defId: string, srcPaneId: number, target: number | "all") => {
     if (!wall) return;

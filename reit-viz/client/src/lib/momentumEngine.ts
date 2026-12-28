@@ -1,7 +1,7 @@
 // Momentum optimizer — Evaluate-tab "Screen" per-ticker series + signal
 // detection, moved verbatim out of pages/MomentumOptimizer.tsx so the page
 // and its nightly alert (server/alerts/adapters.ts) run the same code.
-import { filterByDateRange } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, pairInRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { loadRevisionValues } from "@/lib/revisionSeries";
@@ -224,8 +224,10 @@ export async function runMomentumItem(
       const legB = runMode === "pairCombo" ? entry.pairB! : pairTickerB;
       const ratio = await getYahooPairsRatio(legA, legB, globalDates);
       if (!ratio || ratio.indices.length < 252) return null;
-      globalIndices = ratio.indices.slice();
-      closes = ratio.prices.slice();
+      // The ratio inside the date range, as a name's bars are cut (it was read on every day both legs have).
+      const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);
+      globalIndices = inRange.globalIndexMap;
+      closes = inRange.closes;
       revValues = new Array(globalIndices.length).fill(NaN);
       hasRevisions = false;
     } else if (combinedBasket) {

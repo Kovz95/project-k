@@ -82,14 +82,14 @@ export function loopbackApi(port: number): Api {
 }
 
 /** An alert-engine expression on bars, on the server's own thread: Go's expr.ComputeLine, the Alert indicator's code. */
-export async function engineLine(expression: string, bars: Bars, lack?: "nothing" | "candles" | "volume"): Promise<ArrayLike<number>> {
+export async function engineLine(expression: string, bars: Bars): Promise<ArrayLike<number>> {
   const [{ engineOnNode }, { engineAlertLine, engineDays }] = await Promise.all([import("../engine"), import("../../client/src/lib/engine/index")]);
   if (!(await engineOnNode())) throw new Error("the indicator engine didn't start on the server");
   const n = bars.dates.length;
   const r = engineAlertLine(
     expression,
     { open: bars.open, high: bars.high, low: bars.low, close: bars.close, volume: bars.volume ?? new Float64Array(n), day: engineDays(bars.dates) },
-    lack ?? (bars.volume ? "nothing" : "volume"),
+    bars.volume ? "nothing" : "volume",
   );
   if ("error" in r) throw new Error(r.error);
   return r.values;

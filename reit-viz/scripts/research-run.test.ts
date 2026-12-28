@@ -6415,3 +6415,112 @@ test("Slow Stochastic and HARSI on a metric, on pairs and on the names as one ba
     }
   }
 });
+
+// ── Z-Score and Momentum on a pair: the ratio inside the date range (the pages read it on every day both legs
+// have until 2026-12-28) ──
+import { runZscoreItem as Z_ITEM } from "@/lib/zscoreEngine";
+import { runZscoreSweep as Z_SWEEP } from "@/lib/zscoreSweep";
+import { zEvaluateRun as Z_EVALUATE } from "@/lib/zscoreEvaluate";
+import { runMomentumItem as MOM_ITEM } from "@/lib/momentumEngine";
+import { runMomentumSweep as MOM_SWEEP } from "@/lib/momentumSweep";
+import { momEvaluateRun as MOM_EVALUATE } from "@/lib/momentumEvaluate";
+
+test("Z-Score and Momentum on a pair: the ratio inside the date range, in the Optimize run and in Evaluate", async () => {
+  const ratio = series.AAA.map((v, i) => v / series.BBB[i]);
+  const from10 = axis.findIndex((d) => d >= (createDateRangeFromPreset("10y").start as string));
+  const from3 = axis.findIndex((d) => d >= (createDateRangeFromPreset("3y").start as string)), to3 = axis.length - 300;
+  // The ranges as each page writes them: a start and an end; "All" is no start on Momentum (the shared presets) and
+  // 1900 on Z-Score (its own).
+  const ranges: [string, unknown, number, number][] = [
+    ["ten years", { start: axis[from10], end: axis.at(-1) }, from10, axis.length], ["a range that ends early", { start: axis[from3], end: axis[to3 - 1] }, from3, to3],
+    ["All", { start: null, end: null }, 0, axis.length], ["Z-Score's All", { start: "1900-01-01", end: axis.at(-1) }, 0, axis.length],
+  ];
+  const short = { start: axis[axis.length - 200], end: axis.at(-1) };
+  const pairRow = { ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" };
+  const heldBars = (ctx: any, lo: number, hi: number, what: string) => {
+    assert.deepEqual([ctx.mode, ctx.prices.length, ctx.dates[0], ctx.dates.at(-1), ctx.globalIndices[0], ctx.globalIndices.at(-1)], ["pair", hi - lo, axis[lo], axis[hi - 1], lo, hi - 1], `${what}: the bars read`);
+    assert.deepEqual(ctx.prices, ratio.slice(lo, hi), `${what}: the ratio`);
+  };
+
+  // ── Z-Score, Optimize: what the sweep is handed, and the row's bars. Pair Combo rows carry their legs; the page's
+  // Pair mode names them in its state.
+  const zOp = OPT.find((x) => x.key === "z")!;
+  const zSettings = (zOp.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, zOp.settings.parse({ metric: "close" }) as never) as any).settings;
+  for (const [what, dateRange, lo, hi] of ranges) {
+    let handed: any = null;
+    const slot = await Z_ITEM(pairRow, { ...zSettings, mode: "pairCombo", dateRange }, { globalDates: axis, basketObj: null, sweep: async (p) => { handed = p; return Z_SWEEP(p); } });
+    assert.deepEqual([handed.metricSeries, handed.priceSeries], [ratio.slice(lo, hi), ratio.slice(lo, hi)], `z ${what}: the sweep's series`);
+    heldBars(slot.priceContext, lo, hi, `z ${what}`);
+  }
+  const zPair = await Z_ITEM({ ticker: "AAA/BBB", name: "AAA/BBB" }, { ...zSettings, mode: "pair", pairTickerA: "AAA", pairTickerB: "BBB", dateRange: ranges[1][1] }, { globalDates: axis, basketObj: null, sweep: async (p) => Z_SWEEP(p) });
+  heldBars(zPair.priceContext, from3, to3, "z, the page's Pair mode");
+  // Under a year of days in the range is skipped, as a name is; a name's bars are as they were.
+  const zSweep = async (p: any) => Z_SWEEP(p);
+  assert.deepEqual([await Z_ITEM(pairRow, { ...zSettings, mode: "pairCombo", dateRange: short }, { globalDates: axis, basketObj: null, sweep: zSweep }),
+    await Z_ITEM({ ticker: "AAA", name: "AAA" }, { ...zSettings, selectedMetric: "P/FFO LTM", dateRange: short }, { globalDates: axis, basketObj: null, sweep: zSweep })], [null, null]);
+  const zName = await Z_ITEM({ ticker: "AAA", name: "AAA" }, { ...zSettings, selectedMetric: "P/FFO LTM", dateRange: ranges[1][1] }, { globalDates: axis, basketObj: null, sweep: zSweep });
+  assert.deepEqual([zName.priceContext.prices.length, zName.priceContext.dates[0], zName.priceContext.dates.at(-1)], [to3 - from3, axis[from3], axis[to3 - 1]]);
+
+  // ── Z-Score, Evaluate, the page's Pair mode: the z-score of the ratio by its definition (against the mean and the
+  // population σ of the `window` values before it) going under −2, inside the range.
+  const zOf = (xs: number[], w: number) => xs.map((v, i) => {
+    const sl = xs.slice(Math.max(0, i - w), i), n = sl.length;
+    if (n < 2) return null;
+    const mean = sl.reduce((p, q) => p + q, 0) / n, sd = Math.sqrt(Math.max(0, sl.reduce((p, q) => p + q * q, 0) / n - mean * mean));
+    return sd > 0 ? (v - mean) / sd : null;
+  });
+  const zEval = (dateRange: unknown) => Z_EVALUATE({ mode: "pair", pairTickerA: "AAA", pairTickerB: "BBB", selectedTicker: "", tickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    selectedMetric: "close", dateRange, frequency: "daily", freqKey: "daily", transform: "none", evalFracDiffD: 0.4, evalSignalType: "breakout", evalWindow: 63, evalThreshold: 2, evalSide: "long", targetReturn: 0.05, evalHold: 0 });
+  let zSignals = 0;
+  for (const [what, dateRange, lo, hi] of ranges) {
+    const out = (await zEval(dateRange))!, c = ratio.slice(lo, hi), ds = axis.slice(lo, hi), z = zOf(c, 63), want: number[] = [];
+    let prev: number | null = null;
+    for (let i = 0; i < z.length; i++) { const cur = z[i]; if (cur == null) { prev = null; continue; } if (prev != null && prev >= -2 && cur < -2) want.push(i); prev = cur; }
+    heldBars(out.priceContext, lo, hi, `z evaluate ${what}`);
+    assert.deepEqual(out.result.signals.map((x: any) => x.date), want.map((i) => ds[i]), `z evaluate ${what}: each signal's bar`);
+    for (const [k, i] of want.entries()) near(out.result.signals[k].entryPrice, c[i], `z evaluate ${what}: signal ${k + 1}'s entry is the ratio`);
+    zSignals += want.length;
+  }
+  assert.ok(zSignals >= 20, `${zSignals} signals counted again`);
+  assert.equal(await zEval({ start: axis[axis.length - 40], end: axis.at(-1) }), null, "under fifty days in the range: the page's own floor for a pair, on the days it reads");
+
+  // ── Momentum, Optimize: the same of its run.
+  const mOp = OPT.find((x) => x.key === "momentum")!;
+  const mSettings = (mOp.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, mOp.settings.parse({}) as never) as any).settings;
+  for (const [what, dateRange, lo, hi] of ranges) {
+    let handed: any = null;
+    const slot = await MOM_ITEM(pairRow, { ...mSettings, runMode: "pairCombo", dateRange }, { globalDates: axis, combinedBasket: null, sweep: async (p) => { handed = p; return MOM_SWEEP(p); } });
+    assert.deepEqual([handed.closes, handed.effectivePrices, handed.hasRevisions], [ratio.slice(lo, hi), ratio.slice(lo, hi), false], `momentum ${what}: the sweep's series`);
+    heldBars(slot.priceContext, lo, hi, `momentum ${what}`);
+  }
+  const mSweep = async (p: any) => MOM_SWEEP(p);
+  const mPair = await MOM_ITEM({ ticker: "AAA/BBB", name: "AAA/BBB" }, { ...mSettings, runMode: "pair", pairTickerA: "AAA", pairTickerB: "BBB", dateRange: ranges[1][1] }, { globalDates: axis, combinedBasket: null, sweep: mSweep });
+  heldBars(mPair.priceContext, from3, to3, "momentum, the page's Pair mode");
+  assert.deepEqual([await MOM_ITEM(pairRow, { ...mSettings, runMode: "pairCombo", dateRange: short }, { globalDates: axis, combinedBasket: null, sweep: mSweep }),
+    await MOM_ITEM({ ticker: "AAA", name: "AAA" }, { ...mSettings, dateRange: short }, { globalDates: axis, combinedBasket: null, sweep: mSweep })], [null, null]);
+  const mName = await MOM_ITEM({ ticker: "AAA", name: "AAA" }, { ...mSettings, dateRange: ranges[1][1] }, { globalDates: axis, combinedBasket: null, sweep: mSweep });
+  assert.deepEqual(mName.priceContext.prices, series.AAA.slice(from3, to3));
+
+  // ── Momentum, Evaluate, the page's Pair mode: the ratio's return over 63 bars coming up through 5%, inside the range.
+  const mEval = (dateRange: unknown) => MOM_EVALUATE({ runMode: "pair", pairTickerA: "AAA", pairTickerB: "BBB", selectedTicker: "", filteredByUniverse: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: mSettings.inputSelection, dateRange, frequency: "daily", freqKey: "daily", rollAdj: true, signalMode: "momentum", momentumLookback: 63, evalThreshold: 0.05, evalRevLookback: 63, evalRevMetric: "FFO FY2", evalSide: "long", targetReturn: 0.05, minHold: 0 });
+  let mSignals = 0;
+  for (const [what, dateRange, lo, hi] of ranges) {
+    const out = (await mEval(dateRange))!, c = ratio.slice(lo, hi), ds = axis.slice(lo, hi), want: number[] = [];
+    let prevAbove: boolean | null = null;
+    for (let i = 63; i < c.length; i++) { const above = (c[i] - c[i - 63]) / c[i - 63] >= 0.05; if (prevAbove !== null && !prevAbove && above) want.push(i); prevAbove = above; }
+    heldBars(out.priceContext, lo, hi, `momentum evaluate ${what}`);
+    assert.deepEqual(out.result.signals.map((x: any) => x.date), want.map((i) => ds[i]), `momentum evaluate ${what}: each signal's bar`);
+    for (const [k, i] of want.entries()) near(out.result.signals[k].entryPrice, c[i], `momentum evaluate ${what}: signal ${k + 1}'s entry is the ratio`);
+    mSignals += want.length;
+  }
+  assert.ok(mSignals >= 20, `${mSignals} signals counted again`);
+  assert.equal(await mEval(short), null, "under a year of days: no record, as a name has none");
+
+  // One rule for the four pages that had none: ROC's and Oscillators' is this one. Combo already clips a pair by its range.
+  for (const file of ["client/src/lib/zscoreEngine.ts", "client/src/lib/zscoreEvaluate.ts", "client/src/lib/momentumEngine.ts", "client/src/lib/momentumEvaluate.ts"]) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.ok(src.includes("const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);") && !src.includes("ratio.prices.slice()") && !src.includes("closes: ratio.prices,"), file);
+  }
+  for (const file of ["client/src/lib/comboEngine.ts", "client/src/lib/comboEvaluate.ts"]) assert.match(fs.readFileSync(file, "utf8"), /const clipped = clipArraysByDateRange\(pairDates, dateRange, pairData\.prices, pairIndices\);/, file);
+});
