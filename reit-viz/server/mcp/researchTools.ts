@@ -32,7 +32,7 @@ import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
-import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectRefusal, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
 
@@ -240,24 +240,33 @@ export const OPTIMIZE: OptimizePage[] = [
       signal: z.enum(ROC_SIGNAL_TYPES).default(ROC_DEFAULTS.signalType as "zero_cross"),
       min_hold_bars: MIN_HOLD(ROC_DEFAULTS.minHold),
       basis: z.enum(["absolute", "relative"]).default(ROC_DEFAULTS.returnBasis),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
       signal: `one of ${ROC_SIGNAL_TYPES.join(", ")}`,
       min_hold_bars: "bars a signal must stand before the opposite one counts",
       basis: "absolute, or relative: the median of the name's workbook peers (its sub-sector) taken off each return to a horizon's end; the target and the path stay the name's own",
     },
     classified: true,
+    // The page's Frequency buttons for a list of names: its three, and the ROC on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    // Its Pair Combo rows and its Basket on "combined": neither has a peer group, so neither takes the relative basis.
+    // A pair is read on every day both legs have (lib/rocEngine's pair branch takes no date range).
+    subjects: optimizerSubjects({ relative: (s) => s.basis === "relative", pairsAllDays: true }),
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/ROCOptimizer.tsx runOptimize's `runSettings` (lib/rocEngine RocOptimizeSettings): the page's state, here
-    // its defaults (lib/rocDefaults) with what was asked. No hourly bars, no pair and no metric input here.
-    spec: (c, s) => {
+    // its defaults (lib/rocDefaults) with what was asked. No hourly bars here.
+    spec: (c, s, subject = { kind: "names" }) => {
       const D = ROC_DEFAULTS;
       return { settings: {
-        mode: "basket", pairTickerA: "", pairTickerB: "", hourlyRun: false, timeframeMode: rocTimeframe(c.frequency), frequency: c.frequency,
+        mode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", hourlyRun: false, timeframeMode: rocTimeframe(c.frequency), frequency: c.frequency,
         returnBasis: s.basis, peerLevel: D.peerLevel, signalType: s.signal,
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
-      } };
+      }, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
     },
-    asked: (s) => ({ signal: s.signal, min_hold_bars: s.min_hold_bars, basis: s.basis }),
+    asked: (s) => ({ signal: s.signal, min_hold_bars: s.min_hold_bars, basis: s.basis, ...metricAsked(s) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target, a custom date range and the Grid Search: the page itself has those",
     row: (r, side) => ({
       // The best configuration's reading, and the rate of change over its period (and its slow period), in percent.
       now: { configuration: r.now?.config ?? null, roc_pct: pct(r.now?.roc), ...(r.now?.slowRoc != null ? { slow_roc_pct: pct(r.now.slowRoc) } : {}), reading: r.now?.signal ?? null },
@@ -968,7 +977,7 @@ export function researchTools(k: Kit): void {
     const c: Common = { frequency: a.frequency ?? D.frequency, ...(D.period ? { period: a.period ?? D.period } : {}), ...(D.target_return_pct != null ? { target_return_pct: a.target_return_pct ?? D.target_return_pct } : {}) };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 40, ctx);
-    const noSubject = subjectRefusal(p.subjects, subject, c, s);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
     const noNames = p.refuse?.(s, names);
     if (noNames) throw new Error(`${a.page}: ${noNames}`);
@@ -977,7 +986,7 @@ export function researchTools(k: Kit): void {
     // a pair by its label with its legs, a basket as one row.
     const metas: Meta[] = subjectMetas(subject) ?? names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
     const t = await tryRun(p.kind, { ...p.spec(c, s, subject), list: metas, ...(c.period ? { datePreset: c.period } : {}), top: a.top }, a.fresh, ctx);
-    const asked = { page: p.key, ...subjectAsked(subject, names), ...c, ...p.asked(s) };
+    const asked = { page: p.key, ...subjectAsked(subject, names), ...c, ...subjectPeriod(p.subjects, subject), ...p.asked(s) };
     if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_optimize again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
     const done = rows.filter((r) => !r.none);

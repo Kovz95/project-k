@@ -66,7 +66,7 @@ import {
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
-import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectRefusal, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 
 type Row = Record<string, any>;
 type Meta = { ticker: string; name: string } & Record<string, unknown>;
@@ -155,7 +155,9 @@ export interface ScreenPage {
   /** What the page does that a screen here doesn't. */
   notOffered: string;
   /** What to know before reading this configuration's answer: said with it, or nothing. */
-  caution?(s: Row): string | undefined;
+  caution?(s: Row, c: ScreenAsk): string | undefined;
+  /** What to know of the bars asked for, where the page reads them its own way: said by Evaluate too. */
+  barsNote?(c: { frequency: string }): string | undefined;
 }
 
 /** The Oscillators page's screen of what was asked, named as its sweep names the configuration. */
@@ -272,6 +274,10 @@ const levelsLookback = (c: ScreenAsk) => (c.firingFilter === "today" ? 1 : c.fir
 /** The Valuation Screener's Attribution tab: the preset asked for (its condition and name, as picking it on the tab sets them). */
 const attrPresetOf = (s: Row) => ATTR_PRESETS.find((p) => p.key === s.preset)!;
 /** A metric a workbook name carries, or a refusal that says where the names are listed. */
+/** ROC on its projected bars: what the page reads at the newest bar, and what that does to a nightly screen. */
+export const ROC_FORMING = "on these bars the page reads the week (month) still forming as if it had closed: a cross made mid-week shows on the newest bar, moves a bar forward each day until the week ends, and is gone if the week closes back";
+export const ROC_FORMING_NIGHTLY = "a nightly screen saved on them can post the same cross again each night of that week";
+
 const workbookMetric = async (k: Kit, page: string, setting: string, metric: string): Promise<void> => {
   const names = await k.workbook(k.api);
   if (!names.some((n) => (n.metrics ?? []).includes(metric))) throw new Error(`${page}'s settings: ${setting}: no workbook name carries "${metric}" (list_metrics gives the exact names)`);
@@ -469,7 +475,8 @@ export const SCREENS: ScreenPage[] = [
   {
     key: "roc", kind: "roc-signal",
     route: "/roc-optimizer", title: "ROC", preset: "roc",
-    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars }),
+    // pages/ROCOptimizer.tsx applyInputs: its restore reads the signal type, the wait and the Input Series back.
+    reopen: (s) => ({ signalType: s.signal, minHold: s.min_hold_bars, ...(metricOf(s) ? { inputSelection: inputOf(s) } : {}) }),
     what: "One rate-of-change configuration: a `signal` type and what it reads. zero_cross: the ROC over `roc_period` bars crossing 0 (up is the long side). threshold_cross: crossing up through +`threshold_pct` (long) or down through −`threshold_pct` (short). threshold_reversion: coming back inside a level it was beyond (up from under −`threshold_pct` is the long side, down from over +`threshold_pct` the short). fast_slow_cross: the ROC over `roc_period` crossing the ROC over `slow_period`. slope_curvature: the ROC's change over `slope_lookback` bars, or the change of that, turning up or down. A name fires when the configuration's last signal, either side, is recent enough; `side` keeps one.",
     defaults: { frequency: ROC_DEFAULTS.frequency, datePreset: ROC_DEFAULTS.datePreset, firingBars: ROC_SCREEN_DEFAULTS.firingBars },
     settings: z.object({
@@ -479,8 +486,10 @@ export const SCREENS: ScreenPage[] = [
       threshold_pct: z.number().min(0.1).max(100).default(ROC_DEFAULTS.threshold * 100),
       slope_lookback: z.number().int().min(1).max(60).default(ROC_DEFAULTS.slopeLookback),
       min_hold_bars: z.number().int().min(0).max(250).default(ROC_DEFAULTS.minHold),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
       signal: `one of ${ROC_SIGNAL_TYPES.join(", ")}`,
       roc_period: "the ROC's period in bars (the sweep reads 5 to 200); the fast one of a fast_slow_cross",
       slow_period: "the slow ROC's period, over `roc_period`; fast_slow_cross only",
@@ -489,28 +498,39 @@ export const SCREENS: ScreenPage[] = [
       min_hold_bars: "bars after a signal in which the next one on its side isn't counted",
     },
     classified: false,
+    // The page's Frequency buttons for a list of names: its three, and the ROC on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    // A pair is read on every day both legs have (lib/rocEngine loadRocWork's pair branch takes no date range).
+    subjects: optimizerSubjects({ pairsAllDays: true }),
+    // The page's projected bars keep the week (month) still forming (lib/rocEngine downsampleWeeklyLocal), unlike
+    // its weekly and monthly bars: said, not changed.
+    barsNote: (c) => (c.frequency.endsWith("_on_daily") ? ROC_FORMING : undefined),
+    caution: (_s, c) => (c.frequency.endsWith("_on_daily") ? `${ROC_FORMING}; ${ROC_FORMING_NIGHTLY}` : undefined),
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "roc", "metric", metricOf(s)!); return {}; },
     refuse: (s) => (s.signal === "fast_slow_cross" && s.roc_period >= s.slow_period ? "roc_period has to be under slow_period" : undefined),
     label: (s) => rocScreenOfSettings(s).label,
     // pages/ROCOptimizer.tsx "Alert me" getSpec (lib/rocDefaults rocScreenSpec): the page's state, here its
-    // defaults with what was asked. The basis stays absolute: it changes returns, never which names fire.
-    spec: (c, s, tickers) => {
+    // defaults with what was asked. The basis stays absolute: it changes returns, never which names fire. The names
+    // run one by one, as a list picked on the page does; pairs are its Pair Combo rows, a basket its "combined".
+    spec: (c, s, tickers, subject = { kind: "names" }) => {
       const D = ROC_DEFAULTS;
       return rocScreenSpec({
-        tickersToRun: tickers, combinedBasket: null, range: { datePreset: c.period, rollingEnd: false },
+        tickersToRun: tickers, combinedBasket: subject.kind === "basket" ? subject.def : null, range: { datePreset: c.period, rollingEnd: false },
         state: {
-          mode: "basket", pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: defaultInputSelection,
+          mode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", dateRange: createDateRangeFromPreset(c.period), inputSelection: inputOf(s),
           timeframeMode: rocTimeframe(c.frequency), frequency: c.frequency, returnBasis: D.returnBasis, peerLevel: D.peerLevel,
         },
         screen: rocScreenOfSettings(s), sweep: { returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: D.targetReturn, minHold: s.min_hold_bars },
-        firingFilter: c.firingFilter, firingBars: c.firingBars,
+        firingFilter: c.firingFilter, firingBars: c.firingBars, metric: metricOf(s),
       });
     },
     asked: (s) => ({
       signal: s.signal, roc_period: s.roc_period, ...(s.signal === "fast_slow_cross" ? { slow_period: s.slow_period } : {}),
       ...(s.signal === "threshold_cross" || s.signal === "threshold_reversion" ? { threshold_pct: s.threshold_pct } : {}),
-      ...(s.signal === "slope_curvature" ? { slope_lookback: s.slope_lookback } : {}), min_hold_bars: s.min_hold_bars,
+      ...(s.signal === "slope_curvature" ? { slope_lookback: s.slope_lookback } : {}), min_hold_bars: s.min_hold_bars, ...metricAsked(s),
     }),
-    notOffered: "hourly bars, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "tva", kind: "tva-signal",
@@ -1618,7 +1638,7 @@ function screenKit(k: Kit) {
     };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 300, ctx);
-    const noSubject = subjectRefusal(p.subjects, subject, c, s);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
     const noAsk = p.refuseAsk?.(s, c, subjectCount(subject, names));
     if (noAsk) throw new Error(`${a.page}: ${noAsk}`);
@@ -1631,10 +1651,10 @@ function screenKit(k: Kit) {
   /** The answer's `asked`, its configuration and what to know of it. */
   const headOf = (p: ScreenPage, s: Row, c: ScreenAsk, names: string[], fired: "recent" | "latest_bar", subject: Subject = { kind: "names" }) => {
     const asked = {
-      page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, ...(p.noPeriod ? {} : { period: c.period }), ...p.asked(s),
+      page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, ...(p.noPeriod ? {} : { period: c.period }), ...subjectPeriod(p.subjects, subject), ...p.asked(s),
       ...(p.noFired ? {} : { fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}) }),
     };
-    const caution = p.caution?.(s);
+    const caution = p.caution?.(s, c);
     return { asked, configuration: p.label(s, c, subjectCount(subject, names)), ...subjectNote(subject), ...(caution ? { caution } : {}) };
   };
 

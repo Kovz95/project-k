@@ -310,8 +310,33 @@ With `viz:write`:
   - `now` is the page's: its reading on the name's best configuration, with the rate of change over that
     configuration's period (and its slow period on a fast/slow run), in percent.
   - The ROC page's minimum hold opens at 1 bar, MA Cross's at 0: each run takes its own page's.
-  - Not in it: pairs, combined baskets, a metric as the input, the W/D and M/D and hourly frequencies, Grid Search,
-    Evaluate and Screen.
+  - Not in it: the hourly frequency and the Grid Search.
+  - **A metric, projected bars, pairs and a basket** (2026-12-28, B5): on Optimize, Screen, the saved screen and
+    Evaluate, by the shared pieces RSI Regime uses (`server/mcp/researchInput.ts`, `researchSubject.ts`,
+    `evaluateScope`). The page's own code already ran all four (`runRocItem`, `loadRocWork`, `rocEvaluateRun`): the
+    runs hand it the Input Series, the basket and a pair's row.
+    - `metric`: the ROC of a workbook metric, what followed on the price. On Optimize the relative basis still
+      reads the name's peers.
+    - `frequency: weekly_on_daily` or `monthly_on_daily`: the ROC on weeks' (months') closes, carried onto the
+      days; a configuration starts max(period × 5, 21) + 126 bars in (period × 21 + 126 on months).
+    - Pairs are the page's Pair Combo rows, on daily bars; a basket its Basket on "combined", on any of the five
+      bars. Neither reads a metric nor, on Optimize, the relative basis (a pair and a basket have no peers).
+    - **A pair has no period.** The page reads a pair on every day both legs have, whatever its date range says
+      (its pair branch takes none, in `runRocItem`, `loadRocWork` and `rocEvaluateRun` alike). The tools refuse a
+      `period` with pairs on ROC and the answer's `period` says there is none (a subject's `noPeriod`, in
+      `researchSubject.ts`). MA Cross and RSI Regime apply their date range to a pair. Not changed on the page.
+    - **The week still forming.** On its projected bars the page keeps the week (month) still forming
+      (`downsampleWeeklyLocal`), where its weekly and monthly bars leave it out. A cross made mid-week sits on the
+      newest bar, moves a bar forward each day until the week ends, and is gone if the week closes back. The
+      nightly screen's key carries the cross's bar, so a screen saved on those bars can post the same cross again
+      each night of that week. Said with the answer (a Screen's `caution`, Evaluate's `bars_note`). Not changed on
+      the page.
+    - A saved screen reopens the page in that mode, on that Input Series and frequency, with the signal type and
+      the wait; the page's own saved state has always carried its pair list.
+    - Checked on the real runs: every Evaluate signal on a metric, on pairs, on a basket and on the projected
+      bars counted again from the series with what followed it; the Screen's firing series with the bar and the
+      side of the last cross; Optimize's counts for every configuration listed, and a side's return a month on
+      held to the price after a metric's signal and to the ratio's own on a pair.
 - **Slow Stochastic, TVA and Dual MA** (2026-12-25) are the fifth, sixth and seventh pages.
   - **Slow Stochastic** and **TVA** needed no move: each page's load and sweep were modules already
     (`loadSlowStochSeries` + `runStochOptimizer`, `loadTvaWork` + `runTvaSweep`), and the page's run is the two
