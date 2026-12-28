@@ -54,6 +54,8 @@ export interface TrendTemplateParams {
 }
 
 export const TREND_TEMPLATE_DEFAULTS: TrendTemplateParams = { aboveLowPct: 30, withinHighPct: 25, rsMin: 70, slopeMonths: 1 };
+/** The page's inputs' bounds: a value typed outside them is held to them. */
+export const TREND_PARAM_BOUNDS: Record<keyof TrendTemplateParams, readonly [number, number]> = { aboveLowPct: [0, 300], withinHighPct: [1, 90], rsMin: [1, 99], slopeMonths: [1, 12] };
 
 /** Daily input bar. high / low optional (close-only series use the close). */
 export interface TrendBar {
@@ -351,4 +353,22 @@ export function rsPercentiles(scores: Map<string, number>): Map<string, number> 
     out.set(k, Math.max(1, Math.min(99, Math.round(1 + (below / (n - 1)) * 98))));
   }
   return out;
+}
+
+/** The page's quick view buttons: every name, all 8, 7 of 8, 6+. */
+export type TrendQuick = "any" | "all" | "near" | "six";
+
+/** The page's "Alert me" (pages/TrendTemplate.tsx), moved here as it stood: its name for the screen, and the spec the
+ *  nightly kind reads (the names in scope, the frame, the thresholds, and "all 8" or "7+ of 8" from the quick view). */
+export const trendTemplateScreenName = (frame: TrendFrame, quick: TrendQuick) =>
+  `Trend Template · ${TREND_FRAMES[frame].label} · ${quick === "near" || quick === "six" ? "7+ of 8" : "all 8"}`;
+export function trendTemplateScreenSpec(targets: { ticker: string; name: string }[], frame: TrendFrame, params: TrendTemplateParams, quick: TrendQuick, metricSel: string | null):
+  { error: string } | { spec: { targets: { ticker: string; name: string }[]; frame: TrendFrame; params: TrendTemplateParams; mode: "near" | "all" }; summary: string } {
+  if (metricSel) return { error: "Alerts grade price (all 8 criteria). Set Graded on back to Price to save one." };
+  if (!targets.length) return { error: "Nothing in scope: pick a group, add names or choose a basket." };
+  const mode = quick === "near" || quick === "six" ? "near" : "all";
+  return {
+    spec: { targets: targets.map((t) => ({ ticker: t.ticker, name: t.name })), frame, params, mode },
+    summary: `Every night: grade ${targets.length.toLocaleString()} name${targets.length === 1 ? "" : "s"} on ${TREND_FRAMES[frame].label.toLowerCase()} bars and report each one that newly passes ${mode === "near" ? "at least 7 of the 8" : "all 8"} Trend Template criteria (RS from the global nightly table).`,
+  };
 }

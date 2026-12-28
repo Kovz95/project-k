@@ -50,47 +50,12 @@ import { PRICE_VIEW, fmtChange, groupWords, type MetricView } from "@/lib/metric
  *  (10Y 91d preset, 2026-11-13: ×1.30 / ×1.26). Validate re-fits for other regimes. */
 const REGIME_WIDEN_DEFAULTS = { bear: 1.25, bull: 1.25 };
 import {
-  DRIVERS, REGIME_PRESETS, DEFAULT_REGIME_SPEC, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
+  DRIVERS, REGIME_PRESETS, normalizeSpec, regimeTimeline, spells, timelineSummary, defaultConfirm, driverOf,
   labelDates, episodePaths, specLabel, MIN_EPISODES, MIN_DAYS, AFTER_H, AFTER_LABEL, barScale, type RankValidateResult,
   type DriverId, type RegimeSpec, type KnownPoint, type SensAxes, type SensCell, type Transform, type RegimeMode, type Timeline, type Freq, type RegimeCourse,
 } from "@shared/macroRegimes";
 
-type Measure = "during" | "after" | "rank";
-type Horizon = (typeof AFTER_H)[number];
-
-export interface RegimeCfg {
-  spec: RegimeSpec;
-  /** Second regime to cross with (R2); null = single regime. */
-  spec2: RegimeSpec | null;
-  /** Preset the spec came from (null once edited). */
-  preset: string | null;
-  basis: "rel" | "abs";
-  hideFlat: boolean;
-  showSens: boolean;
-  /** While the state lasts (R1), after it starts (R3), or rank for today's state (R4). */
-  measure: Measure;
-  horizon: Horizon;
-  /** Cross mode: the statistic each cell column shows. */
-  crossStat: string;
-}
-/** presetKey of the macro-regime-flip alert: Performance reopens on Regimes with the alert's
- *  settings and outcome metric (PerfFamily useAlertApply). */
-export const REGIME_ALERT_KEY = "page:macro-regime-flip";
-export const REGIME_CFG_DEFAULTS: RegimeCfg = { spec: DEFAULT_REGIME_SPEC, spec2: null, preset: REGIME_PRESETS[0].key, basis: "rel", hideFlat: false, showSens: false, measure: "during", horizon: 21, crossStat: "Ann" };
-export function hydrateRegimeCfg(x: any): RegimeCfg {
-  if (!x || typeof x !== "object") return REGIME_CFG_DEFAULTS;
-  return {
-    spec: normalizeSpec(x.spec),
-    spec2: x.spec2 && typeof x.spec2 === "object" ? normalizeSpec(x.spec2) : null,
-    preset: typeof x.preset === "string" && REGIME_PRESETS.some((p) => p.key === x.preset) ? x.preset : null,
-    basis: x.basis === "abs" ? "abs" : "rel",
-    hideFlat: !!x.hideFlat,
-    showSens: !!x.showSens,
-    measure: x.measure === "after" || x.measure === "rank" ? x.measure : "during",
-    horizon: (AFTER_H as readonly number[]).includes(x.horizon) ? x.horizon : 21,
-    crossStat: typeof x.crossStat === "string" ? x.crossStat : "Ann",
-  };
-}
+import { REGIME_ALERT_KEY, regimeScreenConfig, regimeScreenName, regimeScreenSpec, type Horizon, type Measure, type RegimeCfg } from "@/lib/regimeAlert";
 
 export interface RegimeComposite { key: string; isBasket?: boolean; isPair?: boolean; bars: { date: string; close: number }[] }
 
@@ -529,12 +494,12 @@ export function RegimesSection({ rows, composites, basketIdByName, cfg, setCfg, 
         <span className="order-last ml-auto flex items-center gap-2 text-[10px] text-muted-foreground" data-testid="rg-links">
           <a href="#/macro-sensitivity" className="inline-flex items-center gap-0.5 hover:text-foreground" title="Beta of each name to a macro factor (per 100bp) — the sensitivity view of the same question">Macro Sensitivity<ExternalLink className="w-2.5 h-2.5" /></a>
           <a href="#/macro-regime" className="inline-flex items-center gap-0.5 hover:text-foreground" title="The macro tape itself: growth × inflation quadrants">Macro Regime<ExternalLink className="w-2.5 h-2.5" /></a>
-          <AlertMeButton screenId="macro-regime-flip" route="/performance" defaultName={`Regime flip · ${specLabel(spec)}${spec2 ? ` × ${specLabel(spec2)}` : ""}${onMetric ? ` (${mv.metric})` : ""}`}
-            // Optional outcome metric (absent = price): the "best before" list ranks on it.
-            getSpec={() => ({ spec: { spec, spec2, basis: cfg.basis, ...(onMetric ? { metric: mv.metric, change: mv.mode } : {}), ...(bar !== "daily" ? { bar } : {}) }, summary: `Every night: label ${specLabel(spec)}${spec2 ? ` crossed with ${specLabel(spec2)}` : ""}; alert when it enters a new state, with the names that ranked best in that state before${onMetric ? ` on ${mv.label}` : ""}.` })}
+          <AlertMeButton screenId="macro-regime-flip" route="/performance" defaultName={regimeScreenName(spec, spec2, mv)}
+            // Optional outcome metric (absent = price): the "best before" list ranks on it (lib/regimeAlert).
+            getSpec={() => regimeScreenSpec(spec, spec2, cfg.basis, mv, bar)}
             // Reopen: Regimes view with these settings and the outcome metric (absent = price).
             presetKey={REGIME_ALERT_KEY}
-            getConfig={() => ({ regimes: cfg, ...(onMetric ? { metric: mv.metric, changeMode: mv.mode } : {}), ...(bar !== "daily" ? { barMode: bar } : {}) })}
+            getConfig={() => regimeScreenConfig(cfg, mv, bar)}
             testIdPrefix="rg-alert" />
         </span>
         {REGIME_PRESETS.map((p) => (

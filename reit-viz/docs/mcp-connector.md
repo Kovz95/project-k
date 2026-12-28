@@ -143,7 +143,7 @@ With `viz:write`:
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
 | `save_research_screen` | `POST /api/alerts/try` (the screen runs once first), `/api/alerts` (GET, POST) | one configuration of a Research page saved as its nightly screen, as the page's "Alert me" saves it (every page `research_screen` runs) |
-| `save_page_screen` | `POST /api/alerts/try` (`research-screen-<kind>` builds the spec, then the screen runs once), `/api/alerts` (GET, POST), `GET /api/fundamentals/periods` | a page's own nightly screen outside Research saved as its "Alert me" saves it (Ranking, Fundamental prints) |
+| `save_page_screen` | `POST /api/alerts/try` (`research-screen-<kind>` builds the spec, then the screen runs once), `/api/alerts` (GET, POST), `GET /api/fundamentals/periods` | a page's own nightly screen outside Research saved as its "Alert me" saves it (Ranking, Fundamental prints, Heatmap conviction, Re-rate and Residence, Ratings, Short Interest, Trend Template, Setups Screener, Analogs, HARSI deciles, Pair Rank, Pair Screener, Correlation's Dislocations, Regimes, Earnings reaction) |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
 | `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
@@ -1151,7 +1151,30 @@ With `viz:write`:
   is fixed; Ranking's is built in the screens' worker (`research-screen-ranking`, `server/alerts/pageScreenSpecs.ts`)
   from the page's loader on the names asked (else the workbook) by `rankingScreenSpec` (`lib/rankingTable.ts`), which
   the page's "Alert me" calls; the reopen state is the page's own keys (`restoreRanking`). The page's refusal (fewer
-  than 3 names) is the tool's.
+  than 3 names) is the tool's. Heatmap conviction (`heatmapScreenSpec`: the page's rows on its opening columns, then
+  its |z|≥ buttons), Re-rate and Residence (`vrrScreenSpec` on the names table's own rows, its settings read by the
+  table run's `vrrAsked`), Ratings (`ratingsScreenSpec`) and Short Interest (`siScreenSpec`) are built in the worker the
+  same way. No names = the workbook without its hidden names; Heatmap and Re-rate reopen pinned to the names asked
+  (`universePin`), the others on the page's own scope. Ratings' and Short Interest's column filters are asked for by a
+  column's key or label and set as the boxes set them (`withFilter`, stamped in today's display units); a filter the
+  column can't read, or a column the page lacks, is refused with the page's list. Trend Template
+  (`trendTemplateScreenSpec`, its thresholds held to the page's inputs' bounds, `TREND_PARAM_BOUNDS`) is saved with
+  the page's keys, which the page doesn't apply (its screens have no preset kind); the Setups Screener (`setupsScreenSpec`, its settings read by the table run's
+  `setupsAsked`, its column filters or its top 10) reopens pinned to the names asked. Analogs reads one name or a
+  pair's ratio (`analogsAsked`, the run's own), takes today's readings on the page's bars (`readToday`) and fixes each
+  band there (`analogsScreenSpec`). HARSI deciles is the grid cell's alert (`harsiCellAlertCfg`,
+  `buildHarsiDecilesAlertSpec`), built in the tool: one cell, entered, on the axes and weekly value given. Pair Rank
+  takes `pair_rank`'s settings (`server/mcp/pairRankAsk.ts`, read by both) and builds in the worker on the run's own
+  setup (`pairRankSetup`, then `pairRankScreenSpec`); it reopens on the settings, the page's names its own. The Pair
+  Screener's spec is built in the tool (`lib/pairScreenerAlert.ts`, whose defaults and field limits the page's fields
+  read) and reopens pinned to the names. Correlation's Dislocations takes `dislocation_scan`'s fields (`DISLOC_SETTINGS`)
+  and names read as it reads them, builds in the worker (`dislocScreenSpec`, with the group run's history), and reopens
+  with the names typed into the tab's scope, which the tab reads as additions. Regimes' regime flip takes a regime as
+  `macro_regimes` does (`REGIME_FIELDS`, `regimeSpecOf` in `settingDoc.ts`), no names (it ranks every workbook name), and
+  Performance's outcome metric and bars, built in the worker (`lib/regimeAlert.ts`, on `lib/metricView`'s view). Earnings
+  reaction takes names or a pair set and the Screen view's settings (`lib/earningsReactionDefaults.ts`, whose menus the page
+  reads), built in the worker on the page's own rows; it is price only, as the page's alert is, and typed names join the
+  page's whole workbook when it reopens.
 - **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,

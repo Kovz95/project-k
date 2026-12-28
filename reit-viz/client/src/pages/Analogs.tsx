@@ -21,7 +21,6 @@ import { AnalogRank } from "@/components/AnalogRank";
 import { AnalogRegimeControls, AnalogRegimeTable, DEFAULT_REGIME } from "@/components/AnalogRegime";
 import { fetchWorkbookTickers, type TickerMeta } from "@/lib/fetchWorkbookTickers";
 import { fetchMacroCatalog, type MacroSeriesMeta } from "@/lib/macroStatic";
-import { bandsFrom } from "@/lib/analogPool";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { getMetricSeries } from "@/lib/dataService";
 import MetricPicker from "@/components/MetricPicker";
@@ -50,7 +49,7 @@ import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 import "@/lib/hints/analogs";
 import {
   ANALOG_HORIZONS, ANALOG_HORIZON_PICK, analogOutcomeOf, analogRequest, defaultAnalogConfig, fitTf, loadAnalogBars, loadAnalogExtra, newCondition,
-  plainRead, type AnalogFreq, type AnalogRunConfig,
+  plainRead, analogsScreenName, analogsScreenSpec, type AnalogFreq, type AnalogRunConfig,
 } from "@/lib/analogsRun";
 
 type Freq = AnalogFreq;
@@ -403,19 +402,8 @@ export default function Analogs() {
             screenId="analogs"
             route="/analogs"
             presetKey="reit-viz:analogs:presets"
-            defaultName={`Analogs · ${cfg.ticker}${pairB ? `/${pairB}` : ""} · ${cfg.conditions.length} conditions`}
-            getSpec={() => {
-              if (pairB && cfg.conditions.some((c) => MEASURE_BY_ID.get(c.measure)?.external === "metric")) return { error: "Workbook-metric conditions don't apply to a pair. Remove them first." };
-              if (cfg.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-              if (!cfg.conditions.length || readings.length !== cfg.conditions.length) return { error: "Add conditions and wait for today's readings." };
-              const names = readings.map((r) => r.name).join(", ");
-              // freq: the bands were read on these bars, so the nightly check resamples the same way
-              // (absent in alerts saved before 2026-11-20 = daily, what they always ran on).
-              return {
-                spec: { tickers: [cfg.ticker], bands: bandsFrom(cfg.conditions, readings, undefined, true), setup: names, ...(cfg.freq !== "daily" ? { freq: cfg.freq } : {}), ...(pairB ? { pairB } : {}) },
-                summary: `Every night: report ${pairB ? `the ${cfg.ticker} / ${pairB} ratio` : cfg.ticker} when it's back inside these ranges together on ${cfg.freq} bars: ${names}. The ranges stay as they are now.`,
-              };
-            }}
+            defaultName={analogsScreenName(cfg, pairB)}
+            getSpec={() => analogsScreenSpec(cfg, pairB, readings)}
             getConfig={() => cfg}
             testIdPrefix="analogs-alert"
           />

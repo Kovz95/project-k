@@ -47,7 +47,7 @@ import {
 import RatingsChart from "@/components/RatingsChart";
 import RatingsBacktestModal from "@/components/RatingsBacktestModal";
 import { useBasketScope, BasketScopeSelect, BasketLeftOutNote } from "@/components/BasketScopeSelect";
-import { RATINGS_METRICS, fetchRatingsRaw, fetchRatingsHistory, buildRatingsRows, ratingsFilterColumns, type RatingsRow } from "@/lib/ratingsEngine";
+import { RATINGS_METRICS, fetchRatingsRaw, fetchRatingsHistory, buildRatingsRows, ratingsFilterColumns, ratingsScreenName, ratingsScreenSpec, type RatingsRow } from "@/lib/ratingsEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import { useAlertApply } from "@/lib/alerts";
@@ -563,15 +563,8 @@ export default function Ratings() {
         <AlertMeButton
           screenId="ratings"
           route="/ratings"
-          defaultName={`Ratings · ${cf.active.map((f) => f.label).join(", ") || "filters"}`}
-          getSpec={() => {
-            if (cf.active.length === 0) return { error: "Set at least one column filter (e.g. Δ3M ≥ 10) — the alert reports names that newly pass them." };
-            if (rows.length === 0) return { error: "Nothing in scope." };
-            return {
-              spec: { tickers: rows.map((r) => r.ticker), colFilters: cf.filters, groupBy },
-              summary: `Every night: rebuild the ratings table for ${rows.length} names and report names that newly pass ${cf.active.length === 1 ? "the column filter" : `all ${cf.active.length} column filters`}.`,
-            };
-          }}
+          defaultName={ratingsScreenName(cf.active.map((f) => f.label))}
+          getSpec={() => ratingsScreenSpec(cf.active.length, rows.map((r) => r.ticker), cf.filters, groupBy)}
           getConfig={() => serializeRatings()}
           presetKey="page:ratings"
           testIdPrefix="ratings-alert"

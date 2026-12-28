@@ -230,6 +230,25 @@ export function describeFilterState<T>(columns: FilterColumn<T>[], state: Column
     .map(([k, v]) => `${byKey.get(k)!.label ?? k} ${describeFilter(byKey.get(k)!.type, v as ColumnFilterValue)}`);
 }
 
+/** One column's filter set (or cleared, with undefined/""/[]) on a state, as a table's own setFilter sets it:
+ *  anything entered now is in the current display units, so a non-empty state carries the stamp. */
+export function withFilter(prev: ColumnFilterState, key: string, value: ColumnFilterValue | undefined): ColumnFilterState {
+  const next = { ...prev };
+  if (value === undefined || !isActive(value)) delete next[key];
+  else next[key] = value;
+  // Anything entered now is in current display units.
+  if (!Object.keys(next).some((k) => k !== UNITS_STAMP_KEY)) return {};
+  if (needsUnitsMigration(next[UNITS_STAMP_KEY])) next[UNITS_STAMP_KEY] = String(UNITS_VERSION);
+  return next;
+}
+
+/** The active filters of a state whose column exists, with the column's type and label (a table's `active`). */
+export function activeFiltersOf<T>(filters: ColumnFilterState, byKey: Map<string, FilterColumn<T>>): { key: string; label: string; type: ColumnType; value: ColumnFilterValue }[] {
+  return Object.entries(filters)
+    .filter(([k, v]) => byKey.has(k) && isActive(v))
+    .map(([key, value]) => ({ key, value, type: byKey.get(key)!.type, label: byKey.get(key)!.label ?? key }));
+}
+
 export interface ColumnFilters<T> {
   columns: FilterColumn<T>[];
   filters: ColumnFilterState;
@@ -296,15 +315,7 @@ export function useColumnFilters<T>(
   const byKey = useMemo(() => new Map(columns.map((c) => [c.key, c])), [columns]);
 
   const setFilter = useCallback((key: string, value: ColumnFilterValue | undefined) => {
-    setFilters((prev) => {
-      const next = { ...prev };
-      if (value === undefined || !isActive(value)) delete next[key];
-      else next[key] = value;
-      // Anything entered now is in current display units.
-      if (!Object.keys(next).some((k) => k !== UNITS_STAMP_KEY)) return {};
-      if (needsUnitsMigration(next[UNITS_STAMP_KEY])) next[UNITS_STAMP_KEY] = String(UNITS_VERSION);
-      return next;
-    });
+    setFilters((prev) => withFilter(prev, key, value));
   }, []);
   const setAll = useCallback((state: ColumnFilterState | undefined | null) => {
     setFilters(migrateFilterStateUnits(cleanFilterState(state), metricOfRef.current));
@@ -348,12 +359,7 @@ export function useColumnFilters<T>(
     return Number.isFinite(min) ? { min, max } : null;
   }, [byKey]);
 
-  const active = useMemo(
-    () => Object.entries(filters)
-      .filter(([k, v]) => byKey.has(k) && isActive(v))
-      .map(([key, value]) => ({ key, value, type: byKey.get(key)!.type, label: byKey.get(key)!.label ?? key })),
-    [filters, byKey],
-  );
+  const active = useMemo(() => activeFiltersOf(filters, byKey), [filters, byKey]);
 
   return {
     columns, filters, setFilter, setAll, clearAll, active,
