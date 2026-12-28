@@ -11017,7 +11017,7 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
 
   // page_runs lists them, and each one's settings read off its schema.
   const listed = (await run("page_runs", {})).data;
-  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction", "seasonal_upcoming"]);
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction", "seasonal_upcoming", "mtf_setups"]);
   const rk = (await run("page_runs", { screen: "ranking" })).data;
   assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
     ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);
@@ -11241,11 +11241,33 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
   assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { lookahead_days: 45 } })).error!, /lookahead_days is one of 14, 30, 60, 90/);
   assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { change: "pct" } })).error!, /change is for an outcome metric/);
   assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { starts: "daily" } })).error!, /starts/);
+  // MTF Setups: the page's switches in order (the scope, the base, then each field).
+  site.tryData["research-screen-mtf-setups"] = { ...built, spec: { targets: [], settings: {} }, name: "MTF Setups · Single · AAA", config: {} };
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "mtf_setups", tickers: ["aaa"], settings: { base: "weekly", hit_rate_pct: 60, cooldown_bars: 3, metric: "P/FFO FY2" } });
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-mtf-setups", spec: { settings: {
+    baseTf: "W", targetPct: 3, cooldownBars: 3, minOccurrences: 6, hitRateThreshold: 0.6, horizonLabel: "1M", freqFloorPerYear: 1, deepScan: true, condMetric: "P/FFO FY2",
+  }, tickers: ["AAA"] }, fresh: false }, "the weekly base's density defaults, then the fields given");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "mtf_setups", settings: { pairs: ["aaa/bbb", "CCC/DDD"], horizon: "2W" } });
+  const mp = (site.tryPosts[0] as Record<string, any>).spec;
+  assert.deepEqual([mp.pairs, mp.settings.targetPct, mp.settings.horizonLabel, mp.tickers], [[["AAA", "BBB"], ["CCC", "DDD"]], 1.5, "2W", []], "pairs open at the page's pair target");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "mtf_setups", settings: { pairs: ["AAA/BBB"], target_pct: 2 } });
+  assert.equal((site.tryPosts[0] as Record<string, any>).spec.settings.targetPct, 2, "a target typed stays");
+  await run("save_page_screen", { screen: "mtf_setups", tickers: ["AAA"] });
+  const sm = site.screens.at(-1) as Saved;
+  assert.deepEqual([sm.screenId, sm.route, sm.presetKey], ["mtf-setups", "/mtf-setups", "reit-viz:mtf-setups:presets"]);
+  delete site.tryData["research-screen-mtf-setups"];
+  assert.match((await run("page_screen", { screen: "mtf_setups", settings: { base: "monthly", horizon: "1W" } })).error!, /horizon on a monthly base is one of 1M, 2M, 3M, 6M, 1Y/);
+  assert.match((await run("page_screen", { screen: "mtf_setups", tickers: ["AAA"], settings: { pairs: ["AAA/BBB"] } })).error!, /give names or pairs, one of the two/);
+  assert.match((await run("page_screen", { screen: "mtf_setups", settings: { pairs: ["AAA/BBB"], metric: "P/FFO FY2" } })).error!, /metric is for single names/);
+  assert.match((await run("page_screen", { screen: "mtf_setups", tickers: ["AAA"], settings: { base: "hourly", metric: "P/FFO FY2" } })).error!, /metric needs a daily base or longer/);
   site.tryGate = new Promise<void>((r) => { open = r; });
   site.tryData["research-screen-ranking"] = { ...built, name: "Ranking · slow" };
   const pending = run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"], avg_days: 5 } });
   const waiting = (await pending).data;
-  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 16]);
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 17]);
   open(); site.tryGate = null;
   await tryRuns.busy();
   site.screens = site.screens.slice(0, before);

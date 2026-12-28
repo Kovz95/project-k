@@ -1584,6 +1584,40 @@ test("research-screen-seasonal-upcoming: the Upcoming panel's \"Alert me\" on th
   assert.ok(sec.includes('import { RANK_OPTIONS, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";') && !sec.includes("export const RANK_OPTIONS"));
 });
 
+test("research-screen-mtf-setups: the scan's \"Alert me\" on each of the page's scopes as names or pairs are given", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-mtf-setups"] as typeof run;
+  const [M, G] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/scanScopeDefaults")]);
+  writes.length = 0;
+  const st = { ...M.DEFAULT_MTF_SETTINGS, baseTf: "W" as const, ...M.defaultsForBase("W"), targetPct: 4 };
+  const one = await SS({ tickers: ["up1"], settings: st });
+  const t1 = [{ kind: "ticker" as const, ticker: "UP1" }];
+  const page = M.mtfScreenSpec(t1, st, "");
+  assert.ok("spec" in page);
+  assert.deepEqual([one.spec, one.summary, one.name, one.names], [page.spec, page.summary, "MTF Setups · Single · UP1", 1]);
+  assert.deepEqual(Object.keys(one.spec), ["targets", "settings"]);
+  const base = { customLegs: ["", "", ""], customDir: "long", onlyActive: false, gridOpen: false, groupScope: G.wholeWorkbookScope(), colFilters: {}, universePin: null };
+  assert.deepEqual(one.config, { ticker: "UP1", settings: st, ...base, scope: "single", listTickers: [], pairA: "", pairB: "", combo: { legs: [], pairs: [] } }, "the page's serialize keys");
+  assert.deepEqual(Object.keys(one.config!), ["ticker", "settings", "customLegs", "customDir", "onlyActive", "gridOpen", "scope", "listTickers", "pairA", "pairB", "groupScope", "combo", "colFilters", "universePin"]);
+  const list = await SS({ tickers: ["UP1", "DN1", "OFFX"], settings: st });
+  assert.deepEqual([list.name, list.config!.scope, list.config!.listTickers, list.names], ["MTF Setups · Ticker list", "list", ["UP1", "DN1", "OFFX"], 3], "typed names, as the page's list scope takes them");
+  const pr = await SS({ pairs: [["up1", "dn1"]], settings: st });
+  assert.deepEqual([pr.name, pr.spec.targets, pr.config!.scope, pr.config!.pairA, pr.config!.pairB], ["MTF Setups · Pair · UP1/DN1", [{ kind: "pair", a: "UP1", b: "DN1" }], "pair", "UP1", "DN1"]);
+  const cb = await SS({ pairs: [["UP1", "DN1"], ["UP2", "DN2"]], settings: st });
+  assert.deepEqual([cb.name, cb.config!.scope, cb.config!.combo], ["MTF Setups · Pair combos", "combos", { legs: [], pairs: [
+    { tickerA: "UP1", tickerB: "DN1", a: "UP1", b: "DN1", label: "UP1/DN1", id: "UP1/DN1", kind: "pair" }, { tickerA: "UP2", tickerB: "DN2", a: "UP2", b: "DN2", label: "UP2/DN2", id: "UP2/DN2", kind: "pair" },
+  ] }], "explicit pairs, which the combo picker restores ahead of its legs");
+  const all = await SS({ settings: {} });
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  assert.deepEqual([all.name, all.config!.scope, all.spec.targets.map((t: { ticker: string }) => t.ticker)], ["MTF Setups · Universe", "universe", (await fetchWorkbookTickers()).map((t) => t.ticker.toUpperCase())], "no names: the whole workbook");
+  assert.deepEqual(all.spec.settings, M.mtfSettingsOf({}), "the page's defaults");
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/MTFSetups.tsx", "utf8");
+  for (const s of ["presetKey={MTF_ALERT_KEY}", "defaultName={mtfScreenName(scope, scanTargets)}", "getSpec={() => mtfScreenSpec(scanTargets, settings, asOf)}", "getConfig={serialize}",
+    "if (isPairScope(s) !== isPairScope(prev)) setSettings((st) => targetOnScope(st, prev, s));", "setSettings(mtfSettingsOf(s.settings))"]) assert.ok(src.includes(s), s);
+  assert.ok(!/const SCOPE_LABEL|PAIR_DEFAULT_TARGET = /.test(src), "one copy: lib/mtfDefaults");
+  assert.match(fs.readFileSync("client/src/lib/mtfEngine.ts", "utf8"), /export \* from "@\/lib\/mtfDefaults";/);
+});
+
 test("research-screen-earnings-reaction: the Screen view's \"Alert me\" on names or a pair set, the refusals, and the nightly kind reads it", async () => {
   const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-earnings-reaction"] as typeof run;
   const [E, CF, G] = await Promise.all([import("@/lib/earningsReactionDefaults"), import("@/lib/classFilterCore"), import("@/lib/scanScopeDefaults")]);

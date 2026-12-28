@@ -545,7 +545,7 @@
   "signal-scanner": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "analogs": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "stock-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
-  "mtf-setups": {"save": {"is": "todo", "step": "A3"}},
+  "mtf-setups": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "seasonal-upcoming": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "corr-dislocation": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "pair-rank": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},

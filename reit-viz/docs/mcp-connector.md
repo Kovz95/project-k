@@ -1181,6 +1181,11 @@ With `viz:write`:
   (`loadPerfGroupRows`). It reopens the panel's controls and the metric; the scan settings are the page's own, since the
   panel's alert keeps none of them. The page reads a window's month-days in today's year, so in late December a window
   starting after New Year is not yet "upcoming" (only live windows cross the year): the tool's answer is the page's.
+  MTF Setups takes names (one = Single, several = Ticker list), pairs (one = Pair, several = Pair combos as explicit
+  pairs) or none (Universe: the workbook without its hidden names), and the page's fields in the order its switches
+  apply them: the scope (pairs open at 1.5%, `targetOnScope`), the base (its density defaults, `defaultsForBase`), then
+  each field given; all of it in `lib/mtfDefaults.ts` (pure, which `lib/mtfEngine` re-exports). The spec and reopen
+  state (the page's serialize) are built in the worker.
 - **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,

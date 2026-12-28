@@ -824,7 +824,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `regimeScreenSpec` with the Regimes view's settings, `lib/earningsReactionDefaults.ts` `earningsReactionScreenSpec` with
   Earnings reaction's settings, menus and choices, which `lib/earningsReaction` re-exports, `lib/seasonalUpcomingAlert.ts`
   `seasonalUpcomingScreenSpec` with the Upcoming panel's look-ahead menu and opening state in
-  `lib/seasonalUpcomingDefaults.ts` and the page's scan in `lib/seasonalSettings.ts` `seasonalScanOf` / `seasonalScanOnBars`), and where
+  `lib/seasonalUpcomingDefaults.ts` and the page's scan in `lib/seasonalSettings.ts` `seasonalScanOf` / `seasonalScanOnBars`,
+  `lib/mtfDefaults.ts` `mtfScreenSpec` with MTF Setups' settings, defaults, horizons and scan scopes, which
+  `lib/mtfEngine` re-exports), and where
   the page builds it from what it has loaded, the spec is built in the screens' worker by the page's own code
   (`server/alerts/pageScreenSpecs.ts` `SCREEN_SPECS`, ids `research-screen-<kind>`), which answers it with the
   page's name, reopen state, and the names it left out; a page's refusal comes back as `{ refused }`. No names = the

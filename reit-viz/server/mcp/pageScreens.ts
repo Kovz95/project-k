@@ -17,6 +17,8 @@ import { ANALOG_CONDITION, DISLOC_SETTINGS, REGIME_FIELDS, SEASONAL_SCAN_FIELDS,
 import { RANK_OPTIONS, SEASONAL_POOL, SEASONAL_SETTINGS_DEFAULTS as SEASONAL } from "@/lib/seasonalSettings";
 import type { SeasonalRankBy } from "@/lib/seasonalWindows";
 import { LOOKAHEAD_OPTIONS, SEASONAL_ALERT_KEY, UPCOMING_DEFAULTS, UPCOMING_DIRS, type UpcomingDir } from "@/lib/seasonalUpcomingDefaults";
+import { DEFAULT_MTF_SETTINGS as MTF, MTF_ALERT_KEY, PAIR_DEFAULT_TARGET, defaultsForBase, horizonsForBase, targetOnScope, type MtfBase } from "@/lib/mtfDefaults";
+import { isPriceMetric } from "@shared/metricChange";
 import { REGIME_ALERT_KEY, REGIME_CFG_DEFAULTS } from "@/lib/regimeAlert";
 import {
   EARNINGS_DEFAULTS as ER, EARNINGS_MINS as ER_MINS, HORIZON_CHOICES as ER_HORIZONS, POOLS as ER_POOLS, REPORTED_SURPRISE_METRICS, RUNUP_WINDOWS, SURPRISES as ER_SURPRISES,
@@ -78,6 +80,9 @@ function screen<S extends z.ZodRawShape>(t: Omit<PageScreen, "settings" | "build
 
 /** A spec the page's own code builds in the worker (server/alerts/pageScreenSpecs.ts): what was asked, as that run
  *  reads it, and the names. A screen the page would refuse to save is refused here in the page's words. */
+/** MTF Setups' base switch, in the words the tool takes. */
+const MTF_BASE_WORD: Record<MtfBase, "hourly" | "daily" | "weekly" | "monthly"> = { H: "hourly", D: "daily", W: "weekly", M: "monthly" };
+
 const onPage = (kind: string, specOf: (s: Row) => Row) => async (s: Row, x: Build): Promise<Built | { running: Row }> => {
   const t = await x.tryRun(`research-screen-${kind}`, { ...specOf(s), tickers: x.names }, x.fresh, x.ctx);
   if (t.status === "running") return { running: t };
@@ -503,6 +508,49 @@ export const PAGE_SCREENS: PageScreen[] = [
       const [lo, hi] = s.min_days <= s.max_days ? [s.min_days, s.max_days] : [s.max_days, s.min_days];
       const settings = { minDays: lo, maxDays: hi, steps: s.lengths, grid: s.starts, minYears: s.min_years, distinct: s.distinct, showN: s.show_n, rankBy: s.rank_by, minAbsT: s.min_abs_t };
       return onPage("seasonal-upcoming", () => ({ settings, lookaheadDays: s.lookahead_days, dirFilter: s.direction, metric: s.outcome ?? "close", change: s.change, bar: s.bars }))(s, x);
+    },
+  }),
+  // ── MTF Setups: the scan's "Alert me" (lib/mtfDefaults mtfScreenSpec) on the page's scopes. ──
+  screen({
+    screen: "mtf_setups", kind: "mtf-setups", page: "MTF Setups", at: "/mtf-setups",
+    does: "a name (or pair) where a qualified multi-timeframe setup switched on at the latest bar",
+    about: [
+      "The scan's \"Alert me\": every night each name or pair is scanned as the page scans it (every pair, and with `deep_scan` triple, of conditions across hourly, daily, weekly and monthly bars, each backtested on the base's bars:",
+      "it qualifies with at least `min_occurrences` turns, `freq_floor` a year, and a hit rate above `hit_rate_pct` reaching `target_pct` within `horizon`), and a qualified setup that switched on at the latest bar is a hit (the best per name and side).",
+      "Names: one = the page's Single scope, several = Ticker list; `pairs` (\"A/B\", the ratio) one = Pair, several = Pair combos; none = Universe, every workbook name. `base` sets the bar the scan steps on and, as the page's switch does, its cooldown, horizon, floor and Min N, which the fields given then replace.",
+      "On pairs the target opens at 1.5%, as the page's does. `metric`: conditions on a workbook metric (single names, daily base and up), returns on price.",
+    ].join(" "),
+    names: "optional", presetKey: MTF_ALERT_KEY,
+    reopens: "MTF Setups on the scope, its names or pairs, and these settings",
+    settings: {
+      pairs: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/)).min(1).max(200).optional().describe("\"A/B\": pairs' ratios, in place of names"),
+      base: z.enum(["hourly", "daily", "weekly", "monthly"]).default(MTF_BASE_WORD[MTF.baseTf]).describe("the bars the scan steps on"),
+      target_pct: z.number().min(0).max(100).optional().describe(`the move a setup must reach, % (${MTF.targetPct}, or ${PAIR_DEFAULT_TARGET} on pairs)`),
+      min_occurrences: z.number().int().min(1).max(1000).optional().describe("Min N: the fewest turns a setup qualifies on (by base)"),
+      hit_rate_pct: z.number().min(0).max(100).default(MTF.hitRateThreshold * 100).describe("Hit% >: the share of turns reaching the target within the horizon"),
+      horizon: z.string().optional().describe(`the horizon the hit rate is read at, one of the base's: ${(["H", "D", "W", "M"] as const).map((b) => `${MTF_BASE_WORD[b]} ${horizonsForBase(b).map((h) => h.label).join("/")}`).join("; ")}`),
+      cooldown_bars: z.number().int().min(0).max(1000).optional().describe("base bars skipped after a turn (by base)"),
+      freq_floor: z.number().min(0).max(52).optional().describe("the fewest turns a year a setup must average (by base)"),
+      deep_scan: z.boolean().default(MTF.deepScan).describe("triples, seeded from the qualified pairs"),
+      metric: z.string().min(1).max(80).optional().describe("conditions on this workbook metric instead of price"),
+    },
+    async build(s, x) {
+      if (s.pairs && x.names.length) throw new Error("give names or pairs, one of the two");
+      const baseTf = (Object.keys(MTF_BASE_WORD) as MtfBase[]).find((b) => MTF_BASE_WORD[b] === s.base)!;
+      if (s.metric && s.pairs) throw new Error("metric is for single names: the page reads a pair's ratio on price");
+      if (s.metric && baseTf === "H") throw new Error("metric needs a daily base or longer: the page reads a metric on daily bars and up");
+      // The page's switches in order: the scope (pairs swap the default target), the base (its density defaults), then each field.
+      let st = targetOnScope({ ...MTF, ...defaultsForBase(baseTf), baseTf }, "single", s.pairs ? (s.pairs.length === 1 ? "pair" : "combos") : "single");
+      const horizons = horizonsForBase(baseTf).map((h) => h.label);
+      if (s.horizon != null && !horizons.includes(s.horizon)) throw new Error(`horizon on a ${s.base} base is one of ${horizons.join(", ")}`);
+      st = {
+        ...st, hitRateThreshold: s.hit_rate_pct / 100, deepScan: s.deep_scan,
+        ...(s.target_pct != null ? { targetPct: s.target_pct } : {}), ...(s.min_occurrences != null ? { minOccurrences: s.min_occurrences } : {}),
+        ...(s.horizon != null ? { horizonLabel: s.horizon } : {}), ...(s.cooldown_bars != null ? { cooldownBars: s.cooldown_bars } : {}),
+        ...(s.freq_floor != null ? { freqFloorPerYear: s.freq_floor } : {}), ...(s.metric && !isPriceMetric(s.metric) ? { condMetric: s.metric } : {}),
+      };
+      const pairs = s.pairs?.map((p: string) => p.split("/").map((t) => x.k.upper(t)));
+      return onPage("mtf-setups", () => ({ settings: st, ...(pairs ? { pairs } : {}) }))(s, x);
     },
   }),
 ];

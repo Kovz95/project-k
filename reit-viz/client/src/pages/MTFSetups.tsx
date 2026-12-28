@@ -56,6 +56,7 @@ import {
   type MtfDirection,
   type MtfScanResult,
 } from "@/lib/mtfEngine";
+import { MTF_ALERT_KEY, SCOPE_LABEL, isPairScope, mtfScreenName, mtfScreenSpec, mtfSettingsOf, targetOnScope, type ScanScope, type ScanTarget } from "@/lib/mtfDefaults";
 import { Play, Loader2, Layers, LineChart, ChevronDown, ChevronRight, Flame } from "lucide-react";
 import { PagePresets } from "@/components/PagePresets";
 import { useUniversePin } from "@/lib/universePin";
@@ -81,17 +82,6 @@ const TF_CHIP_CLASS: Record<Timeframe, string> = {
   D: "border-sky-500/40 bg-sky-500/10 text-sky-400",
   W: "border-violet-500/40 bg-violet-500/10 text-violet-400",
   M: "border-rose-500/40 bg-rose-500/10 text-rose-400",
-};
-
-type ScanScope = "single" | "universe" | "list" | "pair" | "combos";
-type ScanTarget = { kind: "ticker"; ticker: string } | { kind: "pair"; a: string; b: string };
-
-const SCOPE_LABEL: Record<ScanScope, string> = {
-  single: "Single",
-  universe: "Universe",
-  list: "Ticker list",
-  pair: "Pair",
-  combos: "Pair combos",
 };
 
 /** In multi-symbol runs keep only each symbol's best rows (by hit rate). */
@@ -258,22 +248,10 @@ export default function MTFSetups() {
     setSettings((prev) => ({ ...prev, baseTf, ...defaultsForBase(baseTf) }));
   }, []);
 
-  // Ratios move roughly half as much as outright prices, so the 3% default
-  // target finds ~nothing on pair scopes. Swap 3% ↔ 1.5% when crossing the
-  // pair boundary — but only between the two defaults, never over a custom
-  // value the user typed.
-  const PAIR_DEFAULT_TARGET = 1.5;
+  // Pair scopes swap the default target (lib/mtfDefaults targetOnScope: 3% <-> 1.5%, never a typed value).
   const changeScope = useCallback((s: ScanScope) => {
     setScope((prev) => {
-      const wasPair = prev === "pair" || prev === "combos";
-      const isPair = s === "pair" || s === "combos";
-      if (isPair !== wasPair) {
-        setSettings((st) => {
-          if (isPair && st.targetPct === DEFAULT_MTF_SETTINGS.targetPct) return { ...st, targetPct: PAIR_DEFAULT_TARGET };
-          if (!isPair && st.targetPct === PAIR_DEFAULT_TARGET) return { ...st, targetPct: DEFAULT_MTF_SETTINGS.targetPct };
-          return st;
-        });
-      }
+      if (isPairScope(s) !== isPairScope(prev)) setSettings((st) => targetOnScope(st, prev, s));
       return s;
     });
   }, []);
@@ -639,14 +617,8 @@ export default function MTFSetups() {
   );
   const hydrate = useCallback((s: any) => {
     if (typeof s?.ticker === "string" && s.ticker) setTicker(s.ticker);
-    if (s?.settings && typeof s.settings === "object") {
-      const merged: MtfSettings = { ...DEFAULT_MTF_SETTINGS, ...s.settings };
-      // Presets saved before freqFloorPerYear existed inherit the daily
-      // default (2/yr), which qualifies nothing on a monthly base — backfill
-      // the base-appropriate floor.
-      if (s.settings.freqFloorPerYear == null) merged.freqFloorPerYear = defaultsForBase(merged.baseTf).freqFloorPerYear;
-      setSettings(merged);
-    }
+    // Presets saved before freqFloorPerYear existed get the base's floor (lib/mtfDefaults mtfSettingsOf).
+    if (s?.settings && typeof s.settings === "object") setSettings(mtfSettingsOf(s.settings));
     if (Array.isArray(s?.customLegs)) setCustomLegs([...s.customLegs, "", "", ""].slice(0, 3));
     if (s?.customDir === "long" || s?.customDir === "short") setCustomDir(s.customDir);
     if (typeof s?.onlyActive === "boolean") setOnlyActive(s.onlyActive);
@@ -821,16 +793,9 @@ export default function MTFSetups() {
           <AlertMeButton
             screenId="mtf-setups"
             route="/mtf-setups"
-            presetKey="reit-viz:mtf-setups:presets"
-            defaultName={`MTF Setups · ${SCOPE_LABEL[scope]}${scanTargets.length === 1 ? ` · ${scanTargets[0].kind === "ticker" ? scanTargets[0].ticker : `${scanTargets[0].a}/${scanTargets[0].b}`}` : ""}`}
-            getSpec={() => {
-              if (scanTargets.length === 0) return { error: "Nothing in scope to scan." };
-              if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-              return {
-                spec: { targets: scanTargets, settings },
-                summary: `Every night: re-run the MTF scan on ${scanTargets.length} symbol${scanTargets.length === 1 ? "" : "s"} and report names where qualified setups (hit rate ≥ ${Math.round(settings.hitRateThreshold * 100)}%) fire on the latest bar.`,
-              };
-            }}
+            presetKey={MTF_ALERT_KEY}
+            defaultName={mtfScreenName(scope, scanTargets)}
+            getSpec={() => mtfScreenSpec(scanTargets, settings, asOf)}
             getConfig={serialize}
             testIdPrefix="mtf-alert"
           />

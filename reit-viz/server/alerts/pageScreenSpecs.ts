@@ -387,6 +387,34 @@ const seasonalUpcomingScreen: ResearchRun = async (spec): Promise<ScreenBuilt> =
   };
 };
 
+// ── MTF Setups (/mtf-setups): the page's scan scopes as names or pairs are given (one name = Single, several = Ticker
+// list, one pair = Pair, several = Pair combos as explicit pairs, none = Universe on the whole workbook without its
+// hidden names), and its "Alert me" (lib/mtfDefaults mtfScreenSpec) on the settings sent, which the tool has read as the
+// page's fields set them. Reopens the page's serialize: the scope, its names or pairs, and the settings.
+const mtfSetupsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [M, S, W] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/scanScopeDefaults"), import("@/lib/fetchWorkbookTickers")]);
+  const pairs: [string, string][] = Array.isArray(spec.pairs) ? spec.pairs.map((p: string[]) => [upper(p[0]), upper(p[1])]) : [];
+  const asked = askedNames(spec);
+  const names = pairs.length || asked.length ? asked : (await W.fetchWorkbookTickers()).map((t) => upper(t.ticker));
+  const scope: import("@/lib/mtfDefaults").ScanScope = pairs.length ? (pairs.length === 1 ? "pair" : "combos") : asked.length === 1 ? "single" : asked.length ? "list" : "universe";
+  const targets: import("@/lib/mtfDefaults").ScanTarget[] = pairs.length ? pairs.map(([a, b]) => ({ kind: "pair" as const, a, b })) : names.map((ticker) => ({ kind: "ticker" as const, ticker }));
+  const settings = M.mtfSettingsOf(spec.settings ?? {});
+  const alert = M.mtfScreenSpec(targets, settings, "");
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: M.mtfScreenName(scope, targets),
+    config: {
+      ticker: scope === "single" ? names[0] : "", settings, customLegs: ["", "", ""], customDir: "long", onlyActive: false, gridOpen: false,
+      scope, listTickers: scope === "list" ? names : [], pairA: scope === "pair" ? pairs[0][0] : "", pairB: scope === "pair" ? pairs[0][1] : "",
+      groupScope: S.wholeWorkbookScope(),
+      combo: { legs: [], pairs: scope === "combos" ? pairs.map(([a, b]) => ({ tickerA: a, tickerB: b, a, b, label: `${a}/${b}`, id: `${a}/${b}`, kind: "pair" })) : [] },
+      colFilters: {}, universePin: null,
+    },
+    asked: { scope: M.SCOPE_LABEL[scope], ...(pairs.length ? { pairs: pairs.map((p) => p.join("/")) } : {}), settings },
+    names: targets.length,
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
@@ -401,4 +429,5 @@ export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-macro-regime-flip": regimeFlipScreen,
   "research-screen-earnings-reaction": earningsReactionScreen,
   "research-screen-seasonal-upcoming": seasonalUpcomingScreen,
+  "research-screen-mtf-setups": mtfSetupsScreen,
 };
