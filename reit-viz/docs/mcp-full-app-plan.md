@@ -491,8 +491,10 @@ their pair branches already cut the ratio by the date range, and the pages offer
 daily bars alone (they load the basket's daily bars and resample nothing), so the tools refuse another frequency
 for either (`optimizerSubjects({ basketDaily: true })`). Z-Score and Momentum read a pair on every day both legs
 have, in their Optimize run and their Evaluate, and were changed the same day (`pairInRange`, the one rule); Combo
-already clips a pair by its range. TVA's, Dual MA's and Range's pair branches are still to be read as each is
-widened.
+already clips a pair by its range. TVA read a pair's ratio on every day both legs have with leg A's volume
+loaded inside the range only (no volume on the bars before it): changed the same day, ratio and volume on the
+range's days (`pairInRange`). Dual MA has no date range (a pair and a name both run on every bar). Range loads
+its pairs and baskets inside the page component: that code moves to a module before its tools are widened.
 Z-Score and Momentum then took the projected bars on their four tools, and pairs and a basket on Optimize and
 Evaluate (2026-12-28). Their Screens (the Evaluate tabs' "Screen this config") need a single-name scope on the
 page, so the Screen tools take names alone there. Z-Score z-scores a pair's ratio or a basket's index itself,

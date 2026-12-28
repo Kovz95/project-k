@@ -685,8 +685,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     for a subject, `settle`, and refuse on the settings as given, `ownSeries`), and a saved screen reopens the page
     in that mode (`scopePreset`). A page that applies
     no date range to a pair says so in its rule (`noPeriod`, `optimizerSubjects({ pairsAllDays })`): a period is
-    refused with pairs there and the answer says there is none. No page known does now: ROC, Oscillators, Z-Score
-    and Momentum read a pair on every day both legs have until their pages were changed (`pairInRange` in
+    refused with pairs there and the answer says there is none. No page known does now: ROC, Oscillators, Z-Score,
+    Momentum and TVA read a pair on every day both legs have until their pages were changed (`pairInRange` in
     `lib/optimizerInputSeries.ts`, beside the rule a name's bars are cut by; Combo clips a pair itself), and ROC's projected bars read
     finished weeks and months since the same change (the shared `weeklyDownsamplePrices`). What the optimizer
     pages share for all this is `server/mcp/researchInput.ts` (the `metric` setting, the five bars `WITH_PROJECTED`,
