@@ -27,7 +27,89 @@ export const ROC_DEFAULTS = {
   slopeLookback: 5,
   datePreset: "10y",
   frequency: "daily" as Frequency,
+  /** The Grid Search's size (the page's Grid size menu). */
+  gridSize: "standard" as RocGridSize,
 };
+
+/** The Grid Search's sizes, the page's Grid size menu: Quick (~16 configurations), Standard (~150), Deep (~370),
+ *  Exhaustive (~2k+). */
+export const ROC_GRID_SIZES = ["quick", "standard", "deep", "exhaustive"] as const;
+export type RocGridSize = (typeof ROC_GRID_SIZES)[number];
+
+/** The configurations a Grid Search of that size runs, every signal type at once (moved from
+ *  pages/ROCOptimizer.tsx buildConfigsForGridSize as it stood). */
+export function rocGridConfigs(gridSize: string): RocConfig[] {
+  const configs: RocConfig[] = [];
+  if (gridSize === "quick") {
+    for (const p of [5, 10, 14, 20, 30, 50, 100, 200])
+      configs.push({ signalType: "zero_cross", period: p });
+    for (const [f, s] of [
+      [5, 20],
+      [10, 30],
+      [10, 50],
+      [14, 50],
+      [20, 50],
+      [20, 100],
+      [50, 100],
+      [50, 200],
+    ] as [number, number][])
+      configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
+    return configs;
+  }
+  if (gridSize === "standard") {
+    for (let p = 5; p <= 200; p += 5) configs.push({ signalType: "zero_cross", period: p });
+    const fastPeriods = [5, 10, 14, 20, 30, 50];
+    const slowPeriods = [20, 30, 50, 100, 150, 200];
+    for (const f of fastPeriods)
+      for (const s of slowPeriods)
+        if (s > f) configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
+    for (const p of [5, 10, 14, 20, 30, 50, 100, 200])
+      for (const t of [0.02, 0.05, 0.1, 0.15]) {
+        configs.push({ signalType: "threshold_cross", period: p, threshold: t });
+        configs.push({ signalType: "threshold_reversion", period: p, threshold: t });
+      }
+    for (const p of [5, 10, 14, 20, 30, 50, 100, 200])
+      for (const slb of [5, 10])
+        configs.push({ signalType: "slope_curvature", period: p, slopeLookback: slb });
+    return configs;
+  }
+  if (gridSize === "deep") {
+    for (let p = 5; p <= 200; p += 2) configs.push({ signalType: "zero_cross", period: p });
+    const fastP = [5, 10, 14, 20, 30, 50];
+    const slowP = [20, 30, 50, 75, 100, 150, 200];
+    for (const f of fastP)
+      for (const s of slowP)
+        if (s > f) configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
+    const periods2 = [5, 10, 14, 20, 30, 50, 75, 100, 125, 150, 175, 200];
+    const thresholds2 = [0.01, 0.02, 0.03, 0.05, 0.07, 0.1, 0.15, 0.2];
+    for (const p of periods2)
+      for (const t of thresholds2) {
+        configs.push({ signalType: "threshold_cross", period: p, threshold: t });
+        configs.push({ signalType: "threshold_reversion", period: p, threshold: t });
+      }
+    for (const p of periods2)
+      for (const slb of [3, 5, 10, 20])
+        configs.push({ signalType: "slope_curvature", period: p, slopeLookback: slb });
+    return configs;
+  }
+  // exhaustive
+  for (let p = 2; p <= 200; p++) configs.push({ signalType: "zero_cross", period: p });
+  for (let f = 5; f <= 50; f++)
+    for (let s = 20; s <= 200; s += 5)
+      if (s > f) configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
+  const ePeriods = [5, 10, 14, 20, 30, 40, 50, 75, 100, 125, 150, 175, 200];
+  const eThresholds: number[] = [];
+  for (let v = 1; v <= 20; v += 0.5) eThresholds.push(v / 100);
+  for (const p of ePeriods)
+    for (const t of eThresholds) {
+      configs.push({ signalType: "threshold_cross", period: p, threshold: t });
+      configs.push({ signalType: "threshold_reversion", period: p, threshold: t });
+    }
+  for (const p of ePeriods)
+    for (const slb of [3, 5, 8, 10, 15, 20])
+      configs.push({ signalType: "slope_curvature", period: p, slopeLookback: slb });
+  return configs;
+}
 
 /** The bars a frequency reads its prices on (the page's `timeframeMode`). */
 export const rocTimeframe = (frequency: string): "daily" | "weekly" | "monthly" =>

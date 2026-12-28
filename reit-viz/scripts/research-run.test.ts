@@ -7579,3 +7579,114 @@ test("hourly bars on RSI Regime, H and D/H: the worker's Optimize runs the page'
   assert.deepEqual(topScores(inHours.configs.map((x: any) => x.bestScore)), topScores(h.configs.map((x: any) => x.score)), "the worker's H is the page's sweep at 7 bars a session");
   assert.notDeepEqual(topScores(inHours.configs.map((x: any) => x.bestScore)), topScores(inDays.configs.map((x: any) => x.bestScore)), "the horizons are counted in hours");
 });
+
+import { loadSlopeSeriesFor as SLOPE_PAGE_LOAD } from "@/lib/maSlopeData";
+import { runDeepDiveSweep as SLOPE_PAGE_SWEEP, deepDiveGrid as SLOPE_PAGE_GRID } from "@/lib/maSlopeSweep";
+
+test("hourly bars on MA Slope: the worker's deep dive and Evaluate read the page's own hourly loader, the horizon in its hours", async () => {
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+  const o = OPT.find((x) => x.key === "maslope")!;
+  // MA Slope needs 250 hourly bars: NEW's 560 are enough here, unlike on the pages that need 700.
+  const list = [{ ticker: "AAA", name: "AAA" }, { ticker: "NEW", name: "NEW" }, { ticker: "GONE", name: "GONE" }];
+  const settings = o.settings.parse({ ma_types: "EMA,SMA", periods: "10,20,50" }) as never;
+  const spec = plain(o.spec({ frequency: "hourly" } as never, settings, { kind: "names" }));
+  assert.deepEqual([spec.freq, spec.primaryH], ["hourly", 130], "1M on hourly bars is 130 of them, the page's own count");
+  const rows = (await (RESEARCH["research-ma-slope"] as (x: any) => Promise<any>)({ ...spec, list, top: 50 })).rows as any[];
+  assert.deepEqual(rows.map((r) => [r.ticker, !!r.none]), [["AAA", false], ["NEW", false], ["GONE", true]], "under 250 hourly bars, or none, is skipped");
+  assert.equal(rows[2].why, "no usable hourly data (need 250+ bars)", "the page's own reason");
+  const got = await SLOPE_PAGE_LOAD("AAA", "hourly", undefined, "close");
+  assert.ok(got.ok);
+  const data = got.data;
+  assert.deepEqual([rows[0].bars, rows[0].from, rows[0].to, rows[0].horizon], [2100, intraday.AAA.days[0], intraday.AAA.days.at(-1), "1M"], "every hourly bar, dated by its session day");
+  assert.deepEqual(data.closes, intraday.AAA.closes, "the closes as they come");
+  const page = await SLOPE_PAGE_SWEEP({ data, ...SLOPE_PAGE_GRID(spec.settings, spec.primaryH) });
+  // The worker rounds to six figures (research.ts six), the same rule applied to the page's numbers here.
+  const p6 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const cut = (xs: any[]) => xs.map((e) => [e.maType, e.period, e.side, p6(e.score), p6(e.edge), e.nUp, e.nDown]);
+  assert.ok(page.length >= 6, `the grid: ${page.length}`);
+  assert.deepEqual(cut(rows[0].configs), cut(page.slice(0, 50)), "the page's own deep dive on its hourly bars");
+  const daily = (await (RESEARCH["research-ma-slope"] as (x: any) => Promise<any>)({ ...plain(o.spec({ frequency: "daily" } as never, settings, { kind: "names" })), list: list.slice(0, 1), top: 50 })).rows[0];
+  assert.ok(daily.bars > 2500 && daily.horizon === "1M" && /^\d{4}-\d{2}-\d{2}$/.test(daily.from), `daily bars otherwise (${daily.bars})`);
+  // ── Evaluate: the Deep Dive's panel for one configuration, on the same hourly bars.
+  const e = EVALUATE.find((x) => x.key === "maslope")!, sc = SCREENS.find((x) => x.key === "maslope")!;
+  const eSpec = plain(e.settings({ frequency: "hourly" } as never, sc.settings.parse({ ma_type: "EMA", length: 20 }) as never));
+  assert.deepEqual([eSpec.freq, eSpec.primaryH], ["hourly", 130]);
+  const ev = (await (RESEARCH[e.kind] as (x: any) => Promise<any>)({ ...eSpec, list: list.slice(0, 1) })).rows[0];
+  const pageEval = (await SLOPE_PAGE_SWEEP({ data, ...SLOPE_PAGE_GRID(eSpec.settings, eSpec.primaryH) }))[0];
+  assert.deepEqual([ev.bars, ev.from, ev.to], [2100, intraday.AAA.days[0], intraday.AAA.days.at(-1)], "evaluate: the hourly bars");
+  assert.deepEqual([ev.horizon, ev.maType, ev.period, ev.side, ev.nUp, ev.nDown, ev.score, ev.last?.date ?? null], [
+    "1M", pageEval.maType, pageEval.period, pageEval.side, pageEval.nUp, pageEval.nDown, p6(pageEval.score), pageEval.lastEvent?.dailyDate ?? null], "evaluate: the page's own configuration on them");
+});
+
+import { loadRocWork as ROC_GRID_LOAD } from "@/lib/rocEngine";
+import { runRocGridSweep as ROC_GRID_SWEEP } from "@/lib/rocSweep";
+import { ROC_GRID_SIZES, ROC_SIGNAL_TYPES as ROC_TYPES, rocGridConfigs } from "@/lib/rocDefaults";
+
+test("ROC's Grid Search: the worker runs the page's own per-name run and grid sweep, every signal type over the size's configurations", async () => {
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+  const p6 = (v: unknown) => (typeof v === "number" && Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const o = OPT.find((x) => x.key === "roc")!;
+  assert.deepEqual(ROC_GRID_SIZES.map((g) => rocGridConfigs(g).length), [16, 150, 374, 2881], "the page's Grid size menu: ~16, ~150, ~370, ~2k+");
+  assert.deepEqual([...new Set(rocGridConfigs("standard").map((c) => c.signalType))].sort(), [...ROC_TYPES].sort(), "every signal type at once");
+  // The page calls the modules: its own copies are gone.
+  const page = fs.readFileSync("client/src/pages/ROCOptimizer.tsx", "utf8");
+  assert.ok(!page.includes("function buildConfigsForGridSize") && (page.match(/rocGridConfigs\(/g) ?? []).length === 3 && page.includes("const got = await runRocGridItem(ticker, {") && !page.includes("const w = await loadRocWork("), "the page's Grid Search reads lib/rocEngine and lib/rocDefaults");
+  const ds = await import("@/lib/dataService");
+  const dates = await ds.getDates();
+  const run = RESEARCH["research-roc-grid"] as (x: any) => Promise<any>;
+  // The page's block as it stood: the name's working series, then the grid sweep on the page's payload.
+  const pageGrid = async (m: any, spec: any) => {
+    const s = { ...spec.settings, dateRange: createDateRangeFromPreset("10y"), inputSelection: spec.metric ? { kind: "workbook", metric: spec.metric } : PRICE_INPUT };
+    const w = await ROC_GRID_LOAD(m, s, { dates, combinedBasket: spec.combinedBasket ?? null });
+    if (!w) return null;
+    return ROC_GRID_SWEEP({
+      workingCloses: w.workingCloses, workingDates: w.workingDates, rawCloses: w.rawCloses, downsampled: w.downsampled, weeklyData: w.weeklyData,
+      benchmarkSeries: w.benchmarkSeries, benchmarkBase: w.benchmarkBase, effectiveFreq: w.effectiveFreq, frequency: s.frequency, gridConfigs: rocGridConfigs(spec.gridSize),
+      returnMode: s.returnMode, bandMin: s.bandMin, bandMax: s.bandMax, targetReturn: s.targetReturn, minHold: s.minHold,
+      ...(w.priceCloses ? { priceCloses: w.priceCloses } : {}), ...(s.hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
+    });
+  };
+  const cut = (c: any) => [c.configLabel, c.bestSide === "bull" ? "long" : "short", p6(c.bestScore)];
+  const names = (...ts: string[]) => ts.map((ticker) => ({ ticker, name: ticker }));
+  const daily = { frequency: "daily", period: "10y", target_return_pct: 5 };
+  const cases: [string, Record<string, unknown>, Record<string, unknown>, Subject, any[]][] = [
+    ["daily, standard", daily, { signal: "grid" }, { kind: "names" }, names("AAA")],
+    ["daily, quick, relative", daily, { signal: "grid", grid_size: "quick", basis: "relative" }, { kind: "names" }, names("AAA", "BBB", "GONE")],
+    ["weekly", { ...daily, frequency: "weekly" }, { signal: "grid", grid_size: "quick" }, { kind: "names" }, names("AAA")],
+    ["projected weeks", { ...daily, frequency: "weekly_on_daily" }, { signal: "grid", grid_size: "quick" }, { kind: "names" }, names("AAA")],
+    ["hourly", { ...daily, frequency: "hourly" }, { signal: "grid", grid_size: "quick" }, { kind: "names" }, names("AAA", "NEW")],
+    ["a metric", daily, { signal: "grid", grid_size: "quick", metric: "P/FFO LTM" }, { kind: "names" }, names("AAA")],
+    ["a pair", daily, { signal: "grid", grid_size: "quick" }, { kind: "pairs", pairs: [{ a: "AAA", b: "BBB", label: "AAA/BBB" }] }, []],
+    ["a basket", daily, { signal: "grid", grid_size: "quick" }, { kind: "basket", def: { name: "AAA+BBB", tickers: ["AAA", "BBB"] } }, []],
+  ];
+  for (const [what, c, ask, subject, given] of cases) {
+    const settings = o.settings.parse(ask) as never;
+    assert.equal(o.kindOf!(settings), "research-roc-grid", what);
+    const spec = plain(o.spec(c as never, settings, subject));
+    const list = subjectMetas(subject) ?? given;
+    const out = await run({ ...spec, list, datePreset: "10y", top: 50 });
+    assert.equal(out.configs, rocGridConfigs(spec.gridSize).length, what);
+    let ran = 0;
+    for (const [k, m] of list.entries()) {
+      const want = await pageGrid(m, spec), row = out.rows[k];
+      if (!want) { assert.equal(row.none, true, `${what} ${m.ticker}: skipped as the page skips it`); continue; }
+      ran++;
+      assert.deepEqual([row.ticker, row.grid, row.kept], [m.ticker, true, want.length], `${what} ${m.ticker}`);
+      assert.deepEqual(row.combos.map((x: any) => [x.label, x.best, x.score]), want.slice(0, 50).map(cut), `${what} ${m.ticker}: the page's own grid`);
+      for (const [x, cmb] of row.combos.map((x: any, i: number) => [x, want[i]] as const)) {
+        const sideWant = (sideName: string, sum: any, score: number, n: number, when: { date: string }[]) => ({
+          side: sideName, signals: n, score: p6(score),
+          ...(n ? { hit: { "1M": p6(sum.hitRate["1M"]), "3M": p6(sum.hitRate["3M"]), "6M": p6(sum.hitRate["6M"]) }, avg3M: p6(sum.avgReturn["3M"]), pf3M: p6(sum.profitFactor["3M"]), last: when.map((d) => d.date).sort().at(-1) } : {}),
+        });
+        assert.deepEqual(plain(x.sides), plain([sideWant("long", cmb.bullSummary, cmb.bullScore, cmb.bullSignals, cmb.bullDates ?? []), sideWant("short", cmb.bearSummary, cmb.bearScore, cmb.bearSignals, cmb.bearDates ?? [])]), `${what} ${m.ticker} ${x.label}: its grid table's sides`);
+      }
+    }
+    assert.ok(ran >= 1, `${what}: a name ran`);
+    if (what === "hourly") assert.deepEqual([out.rows[0].bars, out.rows[1].none], [2100, true], "hourly: every hourly bar; under 700 skipped");
+    if (what === "daily, standard") assert.ok(new Set(out.rows[0].combos.map((x: any) => x.config.signalType)).size >= 3, "a standard grid ranks several signal types together");
+  }
+  // One signal type runs Optimize as before; grid_size alone is refused there.
+  assert.equal(o.kindOf!(o.settings.parse({}) as never), undefined);
+  assert.equal(o.refuse!(o.settings.parse({ grid_size: "deep" }) as never), "grid_size is read by the Grid Search alone (signal: grid)");
+  assert.equal(o.refuse!(o.settings.parse({ signal: "grid", grid_size: "deep" }) as never), undefined);
+});

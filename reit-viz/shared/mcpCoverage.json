@@ -251,7 +251,7 @@
     {"nightly": "ma-slope"},
     {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
     {"what": "Shootout between configurations", "is": "todo", "step": "B5"},
-    {"what": "Hourly bars", "is": "todo", "step": "B5"}
+    {"what": "Hourly bars, a single name's on the price as the page's own loader reads them (the closes as they come, the horizons in hours), on Optimize, Screen, the saved screen and Evaluate (its Alert me takes them)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Trend Template", "at": ["/trend-template"], "does": [
     {"research": "trendtemplate"},
@@ -294,7 +294,7 @@
     {"nightly": "roc-signal"},
     {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
     {"what": "Hourly bars (a single name's 60-minute bars from the price store, on the price) on Optimize and Evaluate; the Screen and the saved screen take none, as no nightly screen runs them (the page's Alert me refuses an hourly run)", "is": "tool", "tools": ["research_optimize", "research_evaluate"]},
-    {"what": "The Grid Search", "is": "todo", "step": "B5"}
+    {"what": "The Grid Search, every signal type at once over a grid size, as `signal: grid` (lib/rocEngine runRocGridItem, the page's per-name run, moved out as it stood)", "is": "tool", "tools": ["research_optimize"]}
   ] },
   { "group": "Research", "page": "Reversion Scanner", "at": ["/scanner"], "does": [
     {"research": "scanner"},

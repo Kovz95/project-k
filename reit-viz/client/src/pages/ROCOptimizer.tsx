@@ -44,7 +44,6 @@ import {
   BULL_CATEGORIES,
   BEAR_CATEGORIES,
   type GridCombo,
-  type RocGridSweepPayload,
   type RocConfig,
   type SignalDate,
   type CategoryResult,
@@ -52,9 +51,9 @@ import {
   type RocSweepResult,
 } from "@/lib/rocSweep";
 import { createSweepPool } from "@/lib/sweepPool";
-import { ROC_DEFAULTS, ROC_EVAL_DEFAULTS, ROC_SCREEN_DEFAULTS, rocScreenSpec, rocTimeframe } from "@/lib/rocDefaults";
+import { ROC_DEFAULTS, ROC_EVAL_DEFAULTS, ROC_SCREEN_DEFAULTS, rocGridConfigs, rocScreenSpec, rocTimeframe } from "@/lib/rocDefaults";
 import { firingScreenSummary } from "@/lib/screenAlertDefaults";
-import { loadRocWork, runRocItem, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter, type RocOptimizeSettings } from "@/lib/rocEngine";
+import { runRocGridItem, runRocItem, rocScreenFiring, firingMatches, weekdaysSince, firingFromDates, downsampleWeeklyLocal, fetchTickerPriceData, MAX_HANDOFF_SIGNALS, type FiringInfo, type FiringFilter, type RocOptimizeSettings } from "@/lib/rocEngine";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { MaPairRankingPanel } from "@/components/MaPairRankingPanel";
 import { useUniverseRanking } from "@/lib/useUniverseRanking";
@@ -63,7 +62,7 @@ import { alertRange, alertPresetKey } from "@/lib/alerts";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { usePairComboPicker } from "@/lib/usePairComboPicker";
 import { useFrequency } from "@/lib/useFrequency";
-import { HOURLY_BARS_PER_DAY, HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
+import { HOURLY_MAX_NAMES, HOURLY_PLOT_HINT, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
 import { getTickers, getDates } from "@/lib/dataService";
 import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
 import { getTickerRaw } from "@/lib/dataService";
@@ -181,79 +180,6 @@ function rocRankSideCategory(cfg: ConfigResult, side: RankSide): CategoryResult 
   return best;
 }
 const rocRankExtract = (row: TickerResult): RankEntry[] => categoryEntries(row, rocRankSideCategory);
-
-function buildConfigsForGridSize(gridSize: string): RocConfig[] {
-  const configs: RocConfig[] = [];
-  if (gridSize === "quick") {
-    for (const p of [5, 10, 14, 20, 30, 50, 100, 200])
-      configs.push({ signalType: "zero_cross", period: p });
-    for (const [f, s] of [
-      [5, 20],
-      [10, 30],
-      [10, 50],
-      [14, 50],
-      [20, 50],
-      [20, 100],
-      [50, 100],
-      [50, 200],
-    ] as [number, number][])
-      configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
-    return configs;
-  }
-  if (gridSize === "standard") {
-    for (let p = 5; p <= 200; p += 5) configs.push({ signalType: "zero_cross", period: p });
-    const fastPeriods = [5, 10, 14, 20, 30, 50];
-    const slowPeriods = [20, 30, 50, 100, 150, 200];
-    for (const f of fastPeriods)
-      for (const s of slowPeriods)
-        if (s > f) configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
-    for (const p of [5, 10, 14, 20, 30, 50, 100, 200])
-      for (const t of [0.02, 0.05, 0.1, 0.15]) {
-        configs.push({ signalType: "threshold_cross", period: p, threshold: t });
-        configs.push({ signalType: "threshold_reversion", period: p, threshold: t });
-      }
-    for (const p of [5, 10, 14, 20, 30, 50, 100, 200])
-      for (const slb of [5, 10])
-        configs.push({ signalType: "slope_curvature", period: p, slopeLookback: slb });
-    return configs;
-  }
-  if (gridSize === "deep") {
-    for (let p = 5; p <= 200; p += 2) configs.push({ signalType: "zero_cross", period: p });
-    const fastP = [5, 10, 14, 20, 30, 50];
-    const slowP = [20, 30, 50, 75, 100, 150, 200];
-    for (const f of fastP)
-      for (const s of slowP)
-        if (s > f) configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
-    const periods2 = [5, 10, 14, 20, 30, 50, 75, 100, 125, 150, 175, 200];
-    const thresholds2 = [0.01, 0.02, 0.03, 0.05, 0.07, 0.1, 0.15, 0.2];
-    for (const p of periods2)
-      for (const t of thresholds2) {
-        configs.push({ signalType: "threshold_cross", period: p, threshold: t });
-        configs.push({ signalType: "threshold_reversion", period: p, threshold: t });
-      }
-    for (const p of periods2)
-      for (const slb of [3, 5, 10, 20])
-        configs.push({ signalType: "slope_curvature", period: p, slopeLookback: slb });
-    return configs;
-  }
-  // exhaustive
-  for (let p = 2; p <= 200; p++) configs.push({ signalType: "zero_cross", period: p });
-  for (let f = 5; f <= 50; f++)
-    for (let s = 20; s <= 200; s += 5)
-      if (s > f) configs.push({ signalType: "fast_slow_cross", period: f, slowPeriod: s });
-  const ePeriods = [5, 10, 14, 20, 30, 40, 50, 75, 100, 125, 150, 175, 200];
-  const eThresholds: number[] = [];
-  for (let v = 1; v <= 20; v += 0.5) eThresholds.push(v / 100);
-  for (const p of ePeriods)
-    for (const t of eThresholds) {
-      configs.push({ signalType: "threshold_cross", period: p, threshold: t });
-      configs.push({ signalType: "threshold_reversion", period: p, threshold: t });
-    }
-  for (const p of ePeriods)
-    for (const slb of [3, 5, 8, 10, 15, 20])
-      configs.push({ signalType: "slope_curvature", period: p, slopeLookback: slb });
-  return configs;
-}
 
 function getGridComboSortValue(combo: GridCombo, side: "long" | "short", col: string): any {
   const summary = side === "long" ? combo.bullSummary : combo.bearSummary;
@@ -540,7 +466,7 @@ export default function ROCOptimizer() {
   const [gridShortSort, setGridShortSort] = useState<SortState>({ col: "score", dir: "desc" });
   const { results: gridResults, setResults: setGridResults, persistResults: persistGridResults, persistedSnapshot: gridSnapshot } = useRunResultsState<GridTickerResult>("roc:gridResults", (r) => slimGridRows(r as any[]) as GridTickerResult[]);
   const [expandedGridTicker, setExpandedGridTicker] = useState<string | null>(null);
-  const [gridSize, setGridSize] = useState("standard");
+  const [gridSize, setGridSize] = useState<string>(ROC_DEFAULTS.gridSize);
   const cancelRef = useRef(false);
   const gridRunRef = useRef(false);
   // Bumped when the Input Series metric changes (M5): runs tagged with an older token drop
@@ -877,7 +803,7 @@ export default function ROCOptimizer() {
     const firingMap = new Map<string, FiringInfo>();
 
     if (!screen && mode === "universe" && (gridSize === "deep" || gridSize === "exhaustive")) {
-      const n = buildConfigsForGridSize(gridSize).length;
+      const n = rocGridConfigs(gridSize).length;
       if (
         !window.confirm(
           `Grid Search (${gridSize}) will evaluate ${n} configs × ${filteredByUniverse.length} tickers. This may take several minutes. Continue?`
@@ -904,7 +830,7 @@ export default function ROCOptimizer() {
       return;
     }
 
-    const gridConfigs = screen ? [screen.config] : buildConfigsForGridSize(gridSize);
+    const gridConfigs = screen ? [screen.config] : rocGridConfigs(gridSize);
     const totalWork = tickersToRun.length * gridConfigs.length;
     setProgress({ current: 0, total: totalWork });
 
@@ -918,32 +844,23 @@ export default function ROCOptimizer() {
 
     const runItem = async (i: number) => {
       const ticker = tickersToRun[i];
-      const legA = mode === "pairCombo" ? ticker.pairA : pairTickerA;
-      const legB = mode === "pairCombo" ? ticker.pairB : pairTickerB;
 
       try {
-        const w = await loadRocWork(ticker, {
+        // The name's run is lib/rocEngine runRocGridItem; its sweep runs in this page's pool of workers.
+        const got = await runRocGridItem(ticker, {
           mode, pairTickerA, pairTickerB, dateRange, inputSelection, timeframeMode, frequency: frequency as string, returnBasis, peerLevel,
-        }, { dates, combinedBasket });
-        if (!w) return;
-        const { workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase, effectiveFreq } = w;
-
-        const payload: RocGridSweepPayload = {
-          workingCloses, workingDates, rawCloses, downsampled, weeklyData, benchmarkSeries, benchmarkBase,
-          effectiveFreq, frequency: frequency as string, gridConfigs,
-          returnMode, bandMin, bandMax, targetReturn, minHold,
-          ...(w.priceCloses ? { priceCloses: w.priceCloses } : {}), // outcomes on price (M5)
-          ...(hourlyRun ? { barsPerDay: HOURLY_BARS_PER_DAY } : {}),
-        };
-        const top50 = (await sweepPool.run<GridCombo[]>(
+          hourlyRun, returnMode, bandMin, bandMax, targetReturn, minHold,
+        }, { dates, combinedBasket }, gridConfigs, (payload) => sweepPool.run<GridCombo[]>(
           { type: "grid", payload },
           () => runRocGridSweep(payload, (done) => {
             setProgress({ current: i * gridConfigs.length + done, total: totalWork });
           }),
           (m) => setProgress({ current: i * gridConfigs.length + m.done, total: totalWork }),
-        )) ?? [];
+        ));
+        if (!got) return;
+        const { workingDates, topCombos: top50 } = got;
 
-        slots[i] = { ticker: ticker.ticker, name: ticker.name, topCombos: top50 };
+        slots[i] = { ticker: got.ticker, name: got.name, topCombos: top50 };
         if (screen) {
           // Grid-of-one: the combo's bull/bear dates ARE the screened config's entries.
           firingMap.set(ticker.ticker, rocScreenFiring(top50, workingDates));
@@ -1529,7 +1446,7 @@ export default function ROCOptimizer() {
       ? FAST_SLOW_PAIRS.length
       : ZERO_CROSS_PERIODS.length * SLOPE_LOOKBACKS.length;
 
-  const gridConfigCount = useMemo(() => buildConfigsForGridSize(gridSize).length, [gridSize]);
+  const gridConfigCount = useMemo(() => rocGridConfigs(gridSize).length, [gridSize]);
 
   const evalLabel = useMemo(() => {
     let paramsStr = `(${period})`;

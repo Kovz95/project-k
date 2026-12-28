@@ -23,7 +23,7 @@ import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/moment
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, hourlyCapRefusal, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
@@ -55,6 +55,10 @@ export interface EvaluatePage {
   hourly?: true;
   /** Why the page's Evaluate takes no hourly bars, where its Optimize does. */
   noHourly?: string;
+  /** The page's hourly run takes any number of names (else HOURLY_MAX_NAMES, the optimizer pages' cap). */
+  hourlyAnyNames?: true;
+  /** What hourly bars are on this page, where it isn't HOURLY_NOTE. */
+  hourlyNote?: string;
   /** Pairs, or the names as one basket, where the page's Evaluate takes them (./researchSubject): each with what it
    *  doesn't go with. The run gets a pair as its row (pairA, pairB) and a basket as `combinedBasket`. */
   subjects?: SubjectsTaken<EvaluateAsk>;
@@ -259,7 +263,11 @@ export const EVALUATE: EvaluatePage[] = [
     },
     screenOnly: { fresh_bars: "an Evaluate reads every turn; how recent the newest one is, is the Screen's question" },
     study: "MA Slope's Evaluate is an event study: what followed each turn against what followed every bar, at every horizon and on both sides at once",
-    notOffered: "hourly bars, pairs, a metric in place of the price, the average-path and distribution charts and the as-of replay: the page itself has those",
+    // The Deep Dive on hourly bars, which the page's loader reads (lib/maSlopeData).
+    hourly: true,
+    hourlyNote: MA_SLOPE_HOURLY_NOTE,
+    hourlyAnyNames: true,
+    notOffered: "pairs, a metric in place of the price, the average-path and distribution charts and the as-of replay: the page itself has those",
   },
   {
     // The run is the Screen entry's `library` (research-universal-sweep), asked for whole.
@@ -507,7 +515,7 @@ const configOf = (p: EvaluatePage): ScreenPage => {
 /** The bars a page's Evaluate can be asked for: the page's own, of the three this tool reads. */
 const offeredOf = (p: EvaluatePage): readonly string[] => {
   const own: readonly string[] | undefined = configOf(p).frequencies, base: readonly string[] = own ? ASK_FREQUENCIES.filter((f) => own.includes(f)) : FREQUENCIES;
-  return p.hourly ? [...base, HOURLY] : base;
+  return p.hourly && !base.includes(HOURLY) ? [...base, HOURLY] : base;
 };
 /** A page whose Screen already takes `min_hold_bars` has one wait for both (the page's one Min Hold). */
 const ownHold = (p: EvaluatePage): boolean => "min_hold_bars" in (configOf(p).settings as z.ZodObject<z.ZodRawShape>).shape;
@@ -664,7 +672,7 @@ export function researchEvaluateTool(k: Kit): void {
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 20, ctx);
-    const noHourly = hourlyRefusal(c.frequency, subject.kind, s);
+    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? hourlyCapRefusal(c.frequency, names.length, !p.hourlyAnyNames);
     if (noHourly) throw new Error(`${a.page}: ${noHourly}`);
     const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
@@ -706,7 +714,7 @@ export function researchEvaluateTool(k: Kit): void {
     // An event study: the configuration's summary as the deep dive ranks it, then each side's horizon table and its
     // events newest first, and what else was true when a turn worked.
     if (p.study) return {
-      asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...(c.frequency === HOURLY ? { hourly: p.hourlyNote ?? HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const { configuration: _label, ...summary } = slopeConfigRow(r, false);
         const split = (x: Row) => ({ turns: x.n, right_pct: sig(x.hit == null ? null : x.hit * 100, 3), avg_pct: sig(x.mean, 3) });
@@ -754,7 +762,7 @@ export function researchEvaluateTool(k: Kit): void {
       caution: "One configuration's past on each name: a handful of trades proves little, and a configuration picked for its record flatters itself. The last trade may still be open: it is closed at the newest bar.",
     };
     return {
-      asked, configuration, ...subjectNote(subject), ...(c.frequency === HOURLY ? { hourly: HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...subjectNote(subject), ...(c.frequency === HOURLY ? { hourly: p.hourlyNote ?? HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const record = (r.record as Row[]) ?? [];
         return {

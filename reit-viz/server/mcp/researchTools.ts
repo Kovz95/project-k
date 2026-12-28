@@ -15,7 +15,7 @@ import { MA_FREQUENCIES, MA_SUBJECTS, maModeOf, MA_SHARED_DOC, MA_SHARED_READ_BY
 import { MA_CROSS_DEFAULTS, MA_CROSS_PRESETS, MA_SIGNAL_TYPES, MA_TRIPLE_PERIODS, MA_TYPES, maCrossTimeframe } from "@/lib/maCrossDefaults";
 import { RSI_REGIME_DEFAULTS, RSI_SIGNAL_MODES, rsiRegimeResample } from "@/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS, OSC_FAMILIES, STOCH_SIGNAL_MODES } from "@/lib/oscillatorsDefaults";
-import { ROC_DEFAULTS, ROC_SIGNAL_TYPES, rocTimeframe } from "@/lib/rocDefaults";
+import { ROC_DEFAULTS, ROC_GRID_SIZES, ROC_SIGNAL_TYPES, rocTimeframe } from "@/lib/rocDefaults";
 import { SLOW_STOCH_DEFAULTS, SLOW_STOCH_GRID_SIZES, SLOW_STOCH_SIGNAL_KINDS, slowStochFreqKey } from "@/lib/slowStochDefaults";
 import { TVA_DEFAULTS, tvaEnabledSignalTypes, tvaResample } from "@/lib/tvaDefaults";
 import { DUAL_MA_DEFAULT_CFG, DUAL_MA_FREQUENCY, DUAL_MA_GRID_SIZES } from "@/lib/dualMaDefaults";
@@ -31,7 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -60,6 +60,8 @@ interface OptimizePage {
   key: string;
   /** The run in the screens' worker (server/alerts/research.ts RESEARCH). */
   kind: string;
+  /** Another of the page's runs, where the settings ask for it (ROC's Grid Search): its worker kind. */
+  kindOf?(s: Row): string | undefined;
   /** What Optimize sweeps and what its signals are, in a sentence or two. */
   sweeps: string;
   /** The page's own defaults for what every run is asked. No `datePreset`: the page has no date range, and `noPeriod`
@@ -97,6 +99,10 @@ interface OptimizePage {
   hourlyNote?: Partial<Record<string, string>>;
   /** The page's hourly run applies no date range: why. A period is refused there, and the answer says none. */
   hourlyNoPeriod?: string;
+  /** What to say when every name was skipped on hourly bars, where it isn't HOURLY_SKIPPED. */
+  hourlySkipped?: string;
+  /** The page's hourly run takes any number of names (else HOURLY_MAX_NAMES, the optimizer pages' cap). */
+  hourlyAnyNames?: true;
   /** What the page does that a run here doesn't, where it isn't the usual list. */
   notOffered?: string;
   /** What a run says of itself as a whole (a scan's pairs), added beside the rows. */
@@ -261,17 +267,19 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "roc", kind: "research-roc",
-    sweeps: "The rate of change over 5 to 200 bars, one signal type a run: `zero_cross` (the ROC crossing 0, 8 configurations), `threshold_cross` (crossing a level of ±2%, ±5% or ±10%: a breakout) and `threshold_reversion` (coming back inside it: a fade), 24 each, `fast_slow_cross` (a fast ROC crossing a slow one) and `slope_curvature` (the ROC's slope and curvature turning, over 3, 5 or 10 bars). A configuration with under three signals in the window is left out. `now` is the rate of change today over the best configuration's period, and its reading.",
+    sweeps: "The rate of change over 5 to 200 bars, one signal type a run: `zero_cross` (the ROC crossing 0, 8 configurations), `threshold_cross` (crossing a level of ±2%, ±5% or ±10%: a breakout) and `threshold_reversion` (coming back inside it: a fade), 24 each, `fast_slow_cross` (a fast ROC crossing a slow one) and `slope_curvature` (the ROC's slope and curvature turning, over 3, 5 or 10 bars). A configuration with under three signals in the window is left out. `now` is the rate of change today over the best configuration's period, and its reading. `signal: grid` is the page's Grid Search: every signal type at once over `grid_size`'s configurations, the 50 best with a signal kept, each with the Long and Short side its grid table shows (signals, score, reached the target at 1M, 3M and 6M, the 3M average return and profit factor) and the date of each side's last signal; no `now`.",
     defaults: ROC_DEFAULTS,
     settings: z.object({
-      signal: z.enum(ROC_SIGNAL_TYPES).default(ROC_DEFAULTS.signalType as "zero_cross"),
+      signal: z.enum([...ROC_SIGNAL_TYPES, "grid"]).default(ROC_DEFAULTS.signalType as "zero_cross"),
+      grid_size: z.enum(ROC_GRID_SIZES).default(ROC_DEFAULTS.gridSize),
       min_hold_bars: MIN_HOLD(ROC_DEFAULTS.minHold),
       basis: z.enum(["absolute", "relative"]).default(ROC_DEFAULTS.returnBasis),
       ...METRIC_SHAPE,
     }).strict(),
     doc: {
       ...METRIC_DOC,
-      signal: `one of ${ROC_SIGNAL_TYPES.join(", ")}`,
+      signal: `one of ${ROC_SIGNAL_TYPES.join(", ")}, or grid: the page's Grid Search, every signal type at once`,
+      grid_size: "the Grid Search's size, the page's Grid size menu: quick (16 configurations), standard (150), deep (374) or exhaustive (2,881); read by signal: grid alone",
       min_hold_bars: "bars a signal must stand before the opposite one counts",
       basis: "absolute, or relative: the median of the name's workbook peers (its sub-sector) taken off each return to a horizon's end; the target and the path stay the name's own",
     },
@@ -284,6 +292,10 @@ export const OPTIMIZE: OptimizePage[] = [
     refuseHourly: (s) => (s.basis === "relative" ? "hourly runs read each name's own returns: the peers' median is daily, and the page runs hourly bars absolute whatever its basis says" : undefined),
     // Its Pair Combo rows and its Basket on "combined": neither has a peer group, so neither takes the relative basis.
     subjects: optimizerSubjects({ relative: (s) => s.basis === "relative" }),
+    // The Grid Search button: its own run (lib/rocEngine runRocGridItem), on the same names, pairs, basket and bars.
+    kindOf: (s) => (s.signal === "grid" ? "research-roc-grid" : undefined),
+    // What only the Grid Search reads isn't taken and quietly dropped on one signal type.
+    refuse: (s) => (s.signal !== "grid" && s.grid_size !== ROC_DEFAULTS.gridSize ? "grid_size is read by the Grid Search alone (signal: grid)" : undefined),
     allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/ROCOptimizer.tsx runOptimize's `runSettings` (lib/rocEngine RocOptimizeSettings): the page's state, here
     // its defaults (lib/rocDefaults) with what was asked; `hourlyRun` is the page's.
@@ -293,11 +305,24 @@ export const OPTIMIZE: OptimizePage[] = [
         mode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", hourlyRun: c.frequency === HOURLY, timeframeMode: rocTimeframe(c.frequency), frequency: c.frequency,
         returnBasis: s.basis, peerLevel: D.peerLevel, signalType: s.signal,
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
-      }, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
+      }, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}), ...(s.signal === "grid" ? { gridSize: s.grid_size } : {}) };
     },
-    asked: (s) => ({ signal: s.signal, min_hold_bars: s.min_hold_bars, basis: s.basis, ...metricAsked(s) }),
-    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target, a custom date range and the Grid Search: the page itself has those",
-    row: (r, side) => ({
+    asked: (s) => ({ signal: s.signal, ...(s.signal === "grid" ? { grid_size: s.grid_size } : {}), min_hold_bars: s.min_hold_bars, basis: s.basis, ...metricAsked(s) }),
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target and a custom date range: the page itself has those",
+    row: (r, side) => r.grid ? {
+      // The Grid Search: the configurations the page keeps (the 50 best with a signal), each with its grid table's
+      // Long and Short sides.
+      configurations_kept: r.kept,
+      best: (r.combos as Row[]).map((c) => ({
+        configuration: c.label, best_side: c.best, score: three(c.score),
+        sides: (c.sides as Row[]).filter((x) => x.signals > 0).map((x) => ({
+          side: x.side, signals: x.signals, score: three(x.score),
+          reached_target_pct: Object.fromEntries(Object.entries(x.hit as Row).map(([h, v]) => [h, pct(v, 3)])),
+          // lib/forwardReturns writes 99 where no signal lost.
+          average_return_3m_pct: pct(x.avg3M), profit_factor_3m: typeof x.pf3M === "number" && x.pf3M >= 99 ? "no losing signal" : three(x.pf3M), last_signal: x.last,
+        })),
+      })),
+    } : ({
       // The best configuration's reading, and the rate of change over its period (and its slow period), in percent.
       now: { configuration: r.now?.config ?? null, roc_pct: pct(r.now?.roc), ...(r.now?.slowRoc != null ? { slow_roc_pct: pct(r.now.slowRoc) } : {}), reading: r.now?.signal ?? null },
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).filter((x) => x.signals > 0).map(side) })),
@@ -604,6 +629,12 @@ export const OPTIMIZE: OptimizePage[] = [
     key: "maslope", kind: "research-ma-slope",
     sweeps: "The page's deep dive: turns in the slope of a moving average, for every average type and length in the grid (12 types × 18 lengths = 216 configurations a name by default). A turn is the slope changing sign, with a dead zone so that a twitch isn't one. It is an event study, not a read against a target: at one `horizon`, the mean return after a configuration's up-turns against the mean over every bar (after its down-turns, the other way round). That difference is the `edge_points`; the stronger side is the one read. Configurations are ordered by the edge shrunk for few turns; one with fewer than `min_events` turns on its side is listed after the rest as `too_few_turns`. With a holdout (the last 30% of the bars by default) the ranking sees only the earlier part, and `holdout` says whether the edge was still there in the part it never saw. `metric` reads the turns on a valuation series while returns stay on price. The full grid takes up to a minute a name: name fewer `ma_types` or `periods` for many names.",
     defaults: { frequency: MA_SLOPE_DEFAULTS.freq },
+    // The page's Frequency buttons: its three, and hourly bars, which its own loader reads (lib/maSlopeData).
+    frequencies: ["daily", "weekly", "monthly", HOURLY],
+    hourlyNote: { [HOURLY]: MA_SLOPE_HOURLY_NOTE },
+    hourlySkipped: MA_SLOPE_HOURLY_SKIPPED,
+    // Its Scan and Deep Dive read hourly bars for any number of names (no cap on the page).
+    hourlyAnyNames: true,
     noPeriod: "the page has no date range: it reads every bar the name has",
     noTarget: "it is an event study: what followed a turn is read against every bar's return, not against a target",
     caution: "the best of many configurations on one name's own past: trust an edge the holdout confirmed over one it didn't, and neither on a handful of turns",
@@ -629,7 +660,7 @@ export const OPTIMIZE: OptimizePage[] = [
       metric: "the series the turns are read on: close (price), or a metric by its name in list_metrics; returns are always on price",
       ma_types: `all, or the types to sweep, comma-separated (${MA_TYPES.join(", ")})`,
       periods: `default (${MA_SLOPE_DEFAULTS.ddPeriods.join(", ")}), or the average lengths to sweep, comma-separated`,
-      horizon: "the horizon configurations are ranked at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly",
+      horizon: "the horizon configurations are ranked at: 1W, 2W, 1M, 2M, 3M or 6M on daily and weekly bars; 1M, 2M, 3M, 6M or 1Y on monthly; 1D, 2D, 1W, 2W or 1M on hourly",
       min_events: "the fewest turns with an outcome a configuration needs on its side to be ranked",
       holdout_pct: "the share of the bars, from the end, kept out of the ranking to check it on: 0 (off), 20, 30 or 40",
       slope_lookback: "bars the slope is measured over",
@@ -644,7 +675,7 @@ export const OPTIMIZE: OptimizePage[] = [
       trend_filter: "off, counter (only up-turns while the long average falls and down-turns while it rises) or with (the opposite)",
     },
     classified: false,
-    notOffered: "hourly bars, pairs, a list scanned on one configuration (the page's Scan), the as-of replay and the shootout between ways of measuring: the page itself runs those",
+    notOffered: "pairs, a list scanned on one configuration (the page's Scan), the as-of replay and the shootout between ways of measuring: the page itself runs those",
     // The page's `settings` as runDeepDive hands them to lib/maSlopeSweep deepDiveGrid, here the page's defaults
     // (lib/maSlopeDefaults) with what was asked. An empty list is the page's own "every type" / "default lengths".
     refuse: (s) => {
@@ -656,7 +687,7 @@ export const OPTIMIZE: OptimizePage[] = [
       return undefined;
     },
     spec: (c, s) => {
-      const at = SLOPE_HORIZONS[c.frequency as "daily" | "weekly" | "monthly"].find((h) => h.label === String(s.horizon).toUpperCase());
+      const at = SLOPE_HORIZONS[c.frequency as "daily" | "weekly" | "monthly" | "hourly"].find((h) => h.label === String(s.horizon).toUpperCase());
       if (!at) throw new Error(`maslope's settings: horizon: no "${s.horizon}" on ${c.frequency} bars (${SLOPE_HORIZONS[c.frequency as "daily"].map((h) => h.label).join(", ")})`);
       return {
         freq: c.frequency, metric: s.metric, primaryH: at.bars,
@@ -1063,7 +1094,8 @@ export function researchTools(k: Kit): void {
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 40, ctx);
     // Hourly bars: single names on the price (./researchInput), and what the page offers there but doesn't read.
-    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? (isHourlyAsk(c.frequency) ? p.refuseHourly?.(s) : undefined);
+    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? (isHourlyAsk(c.frequency) ? p.refuseHourly?.(s) : undefined)
+      ?? hourlyCapRefusal(c.frequency, names.length, !p.hourlyAnyNames);
     if (noHourly) throw new Error(`${a.page}: ${noHourly}`);
     const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
@@ -1074,7 +1106,7 @@ export function researchTools(k: Kit): void {
     // The page's run list: a workbook name with its classification where the run reads it, any other by its symbol;
     // a pair by its label with its legs, a basket as one row.
     const metas: Meta[] = subjectMetas(subject) ?? names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
-    const t = await tryRun(p.kind, { ...p.spec(c, s, subject), list: metas, ...(c.period ? { datePreset: c.period } : {}), top: a.top }, a.fresh, ctx);
+    const t = await tryRun(p.kindOf?.(s) ?? p.kind, { ...p.spec(c, s, subject), list: metas, ...(c.period ? { datePreset: c.period } : {}), top: a.top }, a.fresh, ctx);
     // A page whose hourly run applies no date range reads none there, whatever the spec carries.
     const hourlyAll = isHourlyAsk(c.frequency) && !!p.hourlyNoPeriod;
     const asked = { page: p.key, ...subjectAsked(subject, names), ...c, ...subjectPeriod(p.subjects, subject), ...(hourlyAll ? { period: `none: ${p.hourlyNoPeriod}` } : {}), ...p.asked(s) };
@@ -1093,7 +1125,7 @@ export function researchTools(k: Kit): void {
       ...(p.summary && (t.data as { summary?: Row })?.summary ? p.summary((t.data as { summary: Row }).summary, s) : {}),
       ...(rows.length && !done.length && subject.kind === "pairs" ? { note_on_names: "no pair asked for has a year of days on which both legs have a price" }
         : rows.length && !done.length && subject.kind === "basket" ? { note_on_names: "the basket has under a year of bars" }
-        : rows.length && !done.length && isHourlyAsk(c.frequency) ? { note_on_names: hourlyAll ? HOURLY_SKIPPED_ALL : HOURLY_SKIPPED }
+        : rows.length && !done.length && isHourlyAsk(c.frequency) ? { note_on_names: p.hourlySkipped ?? (hourlyAll ? HOURLY_SKIPPED_ALL : HOURLY_SKIPPED) }
         : rows.length && !done.length && p.allSkipped?.(s) ? { note_on_names: p.allSkipped(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };

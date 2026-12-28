@@ -29,17 +29,31 @@ export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", 
  *  (each page's Alert me refuses an hourly run). The page loads a name's 60-minute bars from the price store,
  *  adjusted by each session's dividend factor, skips a name with under 700 of them, and counts a horizon at 7 bars a
  *  session (HOURLY_BARS_PER_DAY). Four label a bar by its New York time (lib/hourlyBars); RSI Regime by its session
- *  day (lib/hourlyRsiData), and reads every hourly bar the store holds, whatever the date range says. */
+ *  day (lib/hourlyRsiData), and reads every hourly bar the store holds, whatever the date range says. MA Slope
+ *  reads them its own way (MA_SLOPE_HOURLY_NOTE), on its Screen too: its Alert me takes them. */
 export const HOURLY = "hourly";
 /** RSI Regime's D/H: the daily RSI carried onto hourly bars (lib/rsiRegimeEngine). */
 export const DAILY_ON_HOURLY = "daily_on_hourly";
 export const HOURLY_FREQUENCIES = [HOURLY, DAILY_ON_HOURLY] as const;
 /** Hourly bars asked for, plain or D/H. */
 export const isHourlyAsk = (frequency: string | null | undefined): boolean => frequency === HOURLY || frequency === DAILY_ON_HOURLY;
+/** The optimizer pages' cap on an hourly run, which each page's run checks before it loads a bar
+ *  (lib/hourlyRsiData HOURLY_MAX_NAMES; research-run holds the two together). MA Slope's runs have none. */
+export const HOURLY_MAX_NAMES = 60;
+/** More names than an hourly run takes on a page that caps it (start_job takes more than a call does). */
+export const hourlyCapRefusal = (frequency: string, names: number, capped: boolean): string | undefined =>
+  capped && isHourlyAsk(frequency) && names > HOURLY_MAX_NAMES
+    ? `hourly runs take at most ${HOURLY_MAX_NAMES} names, as the page's do (asked for ${names}): fewer names, or daily or weekly bars`
+    : undefined;
 export const HOURLY_NOTE = "60-minute bars from the price store, adjusted by each session's dividend factor and labelled YYYY-MM-DD HH:MM in New York time; a horizon counts 7 bars a session (1W is 35 bars), and a name with under 700 bars is skipped";
 export const HOURLY_SKIPPED = "no name asked for has 700 hourly bars (about 100 sessions) in the period";
 /** The same where the page reads every hourly bar the store holds. */
 export const HOURLY_SKIPPED_ALL = "no name asked for has 700 hourly bars (about 100 sessions)";
+/** MA Slope's hourly bars (lib/maSlopeData loadSlopeSeries, which its Scan, Deep Dive and nightly screen all read):
+ *  the store's closes as they come, each dated by its session day, and horizons of 6.5 bars a session
+ *  (lib/maSlopeDefaults SLOPE_HORIZONS.hourly); a name needs 250 of them. */
+export const MA_SLOPE_HOURLY_NOTE = "60-minute bars from the price store as the page reads them: the closes as they come (not adjusted for dividends), each dated by its session day; a horizon counts 6.5 bars a session (1D is 7 bars, 1W 33, 1M 130), and a name with under 250 bars is skipped";
+export const MA_SLOPE_HOURLY_SKIPPED = "no name asked for has 250 hourly bars (about 40 sessions)";
 /** What hourly bars don't go with, by the pages' rule: a pair, the names as one basket, a metric. */
 export const hourlyRefusal = (frequency: string, kind: "names" | "pairs" | "basket", s: Row): string | undefined => {
   if (!isHourlyAsk(frequency)) return undefined;
