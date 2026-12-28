@@ -24,7 +24,7 @@ import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import { metricOf, optimizerSubjects } from "./researchInput";
-import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
 type Row = Record<string, any>;
@@ -179,7 +179,9 @@ export const EVALUATE: EvaluatePage[] = [
     // pages/ZScoreOptimizer.tsx handleEvaluate (lib/zscoreEvaluate zEvaluateRun): the Evaluate tab's state.
     settings: (c, s) => ({ selectedMetric: s.metric, frequency: c.frequency, freqKey: zFreqKey(c.frequency), transform: s.transform, evalFracDiffD: s.frac_diff_d, evalSignalType: s.signal, evalWindow: s.window,
       evalThreshold: s.level, evalSide: c.side, targetReturn: c.targetPct / 100, evalHold: c.minHold }),
-    notOffered: "pairs, a combined basket, the projected frequencies (W/D, M/D) and the Hit Conditions panel: the page itself has those",
+    // A pair and a combined basket are z-scored on their own ratio or index, whatever metric the page holds.
+    subjects: optimizerSubjects({ ownSeries: true }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "momentum", kind: "research-momentum-evaluate",
@@ -189,7 +191,9 @@ export const EVALUATE: EvaluatePage[] = [
     // adjust is the app's own switch, at what the page's Screen reads it as.
     settings: (c, s) => ({ frequency: c.frequency, freqKey: momFreqKey(c.frequency), rollAdj: MOMENTUM_DEFAULTS.rollAdjust, signalMode: s.mode, momentumLookback: s.lookback_days, evalThreshold: s.threshold_pct / 100,
       evalRevLookback: s.rev_lookback_days, evalRevMetric: s.rev_metric, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
-    notOffered: NOT_OFFERED,
+    // A pair and a combined basket have no estimate, so no revision to read.
+    subjects: optimizerSubjects({ also: (kind, s) => (s.mode === "revision" ? `${kind === "pairs" ? "a pair has" : "a basket has"} no estimate: mode revision reads one (momentum and percentile read the ${kind === "pairs" ? "ratio" : "index"})` : undefined) }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, a metric as the input series and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "combo", kind: "research-combo-evaluate",
@@ -638,8 +642,9 @@ export function researchEvaluateTool(k: Kit): void {
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 20, ctx);
-    const noSubject = subjectRefusal(p.subjects, subject, c, s) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
+    Object.assign(s, subjectSettled(p.subjects, subject, s));
     // What the configuration needs of the site, and what the bars asked for rule out: the Screen's own.
     const screenAsk = { frequency: c.frequency, period: c.period, firingFilter: "recent" as const, firingBars: 0 };
     if (sc.prepare) Object.assign(s, await sc.prepare(s, k));

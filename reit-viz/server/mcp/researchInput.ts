@@ -31,21 +31,29 @@ export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", 
  *  `pairsAllDays`: the page reads a pair on every day both legs have, whatever its date range says (ROC did until
  *  its page was changed, 2026-12-28; no entry asks for it now, and a page found doing the same can).
  *  `basketDaily`: the page offers its combined basket daily bars alone, as it does a pair (Slow Stochastic and
- *  HARSI: they load the basket's daily bars and resample nothing). */
+ *  HARSI: they load the basket's daily bars and resample nothing).
+ *  `ownSeries`: the page reads a pair's ratio or a basket's index itself, whatever its own `metric` setting holds
+ *  (Z-Score, whose metric opens on a multiple): a metric named with them is refused, and the settings are settled
+ *  on the price, so the answer and the configuration's name say what was read.
+ *  `also`: a page's own further refusal (Momentum: an estimate's revisions, which a pair and a basket have none of). */
 export const PAIRS_ALL_DAYS = "the page reads a pair on every day both legs have: its date range isn't applied to pairs";
-export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketDaily?: boolean; pairsAllDays?: boolean } = {}) => {
-  const refuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row): string | undefined => {
+export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketDaily?: boolean; pairsAllDays?: boolean; ownSeries?: boolean; also?: (kind: "pairs" | "basket", s: Row) => string | undefined } = {}) => {
+  const refuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row, raw?: Row): string | undefined => {
     const what = kind === "pairs" ? "pairs run" : "a basket runs";
     if (kind === "pairs" && c.frequency !== "daily") return `pairs run on daily bars: the page offers no other frequency for them (asked for ${c.frequency})`;
     if (kind === "basket" && o.basketDaily && c.frequency !== "daily") return `a basket runs on daily bars here: the page offers no other frequency for it (asked for ${c.frequency})`;
-    if (metricOf(s)) return `${what} on the price: no metric with ${kind === "pairs" ? "them" : "it"} (the page ignores one there)`;
+    if (o.ownSeries ? raw?.metric != null && !isPriceMetric(raw.metric) : metricOf(s)) return `${what} on the price: no metric with ${kind === "pairs" ? "them" : "it"} (the page ignores one there)`;
+    const more = o.also?.(kind, s);
+    if (more) return more;
     if (o.relative?.(s)) return `${what} on its own returns: basis relative reads a name's workbook peers, and ${kind === "pairs" ? "a pair" : "a basket"} has none`;
     return undefined;
   };
   const tail = o.relative ? "on the price (no metric) and its own returns (no relative basis)" : "on the price (no metric)";
+  // The page reads the ratio or the index itself: the settings say so.
+  const settle = o.ownSeries ? { settle: (): Row => ({ metric: defaultInputSelection.series as string }) } : {};
   return {
-    pairs: { limits: `daily bars only, ${tail}${o.pairsAllDays ? ", every day both legs have (no period)" : ""}`, refuse: refuse("pairs"), ...(o.pairsAllDays ? { noPeriod: PAIRS_ALL_DAYS } : {}) },
-    basket: { limits: `${o.basketDaily ? "daily bars only" : "any of the page's bars"}, ${tail}`, refuse: refuse("basket") },
+    pairs: { limits: `daily bars only, ${tail}${o.pairsAllDays ? ", every day both legs have (no period)" : ""}`, refuse: refuse("pairs"), ...(o.pairsAllDays ? { noPeriod: PAIRS_ALL_DAYS } : {}), ...settle },
+    basket: { limits: `${o.basketDaily ? "daily bars only" : "any of the page's bars"}, ${tail}`, refuse: refuse("basket"), ...settle },
   };
 };
 /** The page's mode for what a run is asked about: its Pair Combo list, or its Basket (each name, or combined). */

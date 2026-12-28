@@ -488,17 +488,24 @@ for either (`optimizerSubjects({ basketDaily: true })`). Z-Score and Momentum re
 have, in their Optimize run and their Evaluate, and were changed the same day (`pairInRange`, the one rule); Combo
 already clips a pair by its range. TVA's, Dual MA's and Range's pair branches are still to be read as each is
 widened.
+Z-Score and Momentum then took the projected bars on their four tools, and pairs and a basket on Optimize and
+Evaluate (2026-12-28). Their Screens (the Evaluate tabs' "Screen this config") need a single-name scope on the
+page, so the Screen tools take names alone there. Z-Score z-scores a pair's ratio or a basket's index itself,
+whatever metric the page holds: the tools refuse a metric named with them and settle the settings on the price, so
+the answer and the configuration's name say what was read. Momentum reads no estimate on a pair or a basket (its
+Optimize says so in the row; its Evaluate refuses the revision mode).
 
 Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
 of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):
-- **Projected bars (W/D, M/D)**: MA Cross, RSI Regime, ROC and Oscillators (done), Z-Score, Momentum, Combo.
+- **Projected bars (W/D, M/D)**: MA Cross, RSI Regime, ROC, Oscillators, Z-Score and Momentum (done), Combo.
   Slow Stochastic, HARSI, Dual MA, TVA and Range offer daily, weekly and monthly only.
 - **A metric as the input**: MA Cross, RSI Regime, ROC, Oscillators, Slow Stochastic and HARSI (done), Range
   (its nightly kind takes `metric`); Z-Score already takes its own metric; Momentum has its own input.
 - **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC, Oscillators,
-  Slow Stochastic and HARSI are done (Oscillators' Evaluate has no combined basket on the page, so none there).
+  Slow Stochastic, HARSI, Z-Score and Momentum are done (Oscillators' Evaluate has no combined basket on the page,
+  so none there; the Z-Score and Momentum Screens take single names, as the pages' do).
 
-Next: Z-Score, Momentum and Combo (projected bars, pairs, a basket), then TVA, Dual MA and Range.
+Next: Combo (projected bars, pairs, a basket), then TVA, Dual MA and Range.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
@@ -963,7 +970,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 283: 233 covered, 18 partly, 11 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 287: 235 covered, 18 partly, 13 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1239,10 +1246,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Z-Score** `/z-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`zscore-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names) | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | Hourly bars | ☐ B5 |
 | **Momentum** `/momentum` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`momentum-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names) | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | A metric as the input series, and hourly bars | ☐ B5 |
 | **Combo** `/combo-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`combo-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |

@@ -332,6 +332,13 @@ With `viz:write`:
       now cuts the ratio by `pairInRange`, as ROC and Oscillators do. Under a year of days in the range is skipped
       as a name is (Z-Score's Evaluate keeps its own floor of fifty days, on the days it reads). Combo already
       clipped a pair by its range.
+    - **Z-Score and Momentum** (2026-12-28) take the projected bars on the four tools, and pairs and the names as
+      one basket on Optimize and Evaluate. Their Screens need a single-name scope on the page, so those tools take
+      names alone. Z-Score reads a pair's ratio or a basket's index itself, whatever metric the page holds: a
+      subject's rule can refuse on the settings as given (`ownSeries`: a metric named with a pair) and settle the
+      settings the page reads (`settle`: the price), so the answer and the configuration's name say the ratio.
+      Momentum has no estimate on a pair or a basket: Optimize's row says `estimate_read: false`, and Evaluate
+      refuses `mode: revision` there.
     - **Slow Stochastic and HARSI** (2026-12-28) take a metric, pairs and the names as one basket on the four
       tools. Both pages already cut a pair's ratio by the date range. They offer a pair and the combined basket
       daily bars alone (the basket's daily bars are loaded and nothing is resampled), so another frequency is

@@ -32,7 +32,7 @@ import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
 import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
-import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
 
@@ -437,14 +437,18 @@ export const OPTIMIZE: OptimizePage[] = [
     },
     classified: false,
     refuse: (s) => (s.buy_level < s.sell_level ? undefined : "buy_level has to be under sell_level"),
-    notOffered: "hourly bars, pairs and a combined basket: the page itself runs those",
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, a return band in place of a target and a custom date range: the page itself has those",
     allSkipped: (s) => `no name asked for could be read on "${s.metric}": a name needs a year of daily prices and the metric (list_metrics has the names; a name outside the workbook has only close, open, high, low, volume)`,
     // pages/ZScoreOptimizer.tsx runOptimizer's `runSettings` (lib/zscoreEngine ZOptimizeSettings), here the page's
     // defaults (lib/zscoreDefaults) with what was asked. Returns against a target, not a band; no pair here.
-    spec: (c, s) => ({ settings: {
-      mode: "basket", pairTickerA: "", pairTickerB: "", selectedMetric: s.metric, freqKey: zFreqKey(c.frequency), frequency: c.frequency,
+    // The page's Frequency buttons for a list of names: its three, and the z-score on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    // A pair and a combined basket are z-scored on their own ratio or index, whatever metric the page holds.
+    subjects: optimizerSubjects({ ownSeries: true }),
+    spec: (c, s, subject = { kind: "names" }) => ({ settings: {
+      mode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", selectedMetric: s.metric, freqKey: zFreqKey(c.frequency), frequency: c.frequency,
       buyThreshold: s.buy_level, sellThreshold: s.sell_level, targetReturn: c.target_return_pct! / 100, band: null, signalType: s.signal, transform: s.transform,
-    } }),
+    }, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }),
     asked: (s) => ({ metric: s.metric, signal: s.signal, buy_level: s.buy_level, sell_level: s.sell_level, transform: s.transform }),
     row: (r, side) => ({
       best_window_bars: r.bestWindow,
@@ -473,15 +477,20 @@ export const OPTIMIZE: OptimizePage[] = [
     classified: false,
     // pages/MomentumOptimizer.tsx runOptimizer's `runSettings` (lib/momentumEngine MomOptimizeSettings), here the
     // page's defaults (lib/momentumDefaults) with what was asked. Momentum on the close; no pair here.
-    spec: (c, s) => {
+    // The page's Frequency buttons for a list of names: its three, and the momentum of weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
+    // A pair and a combined basket have no estimate: their classes are the momentum's alone, and the row says so.
+    subjects: optimizerSubjects(),
+    spec: (c, s, subject = { kind: "names" }) => {
       const D = MOMENTUM_DEFAULTS;
       return { settings: {
-        runMode: "basket", pairTickerA: "", pairTickerB: "", inputSelection: D.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency),
+        runMode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", inputSelection: D.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency),
         selectedRevMetric: s.revision_metric, rollAdj: s.roll_adjust, momThreshold: s.momentum_share, revThreshold: s.revision_threshold_pct / 100,
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
-      } };
+      }, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
     },
     asked: (s) => ({ revision_metric: s.revision_metric, momentum_share: s.momentum_share, revision_threshold_pct: s.revision_threshold_pct, min_hold_bars: s.min_hold_bars, roll_adjust: s.roll_adjust }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, a metric as the input series, a return band in place of a target and a custom date range: the page itself has those",
     row: (r, side) => ({
       estimate_read: r.revisions,
       now: { configuration: r.now?.config ?? null, reading: r.now?.signal ?? null },
@@ -999,8 +1008,9 @@ export function researchTools(k: Kit): void {
     const c: Common = { frequency: a.frequency ?? D.frequency, ...(D.period ? { period: a.period ?? D.period } : {}), ...(D.target_return_pct != null ? { target_return_pct: a.target_return_pct ?? D.target_return_pct } : {}) };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 40, ctx);
-    const noSubject = subjectRefusal(p.subjects, subject, c, s) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
+    Object.assign(s, subjectSettled(p.subjects, subject, s));
     const noNames = p.refuse?.(s, names);
     if (noNames) throw new Error(`${a.page}: ${noNames}`);
     const book = subject.kind === "names" ? new Map((await workbook(api)).map((n) => [upper(n.ticker), n])) : new Map<string, { ticker: string; name?: string }>();
