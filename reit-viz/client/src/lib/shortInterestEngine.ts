@@ -210,3 +210,23 @@ export function buildSiRows(siTickers: any[], siMetrics: SiMetrics, siHistory?: 
     };
   });
 }
+
+// ── The page's "Alert me" (the nightly screen `short-interest`, server/alerts/adapters.ts), moved out of
+// pages/ShortInterest.tsx as it stood, so the connector's nightly screen (server/mcp/pageScreens.ts) saves the
+// page's own. ──
+
+/** Its name on Nightly Screens: the active column filters' labels (the table's `active`). */
+export const siScreenName = (labels: string[]): string => `Short Interest · ${labels.map((l) => `${l}`).join(", ") || "filters"}`;
+
+/** The spec it saves: the names in scope (the page's baseRows) through the column filters, on its source (named only
+ *  when FINRA's: a spec without one reads the workbook's); `active` = how many filters are set on a column shown. */
+export function siScreenSpec(active: number, tickers: string[], colFilters: Record<string, string | string[]>, source: SiSource):
+  { error: string } | { spec: { tickers: string[]; colFilters: Record<string, string | string[]>; source?: SiSource }; summary: string } {
+  const isFinra = source === "finra";
+  if (active === 0) return { error: "Set at least one column filter (e.g. SI vs own 3Y (%ile) ≥ 80) — the alert reports names that newly pass them." };
+  if (tickers.length === 0) return { error: "Nothing in scope." };
+  return {
+    spec: { tickers, colFilters, ...(isFinra ? { source } : {}) },
+    summary: `Every night: rebuild the ${isFinra ? "FINRA " : ""}short-interest table for ${tickers.length} names and report names that newly pass ${active === 1 ? "the column filter" : `all ${active} column filters`}.`,
+  };
+}

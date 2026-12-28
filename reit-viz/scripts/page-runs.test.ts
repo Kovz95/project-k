@@ -9,6 +9,7 @@ import { engineOnNode } from "../server/engine";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import {
   PAIR_RANK_DEFAULTS, PRESET_MULTIPLE, addedJudge, basisModeOf, canRunOf, confMinOf, ladderOf, pairingOf, presetPatch, presetSpecs, priceGateOf, runCfgOf, scopeOf, skippedOf,
+  pairRankScreenSpec,
 } from "@/lib/pairRankSettings";
 import { getJudge, WITHIN_CONF_MIN } from "@/lib/pairRank";
 import { pipeJudgeSpec } from "@/lib/pairRankJudgeBuild";
@@ -193,10 +194,25 @@ const SI_OF = (t: string, n: number) => {
   const finra = Array.from({ length: n }, (_, i) => (i < 30 ? null : +(4 + 3 * Math.cos((i - (i % 10)) / (75 + 7 * k))).toFixed(3)));
   return { "Short Interest%": si, "Short Interest% (FINRA)": finra };
 };
+/** The ratings counts and short interest at a date, as the pages' one batch scan reads them (dateIdx -1 = the last
+ *  day), while their tests run; FLAT has neither. A short-interest change is the level less its level a report (10 days),
+ *  1, 3 or 6 months before. */
+const LATEST_EXTRA = (t: string, m: string, dateIdx: number): number | null => {
+  const n = series[t]?.length ?? 0, k = (dateIdx < 0 ? axis.length - 1 : dateIdx) - (axis.length - n);
+  if (!n || k < 0 || t === "FLAT") return null;
+  if (g.__ratings && /^(Buy|Hold|Sell) Ratings$/.test(m)) return (RATINGS_OF(t, n) as Record<string, (number | null)[]>)[m][k] ?? null;
+  if (g.__si && /^(Short Interest%|SI Δ)/.test(m)) {
+    const lv = SI_OF(t, n)[m.includes("(FINRA)") ? "Short Interest% (FINRA)" : "Short Interest%"];
+    if (m.startsWith("Short Interest%")) return lv[k] ?? null;
+    const back = /Last Report/.test(m) ? 10 : / 1M/.test(m) ? 21 : / 3M/.test(m) ? 63 : 126;
+    return lv[k] != null && lv[k - back] != null ? +(lv[k]! - lv[k - back]!).toFixed(3) : null;
+  }
+  return null;
+};
 /** Names off the workbook the hub holds (Sigma Snapshot's custom names and a list's outsiders). */
 const off: Record<string, number[]> = { OFF1: walk(0.0003), OFF2: walk(-0.0002, 700) };
 /** POSTs that only read: the batch of a metric's series, the bulk bars, the live quotes. */
-const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing"]);
+const READ_POSTS = new Set(["/api/batch-series", "/api/yahoo-prices/bars", "/api/quotes/live", "/api/harsi-setup", "/api/batch-metrics", "/api/batch-trailing", "/api/batch-trailing-multi"]);
 /** A live quote: the last close moved by a name's own amount; none for MID. */
 const quoteOf = (s: string) => { const c = series[s] ?? off[s]; return c && s !== "MID" ? { symbol: s, last: c[c.length - 1] * (1 + ((s.charCodeAt(1) % 9) - 4) / 100), previousClose: c[c.length - 1], regularMarketTime: "2026-12-24T21:00:00Z", marketState: "CLOSED" } : null; };
 /** A day this many days from today (UTC), for the report columns' dates. */
@@ -223,8 +239,10 @@ g.fetch = async (u: any, init?: RequestInit) => {
   // Ranking: every name's values at a date (averaged), a metric's trail for every name, the saved templates.
   if (p === "/api/batch-metrics") {
     const b = JSON.parse(String(init?.body ?? "{}"));
-    return json({ data: Object.fromEntries(Object.keys(series).map((t) => [t, Object.fromEntries((b.metrics as string[]).map((m) => [m, RANK_SERIES[m] ? rankAt(RANK_SERIES[m](t), b.dateIdx, Math.max(1, b.avgDays || 0)) : null]))])) });
+    return json({ data: Object.fromEntries(Object.keys(series).map((t) => [t, Object.fromEntries((b.metrics as string[]).map((m) => [m, RANK_SERIES[m] ? rankAt(RANK_SERIES[m](t), b.dateIdx, Math.max(1, b.avgDays || 0)) : LATEST_EXTRA(t, m, b.dateIdx)]))])) });
   }
+  // The Heatmap's trailing values (its own-history reference): none held, so a peers reading is all it has.
+  if (p === "/api/batch-trailing-multi") return json({ data: {} });
   if (p === "/api/batch-trailing") {
     const b = JSON.parse(String(init?.body ?? "{}"));
     return json({ data: Object.fromEntries(Object.keys(series).flatMap((t) => {
@@ -280,6 +298,9 @@ g.fetch = async (u: any, init?: RequestInit) => {
     const legs = (JSON.parse(String(init?.body ?? "{}")).basket?.tickers ?? []).map((x: string) => series[x]).filter(Boolean);
     return json(axis.map((date, i) => { const c = legs.reduce((a: number, l: number[]) => a + l[i], 0) / legs.length; return { date, open: c, high: c * 1.01, low: c * 0.99, close: c, volume: 3e6 }; }));
   }
+  // Performance › Regimes: today's state since a date, and each name's rank score in it (the regime-flip screen's read).
+  if (p === "/api/performance/regimes") return json({ names: ["Rising", "Falling", "Flat"], nStates: 3, valid: [0, 1, 2], summary: { today: 1, since: axis[axis.length - 30] },
+    rows: [{ ticker: "UP1", rankScore: 2, rankScoreRel: 1.5 }, { ticker: "DN1", rankScore: -1, rankScoreRel: -2 }, { ticker: "MID", rankScore: 0.5, rankScoreRel: null }] });
   // Price action's calendars: each workbook name's quarterly reports, and the macro prints.
   const eh = /^\/api\/earnings-history\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (eh) return json({ rows: (series[eh] ? axis.filter((_, i) => i % 63 === 30) : []).map((date) => ({ date, time: "bmo", epsActual: 1, epsEstimated: 1, revenueActual: null, revenueEstimated: null })) });
@@ -325,7 +346,8 @@ test("Pair Rank's settings are the page's: defaults, presets, the run's settings
   const page = fs.readFileSync("client/src/pages/PairRank.tsx", "utf8");
   assert.match(page, /from "@\/lib\/pairRankSettings"/);
   assert.match(page, /const DEFAULT_CFG: PairRankConfig = PAIR_RANK_DEFAULTS;/, "the page's defaults are the module's");
-  assert.match(page, /const runCfg = runCfgOf\(cfg, within\);/, "Alert me hands the nightly run the module's settings");
+  assert.ok(page.includes("getSpec={() => pairRankScreenSpec({ cfg, within, canRun, levelLabel: pairingLevelLabel, scope, specs: activeSpecs, presetLabel, pairing })}"), "Alert me is the module's");
+  assert.match(fs.readFileSync("client/src/lib/pairRankSettings.ts", "utf8"), /const runCfg = runCfgOf\(cfg, within\);/, "Alert me hands the nightly run the module's settings");
   for (const gone of [/isPercentMetric\(cfg\.basis\) \? "spread"/, /Math\.max\(cfg\.confMin, WITHIN_CONF_MIN\)/, /const NON_PRICE_FAMILIES/, /interface PairRankConfig/]) assert.doesNotMatch(page, gone, `the page no longer writes ${gone} itself`);
 
   assert.equal(PAIR_RANK_DEFAULTS.presetId, JUDGE_PRESETS[0].id);
@@ -1120,6 +1142,418 @@ test("research-ranking: a saved template, metrics with weights and signs, a read
   await assert.rejects(R({ metrics: ["Dividend Yield"], level: "country" }), /level is one of/);
   await assert.rejects(R({ metrics: ["Dividend Yield"], asOf: "June" }), /as_of is a date/);
   await assert.rejects(R({ metrics: ["Dividend Yield"], avgDays: -1 }), /avg_days/);
+});
+
+test("research-screen-ranking: the Table's \"Alert me\" on the names the page ranks, the page's builder, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-ranking"] as typeof run;
+  const [T, DS] = await Promise.all([import("@/lib/rankingTable"), import("@/lib/dataService")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const ask = { metrics: ["Dividend Yield", "P/AFFO FY2"], lowerIsBetter: ["P/AFFO FY2"], weights: { "Dividend Yield": 2 } };
+  const out = await S({ ...ask, avgDays: 5, tickers: ["up1", "DN1", "MID", "UP2", "NOPE"] });
+  const raw = await DS.getMultiMetricForAllTickers(["Dividend Yield", "P/AFFO FY2"], undefined, 5);
+  const base = raw.filter((r) => ["Dividend Yield", "P/AFFO FY2"].some((m) => r.values[m] !== null) && ["UP1", "DN1", "MID", "UP2"].includes(r.ticker)).map((r) => r.ticker);
+  const page = T.rankingScreenSpec(base, ["Dividend Yield", "P/AFFO FY2"], 5, { "Dividend Yield": 2 }, { "P/AFFO FY2": -1 });
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Ranking · Dividend Yield + P/AFFO FY2"], "the page's builder on the names it ranks, in its rows' order");
+  assert.deepEqual([out.spec.topN, out.names, out.left_out], [1, 4, ["NOPE"]], "a third of four, and the name the page holds no row for");
+  assert.deepEqual(out.config, { metrics: ["Dividend Yield", "P/AFFO FY2"], avgDays: "5", metricWeights: { "Dividend Yield": 2 }, metricDirections: { "P/AFFO FY2": -1 } }, "the page's own keys (restoreRanking)");
+  assert.deepEqual(out.asked, { metrics: [{ metric: "Dividend Yield", weight: 2, sign: "higher is better" }, { metric: "P/AFFO FY2", weight: 1, sign: "lower is better" }], avg_days: 5 });
+  // A number off the page's menu is its Custom; a template is read as the page reads it.
+  const custom = await S({ metrics: ["Dividend Yield"], avgDays: 7 });
+  assert.deepEqual([custom.config.avgDays, custom.config.customDays, custom.names], ["custom", "7", Object.keys(series).length], "no names: the whole workbook");
+  const tpl = await S({ template: "cheap and yielding" });
+  assert.deepEqual([tpl.asked.template, tpl.spec.weights, tpl.spec.dirs], ["Cheap and yielding (saved)", { "P/FFO FY2": 2 }, { "P/FFO FY2": -1 }], "the template's weights and signs as the page holds them");
+  // The page's refusal, in its words.
+  assert.deepEqual(await S({ metrics: ["Dividend Yield"], tickers: ["UP1", "DN1"] }), { refused: "Need at least 3 names in scope." });
+  await assert.rejects(S({}), /give a template or metrics/);
+  // The nightly kind runs the spec: the top and the bottom of the names ranked.
+  const hits = await ADAPTERS.ranking(out.spec as never);
+  assert.deepEqual(hits.map((h) => h.direction).sort(), [-1, 1]);
+  assert.deepEqual(writes, [], "a read");
+  // The page's "Alert me" calls the same builder.
+  const src = fs.readFileSync("client/src/pages/Ranking.tsx", "utf8");
+  for (const f of ["getSpec={() => rankingScreenSpec(baseRows.map((r) => r.ticker), activeMetrics, effectiveAvgDays, metricWeights, metricDirections)}", "defaultName={rankingScreenName(activeMetrics)}", "AVG_PRESETS.map("]) assert.ok(src.includes(f), f);
+});
+
+test("research-screen-heatmap-conviction: the Metrics view's \"Alert me\" on the page's rows in scope, min |z|, a pin to the names asked, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-heatmap-conviction"] as typeof run;
+  const [eng, mc] = await Promise.all([import("@/lib/heatmapEngine"), import("@/lib/metricCategories")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const ask = { reference: "peers", groupBy: "subsector", peerScope: "group", trailingDays: 250, minZ: 0 };
+  const out = await S({ ...ask, tickers: ["up1", "DN1", "MID", "UP2", "DN2", "NOPE"] });
+  // The page's own rows (its opening columns), in its order, within the names asked.
+  const rows = eng.enrichHeatmapRows(eng.buildHeatmapRows(await eng.fetchHeatmapSnapshot() as any[]), {
+    columns: eng.ALL_COLUMNS.filter((c) => !mc.isMetricUnavailable(c.metric)), reference: "peers", trailingMap: eng.buildTrailingMap({}), groupBy: "subsector", peerScope: "group", asOfIdx: null,
+  });
+  const scope = rows.filter((r) => ["UP1", "DN1", "MID", "UP2", "DN2"].includes(r.ticker));
+  assert.equal(scope.length, 5);
+  const page = eng.heatmapScreenSpec(scope.map((r) => r.ticker), "peers", "subsector", "group", 250);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name, out.spec.topN], [page.spec, page.summary, "Heatmap conviction · vs subsector", 1], "the page's builder on its rows in scope");
+  assert.deepEqual(out.config, { viewMode: "metrics", ...ask, universePin: { name: "Nightly screen", tickers: scope.map((r) => r.ticker), savedAt: "", mode: "exact" } }, "restoreHeatmap's keys, the names pinned as a template's exact list");
+  assert.deepEqual([out.names, out.left_out], [5, ["NOPE"]]);
+  // min |z|: the page's |z|≥ buttons keep names whose strongest |z| reaches it.
+  const strong = scope.filter((r) => r.maxAbsZ >= 1);
+  const z1 = await S({ ...ask, minZ: 1, tickers: scope.map((r) => r.ticker) });
+  if (strong.length >= 3) assert.deepEqual(z1.spec.tickers, strong.map((r) => r.ticker));
+  else assert.deepEqual(z1, { refused: "Need at least 3 names in scope." });
+  // No names: every workbook name but the hidden ones, and no pin.
+  hiddenWb = ["FLAT"];
+  try {
+    const all = await S({ ...ask, groupBy: "none", peerScope: "universe" });
+    assert.deepEqual([all.spec.tickers.includes("FLAT"), all.names, "universePin" in all.config, all.name], [false, rows.length - 1, false, "Heatmap conviction · vs universe"]);
+  } finally { hiddenWb = []; }
+  assert.deepEqual(await S({ ...ask, tickers: ["UP1", "DN1"] }), { refused: "Need at least 3 names in scope." });
+  // The nightly kind runs the spec: the cheapest and the richest on Conviction.
+  const hits = await ADAPTERS["heatmap-conviction"](out.spec as never);
+  assert.deepEqual(hits.map((h) => h.direction).sort(), [-1, 1]);
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Heatmap.tsx", "utf8");
+  for (const f of ["getSpec={() => heatmapScreenSpec(baseRows.map((r) => r.ticker), reference, groupBy, peerScope, trailingDays)}", "defaultName={heatmapScreenName(reference, peerScope, groupBy)}"]) assert.ok(src.includes(f), f);
+});
+
+test("research-screen-val-rerate: the names table's \"Alert me\" on the page's own rows, its settings read as the table's run reads them, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-val-rerate"] as typeof run;
+  const [T, D] = await Promise.all([import("@/lib/vrrTable"), import("@/lib/vrrDefaults")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  writes.length = 0;
+  const out = await S({ metrics: ["Dividend Yield"], lookback: "1Y", move: 5, tickers: ["UP1", "MID", "DN1", "SHORT", "NOPE"] });
+  const settings = { basis: D.VRR_DEFAULTS.basis, lookbackDays: 250, pctMove: 5, levelMode: D.VRR_DEFAULTS.levelMode, indMaType: D.VRR_DEFAULTS.indMaType, indMaPeriod: D.VRR_DEFAULTS.indMaPeriod, indBasis: D.VRR_DEFAULTS.indBasis };
+  const metas = (await fetchWorkbookTickers()).filter((t) => ["UP1", "MID", "DN1", "SHORT"].includes(t.ticker)).map((t) => ({
+    ticker: t.ticker, name: t.name, economy: t.economy, sector: t.sector, subsector: t.subsector, industryGroup: t.industryGroup, industry: t.industry, subindustry: t.subindustry,
+  })) as import("@/lib/rerateEngine").TickerMetaLite[];
+  const rows = await T.vrrSingleRows(metas, ["Dividend Yield"], settings as never);
+  const page = D.vrrScreenSpec(rows.map((r) => r.meta), ["Dividend Yield"], settings);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Re-Rate · Dividend Yield · rich/cheap tails"], "the page's builder on its own rows");
+  assert.deepEqual(out.config, { metricKeys: ["Dividend Yield"], ...settings, pairMode: false, universePin: { name: "Nightly screen", tickers: ["UP1", "MID", "DN1", "SHORT"], savedAt: "", mode: "exact" } }, "restoreVrr's keys");
+  assert.deepEqual(out.asked, { metrics: ["Dividend Yield"], anchor: settings.levelMode, move: 5, ma_type: settings.indMaType, ma_period: settings.indMaPeriod, ma_on: settings.indBasis, basis: settings.basis, lookback: "1Y" });
+  assert.deepEqual([out.names, out.left_out], [rows.length, ["UP1", "MID", "DN1", "SHORT", "NOPE"].filter((t) => !rows.some((r) => r.meta.ticker === t))], "a name with no reading has no row");
+  // The table run's refusals are the screen's.
+  await assert.rejects(S({ anchor: "nope" }), /anchor is percent/);
+  await assert.rejects(S({ lookback: 5 }), /lookback is 1Y/);
+  assert.deepEqual(await S({ tickers: ["NOPE"] }), { refused: "Nothing in scope." });
+  const hits = await ADAPTERS["val-rerate"](out.spec as never);
+  for (const h of hits) assert.ok(["UP1", "MID", "DN1", "SHORT"].includes(h.subject));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/ValuationRerateResidence.tsx", "utf8");
+  for (const f of ["getSpec={() => vrrScreenSpec(baseRows.filter((r) => !r.meta.legA).map((r) => r.meta), metricKeys, rerateSettings)}", "defaultName={vrrScreenName(metricKeys)}"]) assert.ok(src.includes(f), f);
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ metricKeys, settings \} = await vrrAsked\(spec\);/, "the table's run reads its settings the same way");
+});
+
+test("research-screen-ratings and -short-interest: the pages' \"Alert me\" through column filters as the boxes take them, the pages' rows in scope, and the nightly kinds read them", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS;
+  const R = SS["research-screen-ratings"] as typeof run, SI = SS["research-screen-short-interest"] as typeof run;
+  const [RE, SE, CF, DS, U] = await Promise.all([import("@/lib/ratingsEngine"), import("@/lib/shortInterestEngine"), import("@/lib/columnFilters"), import("@/lib/dataService"), import("@/lib/unitMigrations")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  const stamp = { [CF.UNITS_STAMP_KEY]: String(U.UNITS_VERSION) };
+  writes.length = 0;
+  g.__ratings = true; g.__si = true; DS.clearTickerDataCache();
+  try {
+    // Ratings: a column by its key and one by its label, as the page's boxes set them; FLAT has no analysts, so no row.
+    const cols = RE.ratingsFilterColumns("subsector"), d3 = cols.find((c) => c.key === "buyD3M")!.label!;
+    const out = await R({ filters: { buyPct: ">10", [d3.toUpperCase()]: "blank", group: "Office" }, groupBy: "subsector", tickers: ["UP1", "DN1", "MID", "FLAT", "NOPE"] });
+    let state = {};
+    for (const [k, v] of [["buyPct", ">10"], ["buyD3M", "blank"], ["group", ["Office"]]] as const) state = CF.withFilter(state, k, v as never);
+    assert.deepEqual(out.spec.colFilters, { ...state, ...stamp }, "the boxes' state, stamped in today's units");
+    const raw = await RE.fetchRatingsRaw();
+    const rows = RE.buildRatingsRows(raw, raw.filter((t) => ["UP1", "DN1", "MID", "FLAT"].includes(t.ticker)), null);
+    assert.deepEqual(rows.map((r) => r.ticker).sort(), ["DN1", "MID", "UP1"]);
+    const page = RE.ratingsScreenSpec(3, rows.map((r) => r.ticker), state, "subsector");
+    assert.ok("spec" in page);
+    assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, `Ratings · ${cols.find((c) => c.key === "buyPct")!.label}, ${d3}, ${cols.find((c) => c.key === "group")!.label}`]);
+    assert.deepEqual([out.config, out.left_out], [{ groupBy: "subsector", colFilters: page.spec.colFilters }, ["FLAT", "NOPE"]]);
+    // The nightly kind: the rows through the filters (no history here, so Δ3M is blank on every row).
+    const hits = await ADAPTERS.ratings(out.spec as never);
+    const expected = CF.applyColumnFilterState(RE.buildRatingsRows(raw, raw.filter((t) => page.spec.tickers.includes(t.ticker)), null), cols, page.spec.colFilters).map((r) => r.ticker);
+    assert.deepEqual(hits.map((h) => h.subject).sort(), expected.sort());
+    assert.ok(expected.length > 0 && expected.every((t) => ["UP1", "DN1", "MID"].includes(t)));
+    // The page's refusals, and the boxes' own.
+    assert.deepEqual(await R({ filters: {}, groupBy: "subsector" }), { refused: "Set at least one column filter (e.g. Δ3M ≥ 10) — the alert reports names that newly pass them." });
+    assert.deepEqual(await R({ filters: { buyPct: ">10" }, groupBy: "subsector", tickers: ["FLAT"] }), { refused: "Nothing in scope." });
+    await assert.rejects(R({ filters: { nope: ">1" }, groupBy: "subsector" }), /no column "nope"\. The page's are ticker \(/);
+    await assert.rejects(R({ filters: { buyPct: "lots" }, groupBy: "subsector" }), /doesn't read "lots" \(a number filter/);
+    await assert.rejects(R({ filters: { group: "Office" }, groupBy: "none" }), /no column "group"/, "no group column without a grouping");
+    // Short Interest: every roster name in scope is a row; FINRA's source rides in the spec, the workbook's doesn't.
+    const si = await SI({ filters: { siPct: ">=5" }, source: "finra", tickers: ["UP1", "FLAT", "NOPE"] });
+    const siState = { ...CF.withFilter({}, "siPct", ">=5") };
+    const siPage = SE.siScreenSpec(1, ["UP1", "FLAT"], siState, "finra");
+    assert.ok("spec" in siPage);
+    assert.deepEqual([si.spec, si.summary, si.name, si.config, si.left_out], [siPage.spec, siPage.summary, `Short Interest · ${SE.SI_COLUMNS.find((c) => c.key === "siPct")!.label}`, { viewMode: "table", colFilters: siState, source: "finra" }, ["NOPE"]]);
+    const wb = await SI({ filters: { siPct: ">=5" } });
+    assert.deepEqual(["source" in wb.spec, wb.names, wb.config.source], [false, Object.keys(series).length, "workbook"], "none asked: the whole workbook");
+    const siHits = await ADAPTERS["short-interest"](wb.spec as never);
+    assert.ok(siHits.length > 0 && siHits.every((h) => h.subject !== "FLAT"), "FLAT has no short interest");
+    assert.deepEqual(await SI({ filters: {} }), { refused: "Set at least one column filter (e.g. SI vs own 3Y (%ile) ≥ 80) — the alert reports names that newly pass them." });
+  } finally { g.__ratings = false; g.__si = false; DS.clearTickerDataCache(); }
+  assert.deepEqual(writes, [], "a read");
+  for (const [file, fs_] of [["client/src/pages/Ratings.tsx", ["getSpec={() => ratingsScreenSpec(cf.active.length, rows.map((r) => r.ticker), cf.filters, groupBy)}", "defaultName={ratingsScreenName(cf.active.map((f) => f.label))}"]],
+    ["client/src/pages/ShortInterest.tsx", ["getSpec={() => siScreenSpec(cf.active.length, baseRows.map((r) => r.ticker), cf.filters, source)}", "defaultName={siScreenName(cf.active.map((f) => f.label))}"]],
+    ["client/src/lib/columnFilters.ts", ["setFilters((prev) => withFilter(prev, key, value));", "const active = useMemo(() => activeFiltersOf(filters, byKey), [filters, byKey]);"]]] as const) {
+    const src = fs.readFileSync(file, "utf8");
+    for (const f of fs_) assert.ok(src.includes(f), `${file}: ${f}`);
+  }
+});
+
+test("research-screen-trend-template: the page's \"Alert me\" on the workbook's names in scope, its thresholds held to the inputs' bounds, the reopen scope, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-trend-template"] as typeof run;
+  const [T, SC] = await Promise.all([import("@/lib/trendTemplate"), import("@/lib/scanScopeDefaults")]);
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const book = await fetchWorkbookTickers();
+  const out = await S({ frame: "weekly", quick: "six", params: { aboveLowPct: 500, rsMin: 0.5, slopeMonths: 3 }, tickers: ["dn1", "UP1", "MID", "NOPE"] });
+  const params = { aboveLowPct: 300, withinHighPct: 25, rsMin: 1, slopeMonths: 3 };
+  // The page's targets: the scope's rows in its order, each named as its scope lists it.
+  const targets = book.filter((t) => ["DN1", "UP1", "MID"].includes(t.ticker)).map((t) => ({ ticker: t.ticker, name: t.name || t.ticker }));
+  const page = T.trendTemplateScreenSpec(targets, "weekly", params, "six", null);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Trend Template · Weekly · 7+ of 8"], "the page's builder on its scope");
+  assert.equal(out.spec.mode, "near");
+  assert.deepEqual(out.config, { groupScope: SC.typedNamesScope(targets.map((t) => t.ticker)), frame: "weekly", params, quick: "six" }, "hydrateState's keys: the names typed into the scope");
+  assert.deepEqual([out.asked, out.names, out.left_out], [{ frame: "weekly", quick: "six", passing: "at least 7 of 8", params }, 3, ["NOPE"]]);
+  // None asked: every workbook name but the hidden, reopened on the whole workbook.
+  hiddenWb = ["FLAT"];
+  try {
+    const all = await S({});
+    assert.deepEqual([all.spec.targets.some((t: any) => t.ticker === "FLAT"), all.names, all.config.groupScope, all.spec.mode, all.name], [false, book.length - 1, SC.wholeWorkbookScope(), "all", "Trend Template · Daily · all 8"]);
+  } finally { hiddenWb = []; }
+  assert.deepEqual(await S({ tickers: ["NOPE"] }), { refused: "Nothing in scope: pick a group, add names or choose a basket." });
+  await assert.rejects(S({ frame: "hourly" }), /frame is daily, weekly or monthly/);
+  await assert.rejects(S({ quick: "most" }), /quick is any, all, near or six/);
+  // The nightly kind grades the spec's names.
+  const hits = await ADAPTERS["trend-template"](out.spec as never);
+  assert.ok(hits.every((h) => ["DN1", "UP1", "MID"].includes(h.subject) && h.direction === 1));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/TrendTemplate.tsx", "utf8");
+  for (const f of ["defaultName={trendTemplateScreenName(frame, quick)}", "getSpec={() => trendTemplateScreenSpec(targets, frame, params, quick, metricSel)}", "[min, max] = TREND_PARAM_BOUNDS[k]", "type Quick = TrendQuick;"]) assert.ok(src.includes(f), f);
+});
+
+test("research-screen-setups-screener: the page's \"Alert me\" on its settings as the table's run reads them, its column filters or its top 10, the reopen state, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-setups-screener"] as typeof run;
+  const [SD, E, CF] = await Promise.all([import("@/lib/setupsScreenDefaults"), import("@/lib/setupsScreenEngine"), import("@/lib/columnFilters")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "MID", "DN1", "DN2"];
+  const out = await S({ tickers: [...names, "NOPE"], algo: "regime", regimeK: 3, horizon: "1M" });
+  const page = SD.setupsScreenSpec({
+    asOf: "", universeTickers: names, consensusMode: false, consensusPresets: SD.defaultSetupsConsensusPresets(), algo: "regime", exclusion: 252, selectedHorizon: "1M", setupsBars: "daily",
+    enabledFeatures: SD.defaultSetupsFeatures(), nNeighbors: 20, dtwWindow: 60, kernelH: 0, regimeK: 3, active: 0, filters: {},
+  });
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name, out.spec.colFilters, out.spec.topN], [page.spec, page.summary, "Setups · regime · 1M · top 10", null, 10], "the page's builder, its top 10");
+  assert.deepEqual(out.config, {
+    universeMode: "all", algo: "regime", dtwWindow: 60, kernelH: 0, regimeK: 3, nNeighbors: 20, exclusion: 252, enabledFeatures: [...SD.defaultSetupsFeatures()], selectedHorizon: "1M",
+    consensusMode: false, consensusPresets: [...SD.defaultSetupsConsensusPresets()], asOf: "", classFilters: {}, classSearch: "", manualTickers: [], geoNations: [], geoExchanges: [], colFilters: {},
+    universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" },
+  }, "restoreWorkspace's keys, pinned to the names asked");
+  assert.deepEqual([out.names, out.left_out, out.asked.top, out.asked.features], [4, ["NOPE"], 10, [...SD.defaultSetupsFeatures()]]);
+  // Filters: by key or label as the boxes set them, on the columns the page shows for the horizon and mode.
+  const cols = E.setupsColumns("3M", true), med = cols.find((c) => c.key === "median")!.label!;
+  const f = await S({ tickers: names, consensus: true, presets: ["Trend", "Momentum"], filters: { [med.toLowerCase()]: ">0", verdict: ["Strong", "Moderate"] } });
+  let state = {};
+  for (const [k, v] of [["median", ">0"], ["verdict", ["Strong", "Moderate"]]] as const) state = CF.withFilter(state, k, v as never);
+  assert.deepEqual([f.spec.colFilters, f.spec.consensusMode, Object.keys(f.spec.presets), f.config.colFilters, f.name, f.asked.filters], [state, true, ["Trend", "Momentum"], state, "Setups · consensus · 3M · filtered", [med, cols.find((c) => c.key === "verdict")!.label]]);
+  assert.match(f.summary, /newly pass all 2 column filters/);
+  await assert.rejects(S({ filters: { mean: ">0" }, consensus: true }), /no column "mean"/, "the consensus table has no mean");
+  // None asked: the whole workbook, no pin.
+  hiddenWb = ["FLAT"];
+  try {
+    const all = await S({});
+    assert.deepEqual([all.spec.tickers.includes("FLAT"), all.config.universePin, "left_out" in all], [false, null, false]);
+  } finally { hiddenWb = []; }
+  // The table run's refusals are the screen's.
+  await assert.rejects(S({ algo: "nope" }), /no algorithm "nope"/);
+  await assert.rejects(S({ n: 7 }), /n is one of 10, 20, 30, 50, 100/);
+  assert.deepEqual(await S({ tickers: ["NOPE"] }), { refused: "Universe is empty" });
+  // The nightly kind reads the spec: the page's run on each name, its top 10 by composite.
+  const hits = await ADAPTERS["setups-screener"](out.spec as never);
+  assert.ok(hits.length > 0 && hits.every((h) => names.includes(h.subject) && h.key.endsWith("|top10")));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/SetupsScreener.tsx", "utf8");
+  for (const s of ["defaultName={setupsScreenName(consensusMode, algo, selectedHorizon, cf.active.length)}", "getSpec={() => setupsScreenSpec({ asOf, universeTickers, consensusMode, consensusPresets, algo, exclusion, selectedHorizon, setupsBars, enabledFeatures, nNeighbors, dtwWindow, kernelH, regimeK, active: cf.active.length, filters: cf.filters })}"]) assert.ok(src.includes(s), s);
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ enabled, algo, bars, horizon, consensus, presets, exclusion, algoParams \} = await setupsAsked\(spec\);/, "the table's run reads its settings the same way");
+});
+
+test("research-screen-analogs: the page's \"Alert me\" on today's readings (the page's bars, its extra readings, readToday), a pair, the refusals, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-analogs"] as typeof run;
+  const [C, E] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogEngine")]);
+  const { analogsAsked } = await import("../server/alerts/pageRuns");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const conds = [{ measure: "rsi", params: { period: 10 }, mode: "percentile", width: 15 }, { measure: "madist", direction: "rising" }];
+  const out = await S({ ticker: "up1", freq: "weekly", conditions: conds });
+  // The page's own: its bars, its readings, its builder, on the same conditions.
+  const { conditions } = await analogsAsked({ ticker: "UP1", freq: "weekly", conditions: conds });
+  const cfg = { ticker: "UP1", pairB: "", freq: "weekly" as const, asOf: "", bench: "", conditions };
+  const series = await C.loadAnalogBars(cfg);
+  const readings = E.readToday(series.bars, conditions, await C.loadAnalogExtra(conditions, "UP1", series.bars.map((b) => String(b.time))));
+  const page = C.analogsScreenSpec(cfg, "", readings);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Analogs · UP1 · 2 conditions"], "the page's builder on its readings");
+  assert.equal(out.spec.freq, "weekly");
+  assert.deepEqual(out.spec.bands.map((b: any) => [b.measure, b.kind, b.direction]), [["rsi", "percentile", "any"], ["madist", "value", "rising"]]);
+  const noId = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "id" ? undefined : v)));
+  assert.deepEqual(noId(out.config), noId({ ticker: "UP1", freq: "weekly", asOf: "", bench: "", conditions }), "the page's restore keys: the name, the bars, the conditions");
+  assert.deepEqual(out.asked.conditions.map((c: any) => [c.measure, c.band]), readings.map((r, i) => [conditions[i].measure, [r.lo, r.hi]]), "each band as today's reading set it");
+  assert.equal(out.names, 1);
+  // A pair: the ratio, and a workbook metric is refused as the page refuses it.
+  const pair = await S({ ticker: "UP1", pairB: "DN1" });
+  assert.deepEqual([pair.spec.pairB, pair.spec.tickers, pair.name, "freq" in pair.spec], ["DN1", ["UP1"], "Analogs · UP1/DN1 · 2 conditions", false]);
+  assert.deepEqual(await S({ ticker: "UP1", pairB: "DN1", conditions: [{ measure: "metric", params: { metric: "P/FFO FY2" } }] }), { refused: "Workbook-metric conditions don't apply to a pair. Remove them first." });
+  // The run's refusals are the screen's.
+  await assert.rejects(S({ ticker: "UP1", conditions: [{ measure: "nope" }] }), /no measure "nope"/);
+  await assert.rejects(S({ ticker: "NOPE" }), /No prices for NOPE\./);
+  await assert.rejects(S({}), /give a ticker/);
+  // The nightly kind reads the spec: today is inside every band it set, so a fresh screen fires.
+  const hits = await ADAPTERS.analogs(out.spec as never);
+  assert.ok(hits.every((h) => h.subject === "UP1"));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Analogs.tsx", "utf8");
+  for (const s of ["defaultName={analogsScreenName(cfg, pairB)}", "getSpec={() => analogsScreenSpec(cfg, pairB, readings)}"]) assert.ok(src.includes(s), s);
+  assert.doesNotMatch(src, /bandsFrom\(/, "moved out of the page");
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ ticker, pairB, freq, conditions \} = await analogsAsked\(spec\);/, "the page's run reads its subject and conditions the same way");
+  assert.ok(fs.readFileSync("client/src/components/harsi/HarsiDecilesView.tsx", "utf8").includes("const alertCfg = harsiCellAlertCfg("), "the HARSI grid's cell alert is the module's");
+});
+
+test("research-screen-pair-rank: the page's \"Alert me\" on its run's settings (all pairs, within groups, a preset), the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-pair-rank"] as typeof run;
+  const { resolvePipeSpecs } = await import("@/lib/pairRankPipe");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"];
+  const out = await SS({ tickers: names.map((t) => t.toLowerCase()), cfg: {} });
+  // The page's builder on the page's pieces: its defaults, all pairs, the default preset's judges for a price basis.
+  const page = pairRankScreenSpec({
+    cfg: PAIR_RANK_DEFAULTS, within: false, canRun: true, levelLabel: "", scope: { legs: names, partition: null },
+    specs: resolvePipeSpecs(JUDGE_PRESETS[0].specs, "close", "ratio"), presetLabel: JUDGE_PRESETS[0].label, pairing: { mode: "all" } as never,
+  });
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, `Pair Rank · ${JUDGE_PRESETS[0].label} · 6 names`]);
+  assert.deepEqual([out.spec.edge, out.spec.cfg, out.spec.legs], [2, runCfgOf(PAIR_RANK_DEFAULTS, false), names], "a third of the names, at most 5; the run's settings");
+  assert.deepEqual(out.config, { cfg: PAIR_RANK_DEFAULTS }, "the page's apply takes its settings; its names stay its own");
+  assert.deepEqual([out.asked.judged_by, out.asked.judges.map((j: any) => j.id), out.names], [JUDGE_PRESETS[0].label, JUDGE_PRESETS[0].specs.map((s) => s.id), 6]);
+  // The nightly kind reads it: the strongest trend leads, the weakest trails.
+  const hits = await ADAPTERS["pair-rank"](out.spec as never);
+  assert.deepEqual(hits.map((h) => h.key).sort(), ["DN1|bottom", "DN2|bottom", "UP1|top", "UP2|top"].sort());
+  // Within groups: the groups resolved now, an edge of 5 (the kind takes a third of a small group), what was left out.
+  const within = await SS({ tickers: [...names, "NOPE"], cfg: { within: { level: "subsector" } } });
+  assert.deepEqual(within.spec.groups.map((g: any) => [g.label, g.legs]), [["Office", ["DN1", "MID", "UP1"]], ["Retail", ["DN2", "UP2"]]]);
+  assert.deepEqual([within.spec.edge, within.spec.pairing, within.left_out], [5, { mode: "within", level: "subsector", minGroup: 2 }, ["FLAT", "NOPE"]]);
+  assert.match(within.summary, /within their 2 .+ groups/);
+  assert.deepEqual(within.config.cfg.pairing, { mode: "within", level: "subsector", minGroup: 2 });
+  const grouped = await ADAPTERS["pair-rank"](within.spec as never);
+  assert.deepEqual(grouped.map((h) => h.key).sort(), ["DN1|bottom|Office", "DN2|bottom|Retail", "UP1|top|Office", "UP2|top|Retail"].sort());
+  // A preset, as the page's picker sets it.
+  const rev = await SS({ tickers: names, cfg: { presetId: "reversion" } });
+  assert.equal(rev.spec.presetLabel, JUDGE_PRESETS.find((p) => p.id === "reversion")!.label);
+  assert.equal(rev.config.cfg.presetId, "reversion");
+  // The run's refusals are the screen's.
+  await assert.rejects(SS({ tickers: ["UP1", "UP2"], cfg: {} }), /Pair Rank needs at least 3 names/);
+  await assert.rejects(SS({ tickers: names, cfg: { presetId: "nope" } }), /no preset "nope"/);
+  assert.deepEqual(writes, [], "a read");
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /export async function pairRankSetup\(/, "the run's setup, shared");
+});
+
+test("research-screen-corr-dislocation: the tab's \"Alert me\" on its fields, a group run, the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-corr-dislocation"] as typeof run;
+  const [C, G] = await Promise.all([import("@/lib/correlationRuns"), import("@/lib/dislocGroupScan")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"].map((t) => ({ ticker: t, inWorkbook: true, subindustry: SUBSECTOR[t] }));
+  const out = await SS({ names, mode: "breakdown", window: 40, base: "weekly" });
+  const f = { mode: "breakdown" as const, window: "40", zTh: "1.5", anchorTh: "0.75", minBase: "0.3", base: "weekly" as const };
+  const page = C.dislocScreenSpec(names, f, G.groupHistoryLabel);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Dislocations · breakdown · universe (6)"]);
+  assert.deepEqual(Object.keys(out.spec), ["tickers", "tickerMeta", "window", "zThreshold", "anchorThreshold", "minBaselineCorr", "mode", "top", "baseTf"], "the saved spec's keys in their old order");
+  assert.deepEqual([out.spec.window, out.spec.baseTf, out.spec.top], [40, "weekly", 50]);
+  assert.deepEqual(out.config, {
+    mode: "breakdown", scope: "universe", basketId: "", window_: "40", zTh: "1.5", anchorTh: "0.75", minBase: "0.3", baseTf: "weekly",
+    clsFilters: {}, nations: [], exchanges: [], source: "workbook", manual: ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"], limit: null,
+  }, "pages/Correlation.tsx currentConfig's keys");
+  assert.equal(out.asked.group_run, false);
+  const hits = await ADAPTERS["corr-dislocation"](out.spec as never);
+  assert.ok(Array.isArray(hits) && hits.length <= 50);
+  // A name off the workbook makes it the page's group run; crossTF keeps a daily base.
+  const group = await SS({ names: [...names, { ticker: "OFFBOOK", inWorkbook: false }] });
+  assert.deepEqual([("names" in group.spec), ("tickers" in group.spec), group.spec.mode, "baseTf" in group.spec, group.asked.group_run], [true, false, "crossTF", false, true]);
+  assert.match(group.summary, new RegExp(`Daily closes over the ${G.groupHistoryLabel}`));
+  assert.deepEqual(await SS({ names: names.slice(0, 1) }), { refused: "Need at least 2 tickers in scope." });
+  await assert.rejects(SS({ names, mode: "nope" }), /no mode "nope"/);
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Correlation.tsx", "utf8");
+  for (const s of ["defaultName={dislocScreenName(mode, scope, scopeTickers.length)}", "getSpec={() => dislocScreenSpec(scopeMeta, { mode, window: window_, zTh, anchorTh, minBase, base: dislocBase }, groupHistoryLabel)}"]) assert.ok(src.includes(s), s);
+  const ps = fs.readFileSync("client/src/components/screener/PairsCointegrationScreener.tsx", "utf8");
+  assert.ok(ps.includes("getSpec={() => pairScreenerScreenSpec(tickerList, asOf, {"), "the Pair Screener's Alert me is lib/pairScreenerAlert's");
+  assert.ok(ps.includes("useState<\"ols\" | \"ratio\">(PSD.model)") && ps.includes("useState(PSD.btRollingWindow)"), "and its state starts from the module's defaults");
+});
+
+test("research-screen-macro-regime-flip: Regimes' \"Alert me\" on the regime asked, crossed, on a metric, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-macro-regime-flip"] as typeof run;
+  const [R, MV, mr] = await Promise.all([import("@/lib/regimeAlert"), import("@/lib/metricView"), import("@shared/macroRegimes")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const [p0, p1] = mr.REGIME_PRESETS;
+  const s0 = mr.normalizeSpec(p0.spec), s1 = mr.normalizeSpec(p1.spec);
+  const out = await SS({ spec: p0.spec, spec2: null, preset: p0.key, basis: "rel", metric: "close" });
+  const price = MV.withBar(MV.metricView("close"), "daily");
+  const page = R.regimeScreenSpec(s0, null, "rel", price, "daily");
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, R.regimeScreenName(s0, null, price)]);
+  assert.deepEqual(Object.keys(out.spec), ["spec", "spec2", "basis"], "price on daily bars: the spec saved before metrics and bars");
+  assert.deepEqual(out.config, { regimes: { ...R.REGIME_CFG_DEFAULTS, spec: s0, preset: p0.key } }, "the view's defaults but the regime");
+  const hits = await ADAPTERS["macro-regime-flip"](out.spec as never);
+  assert.deepEqual(hits.map((h) => [h.subject, h.date]), [["Falling", axis[axis.length - 30]]]);
+  assert.match(String(hits[0].detail), /UP1 1\.5, DN1 -2\.0 · weakest: DN1, UP1/, "ranked against the sub-industry (rel)");
+  // Crossed, on a metric, weekly, alone: each of the page's options.
+  const m = await SS({ spec: p0.spec, spec2: p1.spec, preset: "nope", basis: "abs", metric: "P/FFO FY2", change: "pct", bar: "weekly" });
+  const mv = MV.withBar(MV.metricView("P/FFO FY2", "pct"), "weekly");
+  assert.deepEqual(m.spec, { spec: s0, spec2: s1, basis: "abs", metric: "P/FFO FY2", change: "pct", bar: "weekly" });
+  assert.deepEqual(m.config, { regimes: { ...R.REGIME_CFG_DEFAULTS, spec: s0, spec2: s1, preset: null, basis: "abs" }, metric: "P/FFO FY2", changeMode: "pct", barMode: "weekly" });
+  assert.equal(m.name, `Regime flip · ${mr.specLabel(s0)} × ${mr.specLabel(s1)} (P/FFO FY2)`);
+  assert.ok(m.summary!.endsWith(` on ${mv.label}.`), m.summary);
+  assert.deepEqual(m.asked, { regime: mr.specLabel(s0), cross: mr.specLabel(s1), basis: "abs", outcome: "P/FFO FY2", change: "pct", bars: "weekly" });
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/eventlab/RegimesSection.tsx", "utf8");
+  for (const s of ["defaultName={regimeScreenName(spec, spec2, mv)}", "getSpec={() => regimeScreenSpec(spec, spec2, cfg.basis, mv, bar)}", "getConfig={() => regimeScreenConfig(cfg, mv, bar)}"]) assert.ok(src.includes(s), s);
+  assert.match(fs.readFileSync("client/src/pages/eventlab/PerfFamily.tsx", "utf8"), /import \{ REGIME_CFG_DEFAULTS, REGIME_ALERT_KEY, hydrateRegimeCfg, type RegimeCfg \} from "@\/lib\/regimeAlert";/);
+});
+
+test("research-screen-earnings-reaction: the Screen view's \"Alert me\" on names or a pair set, the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-earnings-reaction"] as typeof run;
+  const [E, CF, G] = await Promise.all([import("@/lib/earningsReactionDefaults"), import("@/lib/classFilterCore"), import("@/lib/scanScopeDefaults")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "DN1"];
+  const out = await SS({ tickers: [...names, "NOPE"], settings: { band: 3, primaryH: 20, pool: "subsector" } });
+  const settings = { ...E.EARNINGS_DEFAULTS, band: 3, primaryH: 20, pool: "subsector" as const };
+  const rows = names.map((t) => ({ ticker: t, name: t, sector: "REIT", subsector: SUBSECTOR[t] }));
+  const page = E.earningsReactionScreenSpec(rows, false, settings, true);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Earnings reaction · 3 names · 20d"]);
+  assert.deepEqual(Object.keys(out.spec), ["tickers", "pairs", "groups", "band", "years", "primaryH", "minN", "pool", "lastDays", "surprise", "surpriseMin", "surpriseCfg", "runUp"], "the saved spec's keys in their old order");
+  assert.deepEqual(out.spec.groups, Object.fromEntries(names.map((t) => [t, SUBSECTOR[t]])), "each name's own row: its sub-sector");
+  assert.deepEqual([out.names, out.left_out], [3, ["NOPE"]]);
+  assert.deepEqual(out.config, {
+    settings, pairSet: { legs: [], explicit: [], flipped: [], excluded: [] }, classFilters: CF.serializeClassFilters(CF.emptyClassFilters()), search: "",
+    manualTickers: names, basketId: "", groupScope: G.wholeWorkbookScope(),
+  }, "EarningsFamily's presetConfig keys");
+  assert.ok(Array.isArray(await ADAPTERS["earnings-reaction"](out.spec as never)));
+  // A pair set read either way round; pooling is off for pairs, as on the page.
+  const pr = await SS({ pairs: ["UP1/DN1"], settings: { pairPrints: "either", pool: "sector" } });
+  assert.deepEqual([pr.spec.tickers, pr.spec.pairs, pr.spec.pool, pr.spec.groups, pr.name], [["UP1/DN1", "DN1/UP1"], true, "off", { "UP1/DN1": "Pair", "DN1/UP1": "Pair" }, "Earnings reaction · 2 pairs · 14d"]);
+  assert.deepEqual(pr.config.pairSet, { legs: [], explicit: ["UP1/DN1"], flipped: [], excluded: [] });
+  assert.ok((await SS({})).names > names.length, "no names: the whole workbook");
+  assert.deepEqual(await SS({ settings: { asOf: "2024-01-02" } }), { refused: "Clear the as-of date first — a nightly alert runs on each night's data." });
+  assert.deepEqual(await SS({ tickers: ["NOPE"] }), { refused: "Nothing in scope — pick a universe or basket first." });
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/eventlab/EarningsFamily.tsx", "utf8");
+  for (const s of ["defaultName={earningsReactionScreenName(subjects.length, pairMode, settings.primaryH)}", "getSpec={() => earningsReactionScreenSpec(subjects, pairMode, settings, mView.isPrice)}",
+    "return pairSubjects(earnPairs, pairSet.legs, settings.pairPrints)", "setSettings((s) => withSurpriseBasis(s, b))", "{POOLS.map((o) =>", "{YEARS_CHOICES.map((y) =>", "{SURPRISE_BASES.map((o) =>", "{SURPRISES.map((o) =>"]) assert.ok(src.includes(s), s);
+  assert.ok(fs.readFileSync("client/src/lib/earningsReaction.ts", "utf8").includes('export * from "@/lib/earningsReactionDefaults";'));
 });
 
 test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {

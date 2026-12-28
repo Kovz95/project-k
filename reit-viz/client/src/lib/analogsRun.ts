@@ -8,7 +8,8 @@ import { loadExternal } from "@/lib/analogExternal";
 import { ratioOhlcv } from "@/lib/analogPair";
 import { downsampleOhlc, downsampleSeries, finishedPeriods } from "@/lib/chartFrequency";
 import { MEASURE_BY_ID, defaultParams, tfChoices, tfOf, type MeasureDef } from "@/lib/analogMeasures";
-import { THIN_N, type AnalogCondition, type AnalogRequest, type HorizonRow } from "@/lib/analogEngine";
+import { THIN_N, type AnalogCondition, type AnalogRequest, type HorizonRow, type Reading } from "@/lib/analogEngine";
+import { bandsFrom } from "@/lib/analogPool";
 import type { RegimeMode, RegimeSpec } from "@/lib/analogRegime";
 import { fmtOutcome, type AnalogOutcome } from "@/lib/analogOutcome";
 import type { OhlcBar } from "@/lib/indicators";
@@ -173,4 +174,22 @@ export function plainRead(row: HorizonRow, label: string, normal: HorizonRow | u
   if (row.luck == null) return `${start} The luck test couldn't run on this one.`;
   if (row.luck < 0.05) return `${start} Looks better than chance alone, but not once you allow for everything tested here.`;
   return `${start} Random dates did about as well, so this isn't evidence of an edge.`;
+}
+
+/** The page's "Alert me" (pages/Analogs.tsx), moved here as it stood: its name for the screen, and the spec the nightly
+ *  kind reads: the name (or the pair's ratio), each condition's band as today's readings set it (fixed from then on),
+ *  and the bars they were read on. */
+export const analogsScreenName = (cfg: Pick<AnalogRunConfig, "ticker" | "conditions">, pairB: string) =>
+  `Analogs · ${cfg.ticker}${pairB ? `/${pairB}` : ""} · ${cfg.conditions.length} conditions`;
+export function analogsScreenSpec(cfg: Pick<AnalogRunConfig, "ticker" | "freq" | "asOf" | "conditions">, pairB: string, readings: Reading[]): { error: string } | { spec: Record<string, unknown>; summary: string } {
+  if (pairB && cfg.conditions.some((c) => MEASURE_BY_ID.get(c.measure)?.external === "metric")) return { error: "Workbook-metric conditions don't apply to a pair. Remove them first." };
+  if (cfg.asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
+  if (!cfg.conditions.length || readings.length !== cfg.conditions.length) return { error: "Add conditions and wait for today's readings." };
+  const names = readings.map((r) => r.name).join(", ");
+  // freq: the bands were read on these bars, so the nightly check resamples the same way
+  // (absent in alerts saved before 2026-11-20 = daily, what they always ran on).
+  return {
+    spec: { tickers: [cfg.ticker], bands: bandsFrom(cfg.conditions, readings, undefined, true), setup: names, ...(cfg.freq !== "daily" ? { freq: cfg.freq } : {}), ...(pairB ? { pairB } : {}) },
+    summary: `Every night: report ${pairB ? `the ${cfg.ticker} / ${pairB} ratio` : cfg.ticker} when it's back inside these ranges together on ${cfg.freq} bars: ${names}. The ranges stay as they are now.`,
+  };
 }

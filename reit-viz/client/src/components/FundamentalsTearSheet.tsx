@@ -18,6 +18,7 @@ import { formatMetricValue, getTickerSlim, type RawTickerData } from "@/lib/data
 import { useMetricCatalog, conceptRowFor } from "@/lib/metricCatalog";
 import { hasFundamentals, useFundamentalPeriods } from "@/lib/fundamentalPeriods";
 import { AlertMeButton } from "@/components/AlertMeButton";
+import { FUNDAMENTAL_PRINTS_NAME, fundamentalPrintsScreen } from "@/lib/fundamentalPrintScreen";
 import { ColHead } from "@/components/ColHead";
 import type { Cadence } from "@shared/fundamentalTransforms";
 
@@ -204,12 +205,9 @@ export default function FundamentalsTearSheet({ ticker, onPlot }: { ticker: stri
           <AlertMeButton
             screenId="fundamentals-print"
             route="/data"
-            defaultName="Fundamental prints"
+            defaultName={FUNDAMENTAL_PRINTS_NAME}
             testIdPrefix="fund-print-alert"
-            getSpec={() => ({
-              spec: { scope: "all", windowDays: 7 },
-              summary: `Every company with uploaded fundamentals (${coveredCount} today, new uploads included): a hit the night a new quarter or fiscal year prints, with the headline reported numbers and their YoY.`,
-            })}
+            getSpec={() => fundamentalPrintsScreen(coveredCount)}
           />
           {(["Q", "FY"] as Cadence[]).map((c) => (
             <button key={c} type="button" onClick={() => setCadence(c)} data-testid={`fund-sheet-cadence-${c}`} data-active={cadence === c ? "true" : undefined}

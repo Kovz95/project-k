@@ -26,3 +26,7 @@ export function makeTemplateUniverse(tickers: readonly (string | null | undefine
   }
   return out.length ? { tickers: out, savedAt: new Date().toISOString() } : undefined;
 }
+
+/** A page's saved pin (lib/universePin UniversePinState) on exactly these names, as a nightly screen saved from
+ *  the connector reopens the page with it (server/alerts/pageScreenSpecs.ts, server/mcp/pageScreens.ts). */
+export const exactPinOf = (names: string[]) => ({ name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" as const });

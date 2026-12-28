@@ -27,7 +27,7 @@ import { PairDetailCharts } from "@/components/pairs/PairDetailCharts";
 import { fetchPairwiseCorrelation, fetchMatrixCorrelation } from "@/lib/correlationEngine";
 import {
   CORR_SAMPLES, PAIRWISE_DEFAULTS, MATRIX_DEFAULTS, DISLOC_DEFAULTS, DISLOC_MODES, clampPairLag, customWindowOk, clampMatrixLag, matrixCustomWindow,
-  isGroupMatrixRun, matrixWindowBars, groupMatrixInputs, hrpVols, isGroupDislocRun, dislocBaseOf, dislocParams, type CorrSample,
+  isGroupMatrixRun, matrixWindowBars, groupMatrixInputs, hrpVols, isGroupDislocRun, dislocBaseOf, dislocParams, dislocScreenName, dislocScreenSpec, type CorrSample,
 } from "@/lib/correlationRuns";
 import type { CorrFrequency, LegTransform } from "@/lib/correlationEngine";
 import ChartPane, { withSubTransform } from "@/components/ChartPane";
@@ -1468,22 +1468,8 @@ function DislocationScanPanel({
           <AlertMeButton
             screenId="corr-dislocation"
             route="/correlation"
-            defaultName={`Dislocations · ${mode} · ${scope === "basket" ? "basket" : "universe"} (${scopeTickers.length})`}
-            getSpec={() => {
-              if (scopeTickers.length < 2) return { error: "Need at least 2 tickers in scope." };
-              return {
-                spec: {
-                  // A group run has no Web Workers at night: the alert walks the same
-                  // legs and kernel, within its time budget.
-                  ...(groupRun
-                    ? { names: scopeMeta.map((m: any) => ({ label: m.ticker, inWorkbook: m.inWorkbook, subindustry: m.subindustry })) }
-                    : { tickers: scopeTickers, tickerMeta: scopeMeta.map((m: any) => ({ ticker: m.ticker, subindustry: m.subindustry })) }),
-                  // The saved spec's keys in their old order: window … mode, top, then the base.
-                  ...(({ baseTf, ...p }) => ({ ...p, top: 50, ...(baseTf ? { baseTf } : {}) }))(dislocParams({ mode, window: window_, zTh, anchorTh, minBase, base: dislocBase })),
-                },
-                summary: `Every night: run the ${mode} dislocation scan on ${scopeTickers.length} tickers and report ${mode === "idio" ? "names" : "pairs"} that newly enter the top 50.${groupRun ? ` Daily closes over the ${groupHistoryLabel}. A very large group stops on its time budget, says how far it got, and carries on the next night.` : ""}`,
-              };
-            }}
+            defaultName={dislocScreenName(mode, scope, scopeTickers.length)}
+            getSpec={() => dislocScreenSpec(scopeMeta, { mode, window: window_, zTh, anchorTh, minBase, base: dislocBase }, groupHistoryLabel)}
             presetKey={DISLOC_ALERT_KEY}
             getConfig={() => ({ ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters })}
             testIdPrefix="disloc-alert"

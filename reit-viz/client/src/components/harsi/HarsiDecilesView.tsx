@@ -25,7 +25,7 @@ import { ColHead } from "@/components/ColHead";
 import { catalogIndex, headerOf, helpOf, type ColumnDef } from "@/lib/columns/types";
 import { G, GH } from "@/lib/columns/glossary";
 import { AlertMeButton } from "@/components/AlertMeButton";
-import { HARSI_DECILES_ALERT_KIND, HARSI_DECILES_ALERT_ROUTE, buildHarsiDecilesAlertSpec, harsiDecilesAlertLabel, normalizeHarsiDecilesAlert } from "@/lib/harsiDecilesAlert";
+import { HARSI_DECILES_ALERT_KIND, HARSI_DECILES_ALERT_ROUTE, buildHarsiDecilesAlertSpec, harsiCellAlertCfg, harsiDecilesAlertLabel, normalizeHarsiDecilesAlert } from "@/lib/harsiDecilesAlert";
 import MetricPicker from "@/components/MetricPicker";
 import { Hinted } from "@/components/Hinted";
 import { getMetricSeriesForTickers } from "@/lib/dataService";
@@ -631,12 +631,7 @@ export default function HarsiDecilesView({ tickers, allTickers, dateRange, cfg: 
                 {sel.mode !== "xs" ? (() => {
                   // Nightly alert: a name of this run ENTERS this cell (own-history / fixed only —
                   // vs-peers deciles depend on the whole group, so they can't be checked per name).
-                  const alertCfg = {
-                    tickers: dataRef.current?.inputs.map((i) => i.ticker) ?? runList.map((t) => t.ticker),
-                    mode: sel.mode as "own" | "fixed", cells: [{ w: sel.w, d: sel.d }], fireOn: "entered" as const, weeklyMode: result.weeklyMode,
-                    ...(result.axes !== "wd" ? { axes: result.axes } : {}), // the cells were found on these axes
-                    ...(resultMetric ? { metric: resultMetric } : {}), // the cells were found on this metric
-                  };
+                  const alertCfg = harsiCellAlertCfg(dataRef.current?.inputs.map((i) => i.ticker) ?? runList.map((t) => t.ticker), { mode: sel.mode as "own" | "fixed", w: sel.w, d: sel.d }, result.weeklyMode, result.axes, resultMetric);
                   const n = normalizeHarsiDecilesAlert(alertCfg);
                   return (
                     <span className="ml-auto" title="Nightly alert when any name of this run enters this cell">

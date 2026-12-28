@@ -41,3 +41,21 @@ export function retBarsOf(retBars: string): { retStride: number; retPerYear: num
 
 /** A pairs run of more pairs than this waits for the page's Run button. */
 export const PAIR_CONFIRM_ABOVE = 4005;
+
+// ── The page's "Alert me" (single mode; the nightly screen `val-rerate`, server/alerts/adapters.ts), moved out of
+// pages/ValuationRerateResidence.tsx as it stood, so the connector's nightly screen (server/mcp/pageScreens.ts) saves
+// the page's own. ──
+
+/** Its name on Nightly Screens, as the page offers it. */
+export const vrrScreenName = (metricKeys: string[]): string => `Re-Rate · ${metricKeys.join(", ").slice(0, 60)} · rich/cheap tails`;
+
+/** The spec it saves for the names in scope (the names table's rows without the pinned pairs, each row's own
+ *  meta), and what its dialog says of it. */
+export function vrrScreenSpec<M, S>(names: M[], metricKeys: string[], rerateSettings: S):
+  { error: string } | { spec: { names: M[]; metricKeys: string[]; settings: S; hi: number; lo: number }; summary: string } {
+  if (names.length === 0) return { error: "Nothing in scope." };
+  return {
+    spec: { names, metricKeys, settings: rerateSettings, hi: 90, lo: 10 },
+    summary: `Every night: recompute richness for ${names.length} names on ${metricKeys.join(", ")} and report names entering the rich (≥ 90) or cheap (≤ 10) tail of their own history.`,
+  };
+}

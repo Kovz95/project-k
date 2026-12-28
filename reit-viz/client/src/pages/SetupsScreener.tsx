@@ -47,7 +47,7 @@ import { ColHead } from "@/components/ColHead";
 import { Hinted } from "@/components/Hinted";
 
 import { normalizeZ, computeWeightedStats, alignBenchCloses, loadOhlcData, getHorizonStats, loadSetupsBench, runSetupsScreen, sortSetupsRows, topSetups, withComposite, SETUPS_NON_NUMERIC_KEYS, SETUPS_STATUSES, reviveSetupsRow, STATUS_LABEL, fin, setupsColumns, allSetupsColumns, setupsColHead, type AlgoKey, type Horizon, type SortDir, type UniverseMode, type TickerRow, type HorizonStats, type TickerResult } from "@/lib/setupsScreenEngine";
-import { SETUPS_SCREEN_CHOICES, SETUPS_SCREEN_DEFAULTS, defaultSetupsConsensusPresets, defaultSetupsFeatures, setupsPresetsMap } from "@/lib/setupsScreenDefaults";
+import { SETUPS_SCREEN_CHOICES, SETUPS_SCREEN_DEFAULTS, defaultSetupsConsensusPresets, defaultSetupsFeatures, setupsPresetsMap, setupsScreenName, setupsScreenSpec } from "@/lib/setupsScreenDefaults";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { OpenInChartsButton } from "@/components/OpenInChartsButton";
 import DateInput from "@/components/DateInput";
@@ -594,21 +594,8 @@ export default function SetupsScreener() {
           screenId="setups-screener"
           route="/setups-screener"
           presetKey="reit-viz:setups-screener:presets"
-          defaultName={`Setups · ${consensusMode ? "consensus" : algo} · ${selectedHorizon}${cf.active.length ? " · filtered" : " · top 10"}`}
-          getSpec={() => {
-            if (asOf) return { error: "Clear the as-of date first — a nightly alert runs on each night's data." };
-            if (universeTickers.length === 0) return { error: "Universe is empty" };
-            const presets: Record<string, string[]> = consensusMode ? setupsPresetsMap(consensusPresets) : {};
-            if (consensusMode && Object.keys(presets).length === 0) return { error: "Consensus mode requires at least one selected preset" };
-            return {
-              spec: {
-                tickers: universeTickers, consensusMode, presets, algo, exclusion, horizon: selectedHorizon, ...(setupsBars === "weekly" ? { bars: "weekly" } : {}),
-                enabled: [...enabledFeatures], algoParams: { n: nNeighbors, dtwWindow, kernelH, regimeK },
-                colFilters: cf.active.length ? cf.filters : null, topN: 10,
-              },
-              summary: `Every night: run the analog screen on ${universeTickers.length} names and report names that newly ${cf.active.length ? `pass ${cf.active.length === 1 ? "the column filter" : `all ${cf.active.length} column filters`}` : `enter the top 10 by ${selectedHorizon} composite`}.`,
-            };
-          }}
+          defaultName={setupsScreenName(consensusMode, algo, selectedHorizon, cf.active.length)}
+          getSpec={() => setupsScreenSpec({ asOf, universeTickers, consensusMode, consensusPresets, algo, exclusion, selectedHorizon, setupsBars, enabledFeatures, nNeighbors, dtwWindow, kernelH, regimeK, active: cf.active.length, filters: cf.filters })}
           getConfig={() => serializeWorkspace()}
           testIdPrefix="setups-alert"
         />
