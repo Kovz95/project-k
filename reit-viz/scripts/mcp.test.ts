@@ -1154,7 +1154,9 @@ function mountSite(app: express.Express) {
         keys: [{ key: "div_yield", label: "Dividend Yield", kind: "over_close", names: 3 }, { key: "p_ffo_fy1", label: "P/FFO (FY1)", kind: "per_close", names: 1 }],
       }),
       "universe-actions.matchUniverse": () => ({ matched: (a as string[]).filter((t) => t !== "OFF").map((t) => ({ ticker: t, symbol: t === "AAA" ? "AAA.X" : t })), unmatched: (a as string[]).filter((t) => t === "OFF").map((t) => ({ ticker: t, tried: t })) }),
-      "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" } : {
+      "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" }
+        : (a.conditions as string[]).some((c) => c.startsWith("nope(")) ? { error: "condition 1: unknown indicator nope" }
+        : a.ticker === "FLAT0" ? { bars: [], series: [], scanStart: 0, conditions: [] } : {
         bars: Array.from({ length: 300 }, (_, i) => ({ time: new Date(Date.UTC(2025, 0, 1) + i * 86_400_000).toISOString(), open: 1, high: 1, low: 1, close: 1 + i / 100, volume: 0 })),
         series: [], scanStart: 0,
         // As the engine's trace: a reading for each indicator a test names, none for a price column or a number.
@@ -3580,8 +3582,8 @@ test("the tools that change something: only with the box ticked, each as the sit
   }, "each indicator as Charts keeps one added by hand");
   assert.deepEqual(chart, {
     saved: true, id: 8, name: "Trend", ticker: "AAA", timeframe: "daily", panes: ["price"], on_the_price: ["Heikin-Ashi", "SMA 200", "SMA 50", "rsi 14", "SMA 40W", "Alert stoch(14, 3)"],
-    engine_lines: ["stoch(14, 3)"], open_it: "Charts, the My Charts menu: it is listed under AAA", saved_charts: 2,
-  });
+    engine_lines: ["stoch(14, 3)"], open_it: `${base}/?chart=8#/`, listed: "Charts, the My Charts menu, under AAA", saved_charts: 2,
+  }, "its link opens it (lib/chartLinks), as the My Charts menu does");
 
   // A chart of that name is kept; replace overwrites it through Charts' own update, the name as it was.
   fresh();
@@ -3610,7 +3612,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([pairMade.name, pairMade.state.activeTicker, pairMade.state.panes.map((x: { id: number; label: string; ticker: string }) => [x.id, x.label, x.ticker])],
     ["Pair", "AAA/HELD", [[1, "AAA/HELD \u2014 Price", "AAA/HELD"], [2, "AAA/HELD \u2014 P/FFO FY2", "AAA/HELD"]]]);
   assert.deepEqual(pairMade.state.plottedSeries.map((x: Record<string, any>) => [x.ticker, x.metric, x.paneIndex, x.data]), [["AAA/HELD", "close", 1, []], ["AAA/HELD", "P/FFO FY2", 2, []]], "Charts fetches both legs when it is opened");
-  assert.deepEqual([pairChart.saved, pairChart.ticker, pairChart.panes, pairChart.open_it], [true, "AAA/HELD", ["price", "P/FFO FY2"], "Charts, the My Charts menu: it is listed under AAA/HELD"]);
+  assert.deepEqual([pairChart.saved, pairChart.ticker, pairChart.panes, pairChart.open_it, pairChart.listed], [true, "AAA/HELD", ["price", "P/FFO FY2"], `${base}/?chart=${pairChart.id}#/`, "Charts, the My Charts menu, under AAA/HELD"]);
   site.charts = site.charts.filter((c) => c.id !== pairChart.id);
   // Charts reads its pair target by the rule save_chart reads (moved out of the page as it stood).
   const dashSrc = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8");
@@ -3667,9 +3669,11 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([listedCharts.saved_charts, listedCharts.where], [2, "Charts, the My Charts menu"]);
   assert.deepEqual(listedCharts.charts[0], {
     id: 8, name: "Trend", ticker: "AAA", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["Heikin-Ashi EMA 5", "VWAP"] }, { plots: ["P/FFO FY2"] }], data_source: "factset", updated: "t",
+    open_it: `${base}/?chart=8#/`,
   });
   assert.deepEqual(listedCharts.charts[1], {
     id: 7, name: "Office watch", ticker: "BBB", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["EMA 21", "rsi", "Fibonacci"] }], data_source: "factset", updated: "2026-12-02T00:00:00.000Z",
+    open_it: `${base}/?chart=7#/`,
   });
   assert.deepEqual((await run("list_charts", { ticker: "bbb" })).data.charts.map((c: { id: number }) => c.id), [7]);
   assert.deepEqual((await run("list_charts", { search: "TREND" })).data.matching, 1);
@@ -3726,6 +3730,46 @@ test("the tools that change something: only with the box ticked, each as the sit
           : ohlcBars.length > 0
             ? (freqSources && eff ? freqSources.ohlc(eff) : ohlcBars)
             : regDef.worksOnCloseOnly`), "ChartPane's registry bars");
+  }
+
+  // scan_view_link: the view the Scanner's chart icon opens (viz/scan-charts scanChartSpec, the page's own), carried
+  // whole in a link (lib/chartLinks), each chart read once as the view reads it (scanner-actions.getIndicatorSeries).
+  {
+    const [{ scanChartSpec }, { scanViewFromSearch }] = await Promise.all([import("../client/src/stock-alerts/viz/scan-charts"), import("../client/src/lib/chartLinks")]);
+    const runsBefore = site.runs.length;
+    for (const [args, why] of [
+      [{ ticker: "AAA" }, /give `conditions` \(one timeframe\) or `groups` \(several\), one of the two/],
+      [{ ticker: "AAA", conditions: ["rsi(14) < 30"], groups: [{ timeframe: "daily", conditions: ["rsi(14) < 30"] }] }, /one of the two/],
+      [{ ticker: "AAA/AAA", conditions: ["rsi(14) < 30"] }, /AAA\/AAA is one name over itself/],
+      [{ ticker: "BASKET:b1/AAA", conditions: ["rsi(14) < 30"] }, /a basket leg isn't taken here/],
+      [{ ticker: "OFF", conditions: ["rsi(14) < 30"] }, /not in the alert price database: OFF/],
+      [{ ticker: "AAA/BAD", conditions: ["rsi(14) < 30"] }, /Daily: no price data for BAD/],
+      [{ ticker: "AAA", conditions: ["nope(1) > 0"], timeframe: "weekly" }, /Weekly: condition 1: unknown indicator nope/],
+      [{ ticker: "FLAT0", conditions: ["rsi(14) < 30"] }, /Daily: no price history for FLAT0/],
+      [{ ticker: "AAA", conditions: Array.from({ length: 30 }, (_, i) => `close > sma(${i + 1}) + ${"9".repeat(160)}`) }, /the view is too long for a link \([0-9]+ characters, at most 6000\)/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("scan_view_link", args)).error!, why);
+    saCalls.length = 0;
+    const flat = (await run("scan_view_link", { ticker: " aaa ", conditions: ["rsi(14) < 30"], timeframe: "weekly", label: " Dip " })).data;
+    const q = (o: Record<string, unknown>) => ({ timeframe: "1d", mixed: false, conditions: [], combinationLogic: "AND", groups: [], groupLogic: "AND", lookbackDays: 0, ...o }) as any;
+    const read = (link: string) => ({ ...scanViewFromSearch(new URL(link).search)!, createdAt: 0 });
+    assert.deepEqual(read(flat.open_it), scanChartSpec(q({ timeframe: "1wk", conditions: ["rsi(14) < 30"] }), { ticker: "AAA.X", matchDate: null }, { label: " Dip ", now: 0 }), "the page's own view, as Charts reads the link");
+    assert.ok(flat.open_it.startsWith(`${base}/?scanview=`) && flat.open_it.endsWith("#/"));
+    assert.deepEqual(saCalls.filter((c) => c.key === "scanner-actions.getIndicatorSeries").map((c) => c.arg), [{ ticker: "AAA.X", timeframe: 3, conditions: ["rsi(14) < 30"], maxBars: 300 }], "read as the view reads a chart");
+    const newest = new Date(Date.UTC(2025, 0, 1) + 299 * 86_400_000).toISOString().slice(0, 10);
+    assert.deepEqual(flat, { open_it: flat.open_it, name: "AAA.X", label: "Dip", charts: [{ timeframe: "weekly", tests: ["rsi(14) < 30"], newest_bar: newest }], saved: "nothing: the link carries the view" });
+    // A pair, with timeframe groups: one chart per timeframe, finest first, on the ratio's bars.
+    saCalls.length = 0;
+    const grouped = (await run("scan_view_link", { ticker: "AAA/BBB", groups: [{ timeframe: "daily", conditions: ["close > sma(50)"] }, { timeframe: "hourly", conditions: ["rsi(14) < 30", "close > sma(20)"], logic: "OR" }], group_logic: "OR", match_date: "2025-06-02", lookback_bars: 5 })).data;
+    const want = scanChartSpec(q({ mixed: true, groups: [{ timeframe: "1d", conditions: ["close > sma(50)"], logic: "AND" }, { timeframe: "1h", conditions: ["rsi(14) < 30", "close > sma(20)"], logic: "OR" }], groupLogic: "OR", lookbackDays: 5 }),
+      { ticker: "AAA.X", ticker2: "BBB", isRatio: true, matchDate: "2025-06-02" }, { now: 0 });
+    assert.deepEqual(read(grouped.open_it), want);
+    assert.deepEqual(saCalls.filter((c) => c.key === "scanner-actions.getIndicatorSeries").map((c) => [c.arg.ticker, c.arg.ticker2, c.arg.timeframe, c.arg.conditions]), [["AAA.X", "BBB", 1, ["rsi(14) < 30", "close > sma(20)"]], ["AAA.X", "BBB", 2, ["close > sma(50)"]]]);
+    assert.deepEqual([grouped.name, grouped.charts.map((c: { timeframe: string }) => c.timeframe), grouped.group_logic, grouped.matched_on], ["AAA.X/BBB", ["hourly", "daily"], "OR", "2025-06-02"]);
+    assert.equal(site.runs.length, runsBefore, "nothing saved");
+    // Charts opens it over its layout, as it opens the chart icon's hand-off; the icon builds its view the same way.
+    const dash = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8").replace(/\r\n/g, "\n");
+    assert.ok(dash.includes("useState<ScanChartSpec | null>(() => scanViewFromSearch(window.location.search) ?? peekScanChart());"));
+    assert.ok(fs.readFileSync("client/src/stock-alerts/viz/scan-chart/scan-chart-link.tsx", "utf8").includes("const spec = scanChartSpec(scan, row, { label: scan.label });"));
   }
 
   // rename_chart: Charts' rename box (ChartArea → Dashboard renameCustomChartMut): the trimmed name, posted to the
