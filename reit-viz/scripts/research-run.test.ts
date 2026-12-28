@@ -1863,10 +1863,7 @@ test("research_screen, ROC, TVA and HARSI: the names firing one configuration, c
   for (const c of ROC_BULL) assert.equal(SIGNAL_META[c].direction, "buy", c);
   for (const c of ROC_BEAR) assert.equal(SIGNAL_META[c].direction, "sell", c);
   assert.deepEqual([ROC_BULL.length, ROC_BEAR.length, ROC_BULL.includes("roc_thresh_up_rev"), ROC_BEAR.includes("roc_thresh_down_rev"), Object.keys(SIGNAL_META).filter((c) => !ROC_BULL.includes(c) && !ROC_BEAR.includes(c))], [6, 6, true, true, []]);
-  // Nothing left to warn of on the page's own bars; on the projected ones it keeps the week still forming (said below).
-  const rocCaution = (frequency: string) => SCREENS.find((p) => p.key === "roc")!.caution!({}, { frequency, period: "10y", firingFilter: "recent", firingBars: 5 });
-  assert.deepEqual(["daily", "weekly", "monthly"].map(rocCaution), [undefined, undefined, undefined], "nothing left to warn of");
-  assert.ok(["weekly_on_daily", "monthly_on_daily"].every((f) => /still forming/.test(rocCaution(f) ?? "")));
+  assert.equal(SCREENS.find((p) => p.key === "roc")!.caution, undefined, "nothing left to warn of");
   // The other two signal types, weekly bars and a longer hold: each is the page's own grid of one, name by name.
   const [rEng, rSw] = await Promise.all([import("@/lib/rocEngine"), import("@/lib/rocSweep")]);
   for (const [ask, settings] of [[{ firingBars: 30 }, { signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }], [{ firingBars: 10 }, { signal: "slope_curvature", roc_period: 20, slope_lookback: 3 }],
@@ -5699,15 +5696,15 @@ test("RSI Regime on a metric, on projected bars, on pairs and on the names as on
 // ── ROC widened (the plan's B5): a metric as the input, the projected bars, pairs and the names as one basket ──
 import { downsampleWeeklyLocal as ROC_WEEKS } from "@/lib/rocEngine";
 import { mapWeeklyToDaily as ROC_CARRY, rocWarmup as rocWarmupOf } from "@/lib/rocSweep";
-import { ROC_FORMING, ROC_FORMING_NIGHTLY } from "../server/mcp/researchScreen";
-import { PAIRS_ALL_DAYS } from "../server/mcp/researchInput";
+import { pairInRange as ROC_PAIR_RANGE } from "@/lib/rocEngine";
+import { weeklyDownsamplePrices as SHARED_WEEKS } from "@/lib/weeklyDownsample";
 
 test("ROC on a metric, on projected bars, on pairs and on the names as one basket: the rate of change of that series, each signal counted again", async () => {
   const e = EVALUATE.find((x) => x.key === "roc")!, sc = SCREENS.find((x) => x.key === "roc")!, op = OPT.find((x) => x.key === "roc")!;
   const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
   const priceOf = (t: string) => series[t].slice(from), metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from);
-  // A pair is read on every day both legs have: the page's date range isn't applied to one.
-  const ratioOf = (a: string, b: string) => series[a].map((v, i) => v / series[b][i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  // A pair is read inside the date range, as a name is.
+  const ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
   const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
   const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
   const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1", names: Subject = { kind: "names" };
@@ -5729,12 +5726,14 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
   // A signal needs the period and half a year of bars before it; on the projected bars the period is in weeks.
   const daily = (n: number) => n + 126, carried = (n: number) => Math.max(n * 5, 21) + 126;
   assert.deepEqual([rocWarmupOf(14, "daily", "daily"), rocWarmupOf(14, "weekly_on_daily", "daily"), rocWarmupOf(3, "weekly_on_daily", "daily"), rocWarmupOf(14, "monthly_on_daily", "daily")], [daily(14), carried(14), carried(3), 14 * 21 + 126]);
-  // Projected bars, as the page reads them: the ROC on each week's last close, the week still forming among them,
-  // carried onto the days from each week's last bar on.
+  // Projected bars: the ROC on each finished week's last close, carried onto the days from each week's last bar on.
+  // A week counts once no weekday is left in it.
   const weekOf = (d: string) => Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7);
   const projectedRoc = (xs: number[], ds: string[], n: number) => {
     const ends: number[] = [];
     for (let i = 0; i < ds.length; i++) if (i === ds.length - 1 || weekOf(ds[i + 1]) !== weekOf(ds[i])) ends.push(i);
+    const newest = ds.at(-1)!, today = new Date().toISOString().slice(0, 10);
+    if (weekOf(today) === weekOf(newest) && new Date(`${newest}T00:00:00Z`).getUTCDay() !== 5) ends.pop();
     const wk = rocOf(ends.map((i) => xs[i]), n), out: (number | null)[] = xs.map(() => null);
     let k = -1;
     for (let a = 0; a < xs.length; a++) { while (k + 1 < ends.length && ends[k + 1] <= a) k++; if (k >= 0) out[a] = wk[k]; }
@@ -5761,12 +5760,12 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
     }
     // Not the price's own signals.
     assert.notDeepEqual((await evalRun(names, ask, settings)).row("AAA").record.map((x: any) => x.date), m.row("AAA").record.map((x: any) => x.date));
-    // Pairs: the ROC of the ratio and the ratio's own return, on every day both legs have.
+    // Pairs: the ROC of the ratio and the ratio's own return, inside the date range.
     const p = await evalRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), ask, settings);
     for (const label of ["AAA/BBB", "T1/SOLO"]) {
       const [a, b] = label.split("/"), x = ratioOf(a, b);
-      assert.deepEqual([p.row(label).bars, p.row(label).from], [axis.length, axis[0]], "the whole history, whatever the date range");
-      holdRecord(p.row(label), recountRecord(x, axis, firedOn(rocOf(x, n), p.s, bull, daily(n)), p.c.side, p.c.targetPct, p.c.minHold), `roc on a pair ${what} ${label}`);
+      assert.deepEqual([p.row(label).bars, p.row(label).from], [x.length, dates[0]], "the date range's bars");
+      holdRecord(p.row(label), recountRecord(x, dates, firedOn(rocOf(x, n), p.s, bull, daily(n)), p.c.side, p.c.targetPct, p.c.minHold), `roc on a pair ${what} ${label}`);
       counted += p.row(label).signals;
     }
     assert.equal(p.row("AAA/NEW").none, true, "a leg with under a year of days");
@@ -5793,10 +5792,14 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
     counted += mw.row("AAA").signals + bw.row(basketRow).signals;
   }
   assert.ok(counted >= 300, `${counted} signals counted again`);
-  // A pair's bars don't move with the date range (a name's do): the page's pair branch takes none.
-  const oneY = await evalRun(pairsOf("AAA/BBB"), { period: "1y" }, {}), nameY = await evalRun(names, { period: "1y" }, {});
-  assert.deepEqual([oneY.row("AAA/BBB").bars, nameY.row("AAA").bars < 270], [axis.length, true]);
-  assert.match(PAIRS_ALL_DAYS, /every day both legs have: its date range isn't applied to pairs/);
+  // A pair's bars move with the date range as a name's do (the page read every day both legs have until 2026-12-28);
+  // "all" keeps every day, and a range with under a year of days has no record.
+  const oneY = await evalRun(pairsOf("AAA/BBB"), { period: "3y" }, {}), nameY = await evalRun(names, { period: "3y" }, {});
+  assert.deepEqual([oneY.row("AAA/BBB").bars, oneY.row("AAA/BBB").from, nameY.row("AAA").bars < 800], [nameY.row("AAA").bars, nameY.row("AAA").from, true]);
+  assert.deepEqual([(await evalRun(pairsOf("AAA/BBB"), { period: "all" }, {})).row("AAA/BBB").bars, (await evalRun(pairsOf("AAA/BBB"), { period: { days: 200 } }, {})).row("AAA/BBB").none], [axis.length, true]);
+  const cut = ROC_PAIR_RANGE([3, 5, 9, 12], [1, 2, 3, 4], axis, { start: axis[5], end: axis[9] });
+  assert.deepEqual([cut, ROC_PAIR_RANGE([3, 5], [1, 2], axis, null).closes, ROC_PAIR_RANGE([3, 5], [1, 2], axis, { start: null, end: null }).globalIndexMap],
+    [{ closes: [2, 3], priceDates: [axis[5], axis[9]], globalIndexMap: [5, 9] }, [1, 2], [3, 5]]);
   // A name that doesn't carry the metric has no record; the price by any of its names is the price.
   assert.equal((await evalRun(names, {}, { metric: "No Such Metric" })).row("AAA").none, true);
   const datesOf = async (metric?: string) => (await evalRun(names, {}, metric ? { metric } : {})).row("AAA").record.map((x: any) => x.date);
@@ -5829,10 +5832,10 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
     screened += heldHits(onMetric.hits, five.map((x) => ({ subject: x.ticker, last: lastOf(rocOf(metricOf(x.ticker), n), cfg, daily(n)), ds: dates })), within, `roc screen on a metric ${what}`);
     assert.deepEqual([onMetric.spec.metric, onMetric.spec.settings.inputSelection, onMetric.spec.settings.mode], ["P/FFO LTM", { kind: "workbook", metric: "P/FFO LTM" }, "basket"]);
     assert.ok(onMetric.hits.every((h) => h.key.startsWith("P/FFO LTM|") && h.detail.startsWith("on P/FFO LTM · ")), onMetric.hits[0]?.detail);
-    // Pairs, on every day both legs have.
+    // Pairs.
     const labels = ["AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA", "AAA/NEW"];
     const onPairs = await hitsOf(pairsOf(...labels), { firingBars: within }, settings);
-    screened += heldHits(onPairs.hits, labels.filter((l) => l !== "AAA/NEW").map((l) => { const [a, b] = l.split("/"); return { subject: l, last: lastOf(rocOf(ratioOf(a, b), n), cfg, daily(n)), ds: axis }; }), within, `roc screen on pairs ${what}`);
+    screened += heldHits(onPairs.hits, labels.filter((l) => l !== "AAA/NEW").map((l) => { const [a, b] = l.split("/"); return { subject: l, last: lastOf(rocOf(ratioOf(a, b), n), cfg, daily(n)), ds: dates }; }), within, `roc screen on pairs ${what}`);
     assert.deepEqual([onPairs.spec.settings.mode, onPairs.spec.combinedBasket, onPairs.spec.tickersToRun[0]], ["pairCombo", null, { ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }]);
     // A basket.
     const onBasket = await hitsOf(basketOf(...BASKET), { firingBars: within }, settings);
@@ -5869,7 +5872,7 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
     assert.deepEqual([onMetric.spec.metric, onMetric.spec.settings.mode], ["P/FFO LTM", "basket"]);
     holdSweep(onMetric.rows[0], signal, (n) => rocOf(metricOf("AAA"), n), daily, `roc ${signal} on a metric`);
     const onPairs = await optRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), "daily", { signal });
-    assert.deepEqual([onPairs.spec.settings.mode, "combinedBasket" in onPairs.spec, onPairs.rows.map((r) => [r.ticker, !!r.none, r.bars ?? null])], ["pairCombo", false, [["AAA/BBB", false, axis.length], ["T1/SOLO", false, axis.length], ["AAA/NEW", true, null]]]);
+    assert.deepEqual([onPairs.spec.settings.mode, "combinedBasket" in onPairs.spec, onPairs.rows.map((r) => [r.ticker, !!r.none, r.bars ?? null])], ["pairCombo", false, [["AAA/BBB", false, dates.length], ["T1/SOLO", false, dates.length], ["AAA/NEW", true, null]]]);
     holdSweep(onPairs.rows[0], signal, (n) => rocOf(ratioOf("AAA", "BBB"), n), daily, `roc ${signal} on a pair`);
     holdSweep(onPairs.rows[1], signal, (n) => rocOf(ratioOf("T1", "SOLO"), n), daily, `roc ${signal} on another pair`);
     const onBasket = await optRun(basketOf(...BASKET), "daily", { signal });
@@ -5897,32 +5900,52 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
   assert.deepEqual([none.none, none.why], [true, 'no "No Such Metric" on this name, or under a year of it']);
   const young = (await optRun(names, "daily", {}, [{ ticker: "NEW", name: "NEW" }])).rows[0];
   assert.deepEqual([young.none, "why" in young], [true, false]);
+  // A pair inside another date range, in Optimize and in the Screen: three years' bars as a name has them, and a
+  // range with under a year of days is skipped.
+  const pairSpec = JSON.parse(JSON.stringify(op.spec({ frequency: "daily", period: "3y", target_return_pct: 5 }, op.settings.parse({}) as never, pairsOf("AAA/BBB"))));
+  const three = createDateRangeFromPreset("3y").start as string, from3 = axis.findIndex((d) => d >= three);
+  const pair3 = (await run2({ ...pairSpec, list: subjectMetas(pairsOf("AAA/BBB")), datePreset: "3y", top: 50 })).rows[0];
+  assert.deepEqual([pair3.bars, pair3.from], [axis.length - from3, axis[from3]]);
+  holdSweep(pair3, "zero_cross", (n) => rocOf(series.AAA.slice(from3).map((v, i) => v / series.BBB.slice(from3)[i]), n), daily, "roc on a pair over three years");
+  assert.equal((await run2({ ...pairSpec, list: subjectMetas(pairsOf("AAA/BBB")), datePreset: { days: 200 }, top: 5 })).rows[0].none, true);
+  const tenYearHits = await hitsOf(pairsOf("AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA"), { firingBars: 2000 }, {});
+  assert.equal(tenYearHits.hits.length, 4, "each pair crossed within the ten years");
+  const shortSpec = { ...tenYearHits.spec, datePreset: undefined, settings: { ...tenYearHits.spec.settings, dateRange: { start: axis[axis.length - 200], end: axis.at(-1) } } };
+  assert.deepEqual(await ADAPTERS[sc.kind](shortSpec), [], "under a year of days: no pair is read");
+  // A range that ends 300 bars back: the last cross is the last one inside it, counted from its own last bar.
+  const to3 = axis.length - 300, threeSpec = { ...tenYearHits.spec, datePreset: undefined, settings: { ...tenYearHits.spec.settings, dateRange: { start: axis[from3], end: axis[to3 - 1] } } };
+  const cfg0 = sc.settings.parse({}) as Cfg, cutOf = (t: string) => series[t].slice(from3, to3);
+  const inside = await ADAPTERS[sc.kind](threeSpec);
+  heldHits(inside, ["AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA"].map((l) => { const [a, b] = l.split("/"); return { subject: l, last: lastOf(rocOf(cutOf(a).map((v, i) => v / cutOf(b)[i]), cfg0.roc_period), cfg0, daily(cfg0.roc_period)), ds: axis.slice(from3, to3) }; }), 2000, "roc screen on pairs inside a range");
+  assert.ok(inside.length === 4 && inside.every((h: any) => h.date <= axis[to3 - 1]), "no cross from after the range");
 
-  // ── The week still forming, on the projected bars: the page keeps it (its weekly and monthly bars leave it out).
-  // Three weeks of bars and a Wednesday: the Wednesday reads its own week against the week before.
+  // ── The week still forming, on the projected bars: left out, as the page's weekly and monthly bars leave it out
+  // (the page kept it until 2026-12-28). Three weeks of bars ending on a Wednesday, read that Wednesday.
   const ds = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09", "2026-01-12", "2026-01-13", "2026-01-14", "2026-01-15", "2026-01-16", "2026-01-19", "2026-01-20", "2026-01-21"];
   const px = [100, 101, 102, 103, 104, 103, 102, 101, 100, 99, 98, 99, 110];
-  const wk = ROC_WEEKS(px, ds, undefined), onDays = ROC_CARRY(1, wk.prices, wk.weekIndex, px.length);
-  assert.deepEqual([wk.prices, wk.weekIndex], [[104, 99, 110], [4, 9, 12]], "the last week is the one still forming, at its newest bar");
-  near(onDays[12], (110 / 99 - 1) * 100, "the newest bar reads the forming week");
-  near(onDays[11], (99 / 104 - 1) * 100, "the bar before it, the last finished week");
-  // A day later the same cross sits a bar on; closed back under, it is gone.
-  const next = ROC_WEEKS([...px, 111], [...ds, "2026-01-22"], undefined), onNext = ROC_CARRY(1, next.prices, next.weekIndex, px.length + 1);
-  assert.ok(onDays[11] < 0 && onDays[12] > 0 && onNext[12] < 0 && onNext[13] > 0, "the cross moves a bar forward each day");
-  const back = ROC_WEEKS([...px, 97], [...ds, "2026-01-22"], undefined), onBack = ROC_CARRY(1, back.prices, back.weekIndex, px.length + 1);
-  assert.ok(onBack[12] < 0 && onBack[13] < 0, "and is gone if the week closes back");
-  assert.match(ROC_FORMING, /reads the week \(month\) still forming as if it had closed: a cross made mid-week shows on the newest bar, moves a bar forward each day until the week ends, and is gone if the week closes back/);
-  assert.match(ROC_FORMING_NIGHTLY, /can post the same cross again each night of that week/);
-  // The nightly screen's key carries the cross's bar, so a cross that moves is a new hit each night.
-  assert.ok(fs.readFileSync("server/alerts/adapters.ts", "utf8").includes("key: `${metric ? `${metric}|` : \"\"}${subject}|${spec.screen.label}|${info.lastDate}`,"));
+  const wk = ROC_WEEKS(px, ds, undefined, { today: "2026-01-21" }), onDays = ROC_CARRY(1, wk.prices, wk.weekIndex, px.length);
+  assert.deepEqual([wk.prices, wk.weekIndex], [[104, 99], [4, 9]], "two finished weeks");
+  for (const bar of [10, 11, 12]) near(onDays[bar], (99 / 104 - 1) * 100, `bar ${bar} of the forming week reads the last finished one`);
+  // No cross on the forming week's bars, whatever its price does; the week counts once it is over.
+  const next = ROC_WEEKS([...px, 111], [...ds, "2026-01-22"], undefined, { today: "2026-01-22" });
+  assert.deepEqual(next.weekIndex, [4, 9]);
+  const done = ROC_WEEKS([...px, 111, 112], [...ds, "2026-01-22", "2026-01-23"], undefined, { today: "2026-01-23" }), onDone = ROC_CARRY(1, done.prices, done.weekIndex, px.length + 2);
+  assert.deepEqual([done.prices, done.weekIndex], [[104, 99, 112], [4, 9, 14]], "its last session's bar finishes it");
+  near(onDone[13], (99 / 104 - 1) * 100, "the day before the week's last");
+  near(onDone[14], (112 / 99 - 1) * 100, "the week's last bar reads the week");
+  assert.deepEqual(ROC_WEEKS(px, ds, undefined, { today: "2026-02-02" }).weekIndex, [4, 9, 12], "a week long past is finished");
+  // It is the shared resampler, the one period rule's, in weeks and in months; null keeps the forming one.
+  assert.deepEqual(ROC_WEEKS(px, ds, undefined, null), { prices: [104, 99, 110], weekIndex: [4, 9, 12] });
+  for (const mode of [undefined, "monthly"]) assert.deepEqual(ROC_WEEKS(priceOf("AAA"), dates, mode), SHARED_WEEKS(priceOf("AAA"), dates, mode), String(mode));
+  const engSrc = fs.readFileSync("client/src/lib/rocEngine.ts", "utf8"), evalSrc = fs.readFileSync("client/src/lib/rocEvaluate.ts", "utf8");
+  assert.ok(engSrc.includes("  return weeklyDownsamplePrices(prices, dates, mode, finish);\n}") && !/getUTCDay\(\) \|\| 7\)\);\n    const jan1[\s\S]*weekPrices\.push/.test(engSrc), "no second copy of the grouping");
+  // Every pair branch cuts the ratio by the date range: the two in the engine, and Evaluate's.
+  assert.equal(engSrc.split("const inRange = pairInRange(validIdxs, validIdxs.map((j) => idxMap.get(j)!), dates, dateRange);").length - 1, 2);
+  assert.ok(evalSrc.includes("const inRange = pairInRange(ratio.indices, ratio.prices, dates, dateRange);") && !evalSrc.includes("closes = ratio.prices;"));
 
   // The bars each entry offers are the page's Frequency buttons for a list of names, less the hourly ones.
   const page = fs.readFileSync("client/src/pages/ROCOptimizer.tsx", "utf8");
   assert.ok(page.includes('mode === "pair" || mode === "pairCombo" ? ["daily"]') && page.includes(': (mode === "basket" && basketMode === "combined") || inputMetricOf(inputSelection) ? undefined')
     && page.includes(': ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]);'));
   assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
-  // A pair's branch takes no date range in any of the three runs (lib/rocEngine twice, lib/rocEvaluate).
-  const eng = fs.readFileSync("client/src/lib/rocEngine.ts", "utf8"), evalMod = fs.readFileSync("client/src/lib/rocEvaluate.ts", "utf8");
-  assert.equal(eng.split("const ratio = await getYahooPairsRatio(legA, legB, dates);").length - 1, 2);
-  assert.ok(evalMod.includes("const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, dates);"));
 });

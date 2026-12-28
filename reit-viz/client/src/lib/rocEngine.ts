@@ -4,7 +4,7 @@
 // the same code. The screen's firing comes from the grid-of-one sweep's dated
 // bull/bear entries (firingFromDates).
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
-import { finishRuleForDates, formingCount } from "@shared/formingPeriod";
+import { finishRuleForDates, formingCount, type FinishRule } from "@shared/formingPeriod";
 import { getBasketOhlc } from "@/lib/basketOhlc";
 import { type GridCombo, type CategoryResult, type RocSweepPayload, type RocSweepResult } from "@/lib/rocSweep";
 import { SIGNAL_META } from "@/lib/rocSignalDetect";
@@ -13,7 +13,7 @@ import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries"
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
-import { downsampleWeekly } from "@/lib/weeklyDownsample";
+import { downsampleWeekly, weeklyDownsamplePrices } from "@/lib/weeklyDownsample";
 import { benchmarkOnBars } from "@/lib/peerBenchmark";
 import { isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
 import { HOURLY_BARS_PER_DAY, isHourlyFrequency, loadHourlyOhlc } from "@/lib/hourlyBars";
@@ -68,39 +68,24 @@ export function firingFromDates(dated: { date: string; direction: "up" | "down" 
   return { barsAgo, lastDate: last?.date ?? null, signals: sorted.slice(-MAX_HANDOFF_SIGNALS) };
 }
 
-export function downsampleWeeklyLocal(prices: number[], dates: string[], mode?: string): { prices: number[]; weekIndex: number[] } {
-  const weekPrices: number[] = [];
-  const weekIndex: number[] = [];
-  let lastWeek = "";
-  let lastPrice = NaN;
-  let lastIdx = -1;
-  const getWeek = (d: string): string => {
-    if (mode === "monthly") return (d || "").slice(0, 7);
-    const dt = new Date(d + "T00:00:00Z");
-    if (isNaN(dt.getTime())) return d;
-    const thu = new Date(Date.UTC(dt.getUTCFullYear(), dt.getUTCMonth(), dt.getUTCDate()));
-    thu.setUTCDate(thu.getUTCDate() + 4 - (thu.getUTCDay() || 7));
-    const jan1 = new Date(Date.UTC(thu.getUTCFullYear(), 0, 1));
-    const wn = Math.ceil(((thu.getTime() - jan1.getTime()) / 864e5 + 1) / 7);
-    return `${thu.getUTCFullYear()}-W${String(wn).padStart(2, "0")}`;
-  };
-  for (let i = 0; i < prices.length; i++) {
-    const w = getWeek(dates[i]);
-    if (w !== lastWeek) {
-      if (lastIdx >= 0) {
-        weekPrices.push(lastPrice);
-        weekIndex.push(lastIdx);
-      }
-      lastWeek = w;
-    }
-    lastPrice = prices[i];
-    lastIdx = i;
-  }
-  if (lastIdx >= 0) {
-    weekPrices.push(lastPrice);
-    weekIndex.push(lastIdx);
-  }
-  return { prices: weekPrices, weekIndex: weekIndex };
+/** The projected bars' weeks (months): each one's last close and the daily bar it ends on, finished periods only.
+ *  This was the page's own copy, which grouped as the one period rule does (held to it on 800 series, 2026-12-28)
+ *  but kept the week still forming: a cross made mid-week then sat on the newest bar, moved a bar forward each day
+ *  and could vanish, and a nightly screen saved on these bars posted it again each night. It is the shared
+ *  resampler now (lib/weeklyDownsample weeklyDownsamplePrices), as RSI Regime's projected bars are. `finish`: the
+ *  rule's own (a test's fixed today; null keeps the forming one). */
+export function downsampleWeeklyLocal(prices: number[], dates: string[], mode?: string, finish?: FinishRule | null): { prices: number[]; weekIndex: number[] } {
+  return weeklyDownsamplePrices(prices, dates, mode, finish);
+}
+
+/** A pair's ratio inside the page's date range: its days cut by the rule a name's bars are cut by
+ *  (lib/optimizerInputSeries filterByDateRange; no range, or "All", keeps every day). The page read a pair on
+ *  every day both legs have, whatever range was picked, until 2026-12-28. `idxs`: each day's place on the date axis. */
+export function pairInRange(idxs: number[], prices: number[], dates: string[], dateRange: any): { closes: number[]; priceDates: string[]; globalIndexMap: number[] } {
+  const days = idxs.map((j) => dates[j] ?? "");
+  const kept = filterByDateRange({ dates: days, closes: prices }, dateRange ?? null);
+  const at = new Map(days.map((d, k) => [d, idxs[k]] as const));
+  return { closes: kept.closes, priceDates: kept.dates, globalIndexMap: kept.dates.map((d) => at.get(d) ?? -1) };
 }
 
 export async function fetchTickerPriceData(
@@ -201,9 +186,11 @@ export async function loadRocWork(
           if (validIdxs.length < 252) {
             return null;
           }
-          closes = validIdxs.map((j) => idxMap.get(j)!);
-          priceDates = validIdxs.map((j) => dates[j]);
-          globalIndexMap = validIdxs;
+          // Too few days left in the range is caught below, as for a name.
+          const inRange = pairInRange(validIdxs, validIdxs.map((j) => idxMap.get(j)!), dates, dateRange);
+          closes = inRange.closes;
+          priceDates = inRange.priceDates;
+          globalIndexMap = inRange.globalIndexMap;
         } else {
           const priceData = combinedBasket
             ? await getBasketOhlc(combinedBasket, dateRange)
@@ -358,9 +345,11 @@ export async function runRocItem(
       const validIdxs: number[] = [];
       for (let j = 0; j < dates.length; j++) if (idxMap.has(j)) validIdxs.push(j);
       if (validIdxs.length < 252) return null;
-      closes = validIdxs.map((j) => idxMap.get(j)!);
-      priceDates = validIdxs.map((j) => dates[j]);
-      globalIndexMap = validIdxs;
+      // Too few days left in the range is caught below, as for a name.
+      const inRange = pairInRange(validIdxs, validIdxs.map((j) => idxMap.get(j)!), dates, dateRange);
+      closes = inRange.closes;
+      priceDates = inRange.priceDates;
+      globalIndexMap = inRange.globalIndexMap;
       highs = closes.slice();
       lows = closes.slice();
     } else {

@@ -306,12 +306,11 @@ site's own index of the names, equal weights at its start). A saved screen reope
 RSI Regime's four tools take all four too (a metric, the projected bars, pairs, a basket): what the optimizer
 pages share is `server/mcp/researchInput.ts` (the `metric` setting, the five bars, the pages' rule for pairs and
 a combined basket), so the next page is its entries and its tests.
-ROC's four tools take all four as well (2026-12-28). Two things the ROC page does its own way are said with an
-answer, not changed: it reads a pair on every day both legs have, whatever its date range says (so the tools
-take no `period` with pairs there, and the answer says there is none: a subject's `noPeriod`), and on its
-projected bars it keeps the week or month still forming, so a cross made mid-week sits on the newest bar and
-moves a bar forward each day until the week ends (a Screen's `caution` and Evaluate's `bars_note` say so; a
-nightly screen saved on those bars can post the same cross again each night of that week).
+ROC's four tools take all four as well (2026-12-28). Two things the ROC page did its own way were found on
+the way and changed on the page the same day: a pair now follows the date range (it was read on every day both
+legs have), and the projected bars read finished weeks and months (the page kept the one still forming, so a
+cross made mid-week moved a bar forward each day and a nightly screen posted it again each night). The rule
+that refused a `period` with pairs (a subject's `noPeriod`) stays for a page found doing the same.
 
 Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
 of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):

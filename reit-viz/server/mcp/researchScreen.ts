@@ -155,9 +155,7 @@ export interface ScreenPage {
   /** What the page does that a screen here doesn't. */
   notOffered: string;
   /** What to know before reading this configuration's answer: said with it, or nothing. */
-  caution?(s: Row, c: ScreenAsk): string | undefined;
-  /** What to know of the bars asked for, where the page reads them its own way: said by Evaluate too. */
-  barsNote?(c: { frequency: string }): string | undefined;
+  caution?(s: Row): string | undefined;
 }
 
 /** The Oscillators page's screen of what was asked, named as its sweep names the configuration. */
@@ -274,9 +272,6 @@ const levelsLookback = (c: ScreenAsk) => (c.firingFilter === "today" ? 1 : c.fir
 /** The Valuation Screener's Attribution tab: the preset asked for (its condition and name, as picking it on the tab sets them). */
 const attrPresetOf = (s: Row) => ATTR_PRESETS.find((p) => p.key === s.preset)!;
 /** A metric a workbook name carries, or a refusal that says where the names are listed. */
-/** ROC on its projected bars: what the page reads at the newest bar, and what that does to a nightly screen. */
-export const ROC_FORMING = "on these bars the page reads the week (month) still forming as if it had closed: a cross made mid-week shows on the newest bar, moves a bar forward each day until the week ends, and is gone if the week closes back";
-export const ROC_FORMING_NIGHTLY = "a nightly screen saved on them can post the same cross again each night of that week";
 
 const workbookMetric = async (k: Kit, page: string, setting: string, metric: string): Promise<void> => {
   const names = await k.workbook(k.api);
@@ -500,12 +495,7 @@ export const SCREENS: ScreenPage[] = [
     classified: false,
     // The page's Frequency buttons for a list of names: its three, and the ROC on weeks or months carried onto the days.
     frequencies: WITH_PROJECTED,
-    // A pair is read on every day both legs have (lib/rocEngine loadRocWork's pair branch takes no date range).
-    subjects: optimizerSubjects({ pairsAllDays: true }),
-    // The page's projected bars keep the week (month) still forming (lib/rocEngine downsampleWeeklyLocal), unlike
-    // its weekly and monthly bars: said, not changed.
-    barsNote: (c) => (c.frequency.endsWith("_on_daily") ? ROC_FORMING : undefined),
-    caution: (_s, c) => (c.frequency.endsWith("_on_daily") ? `${ROC_FORMING}; ${ROC_FORMING_NIGHTLY}` : undefined),
+    subjects: optimizerSubjects(),
     // A metric has to be one the workbook carries.
     prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "roc", "metric", metricOf(s)!); return {}; },
     refuse: (s) => (s.signal === "fast_slow_cross" && s.roc_period >= s.slow_period ? "roc_period has to be under slow_period" : undefined),
@@ -1654,7 +1644,7 @@ function screenKit(k: Kit) {
       page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, ...(p.noPeriod ? {} : { period: c.period }), ...subjectPeriod(p.subjects, subject), ...p.asked(s),
       ...(p.noFired ? {} : { fired, ...(fired === "recent" ? { within_bars: c.firingBars } : {}) }),
     };
-    const caution = p.caution?.(s, c);
+    const caution = p.caution?.(s);
     return { asked, configuration: p.label(s, c, subjectCount(subject, names)), ...subjectNote(subject), ...(caution ? { caution } : {}) };
   };
 
