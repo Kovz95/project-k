@@ -4057,9 +4057,9 @@ export function siteWriteTools(k: Kit): void {
   tool("save_chart", {
     title: "Save a chart",
     description: [
-      "Build a chart and save it to Charts' My Charts menu, under its ticker, laid out as the page lays one out; nothing open changes. `ticker` is one name, or a pair as A/B (A ÷ B); search_symbols has the spellings. `timeframe` is the bar size.",
-      "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them (sma(200), rsi(14), bbands(20, 2); list_indicators has them all), with _weekly or _monthly at the end for those bars. Each is Charts' own indicator where the two agree, else the engine's line (`engine_lines`); one the engine can't compute here is refused, and nothing is saved.",
-      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes`: a pane for each stored series of a workbook name (list_metrics), under the price; on a pair A's ÷ B's (A − B for a rate or a yield), so both need it. `compare` adds names as Charts' + Add stock does: `below`, in a price pane of its own (`copy_indicators` copies the price's), or `overlay` on the price, which then reads as Compare %. A chart of that name is kept unless `replace: true`: only when the person asked to replace it.",
+      "Build a chart and save it to Charts' My Charts menu, under its ticker, laid out as the page lays one out; nothing open changes. `ticker` is one name, or a pair as A/B (A ÷ B). `timeframe` is the bar size.",
+      "`indicators` are alert-engine calls drawn on the price, as indicator_readings takes them (sma(200), rsi(14); list_indicators has them), with _weekly or _monthly at the end for those bars. Each is Charts' own indicator where the two agree, else the engine's line (`engine_lines`); one the engine can't compute here is refused, and nothing is saved.",
+      "Switches: `heikin_ashi` (true, or { smooth, period }), `vwap`, `fibonacci`, `trendlines`. `panes`: a pane for each stored series of a workbook name (list_metrics), under the price; on a pair A's ÷ B's (A − B for a rate or a yield), so both need it. `pane_indicators` ({ pane, indicators }) draws calls on one, each checked on its line (no highs, lows or volume). `compare` adds names as Charts' + Add stock does: `below`, in a price pane of its own (`copy_indicators` copies the price's), or `overlay` on the price, which then reads as Compare %. A chart of that name is kept unless `replace: true`: only when the person asked to replace it.",
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), ticker: z.string().min(1).max(40),
@@ -4069,13 +4069,15 @@ export function siteWriteTools(k: Kit): void {
       vwap: z.boolean().default(false), fibonacci: z.boolean().default(false), trendlines: z.boolean().default(false),
       panes: z.array(z.string().min(1).max(80)).max(6).default([]), volume: z.boolean().default(SAVED_CHART_DEFAULTS.showVolume), log_scale: z.boolean().default(SAVED_CHART_DEFAULTS.log),
       compare: z.array(z.object({ ticker: z.string().min(1).max(40), mode: z.enum(["below", "overlay"]).default("below"), copy_indicators: z.boolean().default(false) }).strict()).max(4).default([]),
+      pane_indicators: z.array(z.object({ pane: z.string().min(1).max(80), indicators: z.array(z.string().min(1).max(200)).min(1).max(8) }).strict()).max(6).default([]),
       replace: z.boolean().default(false),
     },
     annotations: { ...CHANGES, title: "Save a chart" },
   }, (async (a: {
     name: string; ticker: string; timeframe: SavedChartSpec["frequency"]; chart_type: SavedChartSpec["chartType"]; indicators: string[];
     heikin_ashi: boolean | { smooth: (typeof SAVED_CHART_HA_SMOOTH)[number]; period: number }; vwap: boolean; fibonacci: boolean; trendlines: boolean;
-    panes: string[]; volume: boolean; log_scale: boolean; compare: { ticker: string; mode: "below" | "overlay"; copy_indicators: boolean }[]; replace: boolean;
+    panes: string[]; volume: boolean; log_scale: boolean; compare: { ticker: string; mode: "below" | "overlay"; copy_indicators: boolean }[];
+    pane_indicators: { pane: string; indicators: string[] }[]; replace: boolean;
   }, ctx: Ctx) => {
     const name = a.name.trim();
     if (!name) throw new Error("the chart needs a name");
@@ -4122,6 +4124,38 @@ export function siteWriteTools(k: Kit): void {
       catch (e) { throw new Error(`the engine can't compute "${expression}" on ${t}: ${(e as Error).message}`); }
     }
 
+    // Indicators on a metric pane, as Charts' hand-off puts a research run's on the metric it ran on. The pane is a line,
+    // one value a bar and no highs, lows, opens or volume, so each is checked on that line as the Alert indicator
+    // computes one there: the engine refuses what reads what the line hasn't, rather than making it up.
+    const paneAsks: NonNullable<SavedChartSpec["paneIndicators"]> = [];
+    if (a.pane_indicators.length) {
+      if (pair) throw new Error("`pane_indicators` are for one name's chart: Charts' hand-off puts none on a pair's panes");
+      const line = async (m: string): Promise<Bars> => {
+        const s2 = (await k.trailing(api, m, 17 * 252))[t];
+        const pts = (s2?.dates ?? []).map((day, i) => ({ day, v: s2!.values[i] })).filter((x) => Number.isFinite(x.v));
+        if (!pts.length) throw new Error(`${t} has no ${m} values to draw an indicator on`);
+        const vs = pts.map((x) => x.v);
+        return { dates: pts.map((x) => x.day), open: vs, high: vs, low: vs, close: vs };
+      };
+      for (const pi of a.pane_indicators) {
+        const m = pi.pane.trim();
+        if (m === PRICE_METRIC) throw new Error("the price pane's indicators are `indicators`: `pane_indicators` are for the metric panes in `panes`");
+        if (!extra.includes(m)) throw new Error(`\`pane_indicators\`: the chart has no pane of "${m}": name it in \`panes\` too`);
+        if (paneAsks.some((x) => x.metric === m)) throw new Error(`"${m}" is in \`pane_indicators\` twice: give its indicators together`);
+        const exprs = [...new Set(pi.indicators.map((e) => e.trim()).filter(Boolean))];
+        if (!d.series) throw new Error("the indicator engine isn't running on the server, so the indicators can't be checked: nothing was saved");
+        const bars = await line(m);
+        for (const expression of exprs) {
+          if (/[<>]|[=!]=/.test(expression.replace(/'[^']*'|"[^"]*"/g, ""))) throw new Error(`"${expression}" is a test, not an indicator: give the call alone (sma(200), not close > sma(200))`);
+          const { call, bars: on } = onBars(expression);
+          if (on && BAR_ORDER.indexOf(on) <= BAR_ORDER.indexOf(a.timeframe)) throw new Error(`"${expression}": ${on} bars aren't coarser than the chart's ${a.timeframe} bars, so drop the _${on}`);
+          try { await d.series(call, bars, "candles"); }
+          catch (e) { throw new Error(`the engine can't compute "${expression}" on ${t}'s ${m}, a line of one value a bar (no highs, lows, opens or volume): ${(e as Error).message}`); }
+        }
+        paneAsks.push({ metric: m, expressions: exprs });
+      }
+    }
+
     // Names compared, as Charts' "+ Add stock" adds them (lib/comparedLayout): one name each, once, not the chart's
     // own, with prices at the chart's bar size; one below that copies the indicators has them checked on its own bars.
     const compared: NonNullable<SavedChartSpec["compared"]> = [];
@@ -4155,13 +4189,17 @@ export function siteWriteTools(k: Kit): void {
     const spec: SavedChartSpec = {
       ...SAVED_CHART_DEFAULTS, ticker: t, metrics: [PRICE_METRIC, ...extra], frequency: a.timeframe, chartType: a.chart_type, showVolume: a.volume, log: a.log_scale, expressions,
       switches: { ...(a.heikin_ashi ? { heikinAshi: a.heikin_ashi } : {}), ...(a.vwap ? { vwap: true as const } : {}), ...(a.fibonacci ? { fibLevels: true as const } : {}), ...(a.trendlines ? { autoTrendlines: true as const } : {}) },
-      ...(compared.length ? { compared } : {}),
+      ...(compared.length ? { compared } : {}), ...(paneAsks.length ? { paneIndicators: paneAsks } : {}),
     };
     const run = await tryRun("research-chart-state", spec, false, ctx);
     if (run.status === "running") return { saved: false, running: true, note: "the site is busy with another run: call save_chart again with the same arguments" };
     const built = run.data as BuiltSavedChart | undefined;
     if (!built?.state?.panes?.length) throw new Error("the site built no chart: nothing was saved");
     if (built.valuations.length) throw new Error(`a valuation is a pane, not a line on the price: name its series in \`panes\` (list_metrics) and leave it out of \`indicators\` (${built.valuations.join(", ")})`);
+    for (const p of built.panes ?? []) {
+      if (p.valuations.length) throw new Error(`a valuation is a pane of its own, not a line on the ${p.metric} pane: name its series in \`panes\` (${p.valuations.join(", ")})`);
+      if (p.onCandlesOnly.length) throw new Error(`Charts draws ${p.onCandlesOnly.map((e) => `"${e}"`).join(", ")} on candles only, and the ${p.metric} pane is a line: it would draw nothing there, so nothing was saved`);
+    }
 
     // Charts' own save: a new chart, or its "update" for the one being replaced.
     const stored = need(twin ? await api.post(`/api/custom-charts/${twin.id}/update`, { state: built.state }) : await api.post("/api/custom-charts", { name, state: built.state }), "saving the chart") as { id?: number; name?: string };
@@ -4170,6 +4208,9 @@ export function siteWriteTools(k: Kit): void {
       panes: spec.metrics.map((m) => (m === PRICE_METRIC ? "price" : m)), on_the_price: built.drawn,
       ...(built.engine.length ? { engine_lines: built.engine } : {}), ...(built.omitted.length ? { not_drawn: built.omitted } : {}),
       ...(compared.length ? { compared: compared.map((c) => ({ ticker: c.ticker, mode: c.mode, ...(c.copyIndicators ? { indicators: "copied" } : {}) })) } : {}),
+      ...((built.panes ?? []).length ? { on_panes: Object.fromEntries((built.panes ?? []).map((p) => [p.metric, {
+        drawn: p.drawn, ...(p.engine.length ? { engine_lines: p.engine } : {}), ...(p.omitted.length ? { not_drawn: p.omitted } : {}),
+      }])) } : {}),
       open_it: `Charts, the My Charts menu: it is listed under ${t}`, saved_charts: have.length + (twin ? 0 : 1),
     };
   }), true);

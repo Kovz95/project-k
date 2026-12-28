@@ -13,7 +13,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { buildSavedChart, SAVED_CHART_DEFAULTS, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "../client/src/lib/savedChart";
 import { CHART_CONFIG_DEFAULTS, LAYOUT_DEFAULT, PRICE_METRIC, viewLayout } from "../client/src/lib/chartViewLayout";
-import { applyHandoffIndicators } from "../client/src/lib/handoffApply";
+import { applyHandoffIndicators, handoffTargetPane, seriesByPaneOf } from "../client/src/lib/handoffApply";
+import { conditionIndicators } from "../client/src/stock-alerts/viz/condition-indicators";
 import { HA_SMOOTH_TYPES, type HandoffIndicator } from "../client/src/lib/chartIndicatorHandoff";
 import { getInstances } from "../client/src/lib/indicatorInstances";
 import { getMaLines, MA_KEYS } from "../client/src/lib/maLines";
@@ -156,4 +157,29 @@ test("names compared are added after the rest, as the page's + Add stock adds th
   const dash = read("client/src/pages/Dashboard.tsx");
   for (const line of ["if (comparedOverlays(opts?.mode, srcPaneId)) {", "setPanes((prev) => panesWithCompare(prev, srcPaneId));",
     "setPanes((prev) => [...prev, comparedPane(paneId, sym, stockLabel(sym), srcPane)]);", "setIndicatorsMap((prev) => indicatorsCopied(prev, srcPaneId, paneId));"]) assert.ok(dash.includes(line), line);
+});
+
+test("a metric pane's indicators go where Charts' hand-off puts a run's on that metric, added as it adds them", () => {
+  const ask = { metrics: [PRICE_METRIC, "P/FFO FY2", "Dividend Yield"], expressions: ["rsi(14)"] };
+  const base = buildSavedChart(spec(ask));
+  assert.deepEqual(base.panes, [], "none asked, none built");
+  const built = buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: "Dividend Yield", expressions: ["sma(20)", "bbands(20, 2)", "zscore(20)"] }] }));
+  const { panes, series } = viewLayout("AAA", "AAA", ask.metrics);
+  const target = handoffTargetPane(panes, seriesByPaneOf(panes, series), "AAA", { kind: "metric", metric: "Dividend Yield" })!;
+  assert.equal(target.id, 3, "the yield's own pane");
+  const want = applyHandoffIndicators({}, conditionIndicators(["sma(20)", "bbands(20, 2)", "zscore(20)"]).indicators);
+  assert.deepEqual(built.state.indicatorsMap, { ...base.state.indicatorsMap, 3: want.ind }, "the price's unchanged, the yield's added");
+  assert.deepEqual(built.state.panes, base.state.panes, "no pane added or moved");
+  assert.deepEqual(built.panes, [{ metric: "Dividend Yield", drawn: want.labels, engine: [], omitted: [], valuations: [], onCandlesOnly: [] }]);
+  // Charts draws a registry indicator on a line only when it reads closes alone (ChartPane: worksOnCloseOnly) or the bars
+  // handed to it (ownCandles: the Alert indicator, which the engine refuses when they lack what it reads).
+  const line = buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: "P/FFO FY2", expressions: ["cci(20)", "zscore(20)", "tsi(25, 13)", "valuation(key='p_ffo_fy1')"] }] })).panes[0];
+  assert.deepEqual([line.onCandlesOnly, line.engine, line.valuations], [["cci(20)"], ["tsi(25, 13)"], ["p_ffo_fy1"]]);
+  assert.throws(() => buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: "EV/EBITDA FY2", expressions: ["sma(5)"] }] })), /no pane of the chart plots EV\/EBITDA FY2/);
+  assert.throws(() => buildSavedChart(spec({ ...ask, paneIndicators: [{ metric: PRICE_METRIC, expressions: ["sma(5)"] }] })), /no pane of the chart plots close/, "the price pane's are `expressions`");
+  // ChartArea finds the pane by the same two functions.
+  const area = read("client/src/components/ChartArea.tsx");
+  assert.ok(area.includes("const seriesByPane = useMemo(() => seriesByPaneOf(panes, plottedSeries), [plottedSeries, panes]);"));
+  assert.ok(area.includes("const target = handoffTargetPane(panes, seriesByPane, activeTicker, handoff.series);"));
+  assert.ok(!/const closeTicker = |hasClose\(p\)/.test(area), "no second copy of the rule in the page");
 });

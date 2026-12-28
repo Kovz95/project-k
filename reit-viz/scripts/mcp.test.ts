@@ -264,7 +264,7 @@ const MACRO_CATALOG = [
 let server: http.Server;
 let dataDir = "";
 let clock = 1_800_000_000;
-const seriesCalls: { expression: string; n: number; last: string; close: number[]; volume?: number[] }[] = [];
+const seriesCalls: { expression: string; n: number; last: string; close: number[]; volume?: number[]; lack?: string }[] = [];
 const saCalls: { key: string; arg: any; args: any[] }[] = [];
 /** What the stand-in site holds and the tools that change something write to. */
 /** The import lines of the defaults modules given, and of the defaults modules those load, that load anything else:
@@ -1431,9 +1431,11 @@ before(async () => {
       today: () => "2026-12-24",
       pause: async () => { if (site.lookHold) await site.lookHold; },
       // A stand-in for the engine: the close plus the number in the call, and a refusal the engine would give.
-      series: async (expression, bars) => {
-        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1], close: [...bars.close], ...(bars.volume ? { volume: [...bars.volume] } : {}) });
+      series: async (expression, bars, lack) => {
+        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1], close: [...bars.close], ...(bars.volume ? { volume: [...bars.volume] } : {}), ...(lack ? { lack } : {}) });
         if (/^nope\(/.test(expression)) throw new Error("unknown function nope");
+        // A line's closes standing in (the Alert indicator's "candles" lack): what reads highs, lows or volume is refused.
+        if (lack === "candles" && /^(atr|supertrend|vwap|mfi)\(/.test(expression)) throw new Error("it reads highs, lows, opens or volume, and this line has only closes");
         if (/volume/.test(expression) && !bars.volume) throw new Error("these bars have no volume");
         const k = Number(/\((\d+)/.exec(expression)?.[1] ?? 0);
         return bars.close.map((c) => c + k);
@@ -3669,6 +3671,60 @@ test("the tools that change something: only with the box ticked, each as the sit
   });
   assert.deepEqual((await run("list_charts", { ticker: "bbb" })).data.charts.map((c: { id: number }) => c.id), [7]);
   assert.deepEqual((await run("list_charts", { search: "TREND" })).data.matching, 1);
+
+  // Indicators on a metric pane, as Charts' hand-off puts a research run's on the metric it ran on (ChartArea →
+  // lib/handoffApply handoffTargetPane): each checked on the metric's line, closes alone, as the Alert indicator
+  // computes one there, and added to that pane as the hand-off adds them.
+  {
+    const [{ applyHandoffIndicators }, { conditionIndicators }] = await Promise.all([import("../client/src/lib/handoffApply"), import("../client/src/stock-alerts/viz/condition-indicators")]);
+    seriesCalls.length = 0;
+    const runsBefore = site.runs.length;
+    const studies = (await run("save_chart", { name: "Pane studies", ticker: "AAA", panes: ["P/FFO FY2"], indicators: ["rsi(14)"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(20)", " bbands(20, 2) ", "sma(20)", "ha_color()"] }] })).data;
+    const ffo = Array.from({ length: 40 }, (_, i) => 20 + ((10 - 20) * i) / 39);
+    assert.deepEqual(seriesCalls.filter((c) => c.lack).map((c) => [c.expression, c.n, c.lack]), [["sma(20)", 40, "candles"], ["bbands(20, 2)", 40, "candles"], ["ha_color()", 40, "candles"]], "each once, on the line");
+    assert.deepEqual(seriesCalls.find((c) => c.lack)!.close, ffo, "AAA's P/FFO FY2, a value a day");
+    const saved = site.runs.slice(runsBefore).filter((r) => r.path === "/api/custom-charts").map((r) => r.body as { state: Record<string, any> });
+    assert.equal(saved.length, 1);
+    const onPane = conditionIndicators(["sma(20)", "bbands(20, 2)", "ha_color()"]);
+    const want = applyHandoffIndicators({}, onPane.indicators);
+    assert.deepEqual(saved[0].state.indicatorsMap, { 1: applyHandoffIndicators({}, conditionIndicators(["rsi(14)"]).indicators).ind, 2: want.ind }, "the price pane's own, and the metric pane's as the hand-off adds them");
+    assert.deepEqual(saved[0].state.panes.map((x: { id: number; label: string }) => [x.id, x.label]), [[1, "AAA \u2014 Price"], [2, "AAA \u2014 P/FFO FY2"]]);
+    assert.deepEqual(studies.on_panes, { "P/FFO FY2": { drawn: want.labels, engine_lines: onPane.engine } });
+    assert.deepEqual(onPane.engine, ["ha_color()"], "Heikin-Ashi's colour is the engine's line beside Charts' switch");
+    site.charts.splice(site.charts.findIndex((c) => c.name === "Pane studies"), 1);
+    for (const [args, why] of [
+      [{ ticker: "AAA/BBB", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }] }, /`pane_indicators` are for one name's chart: Charts' hand-off puts none on a pair's panes/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "Dividend Yield", indicators: ["sma(5)"] }] }, /the chart has no pane of "Dividend Yield": name it in `panes` too/],
+      [{ ticker: "AAA", pane_indicators: [{ pane: "close", indicators: ["sma(5)"] }] }, /the price pane's indicators are `indicators`/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }, { pane: "P/FFO FY2", indicators: ["rsi(14)"] }] }, /"P\/FFO FY2" is in `pane_indicators` twice/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(20) > 3"] }] }, /"sma\(20\) > 3" is a test, not an indicator/],
+      [{ ticker: "AAA", timeframe: "weekly", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(4)_weekly"] }] }, /weekly bars aren't coarser than the chart's weekly bars/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["atr(14)"] }] }, /the engine can't compute "atr\(14\)" on AAA's P\/FFO FY2, a line of one value a bar \(no highs, lows, opens or volume\): it reads highs/],
+      [{ ticker: "HELD", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }] }, /HELD has no P\/FFO FY2 values to draw an indicator on/],
+      // The engine computes CCI on closes, but Charts' CCI draws on candles only (no worksOnCloseOnly): on a line, nothing.
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)", "cci(20)"] }] }, /Charts draws "cci\(20\)" on candles only, and the P\/FFO FY2 pane is a line: it would draw nothing there, so nothing was saved/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_chart", { name: "Pane refusal", ...args })).error!, why);
+    assert.equal(site.runs.slice(runsBefore).filter((r) => r.path === "/api/custom-charts").length, 1, "no refusal saved anything");
+    // Charts' hand-off, as ChartArea calls it, and as the saved chart is built.
+    const area = fs.readFileSync("client/src/components/ChartArea.tsx", "utf8").replace(/\r\n/g, "\n");
+    const built = fs.readFileSync("client/src/lib/savedChart.ts", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "const seriesByPane = useMemo(() => seriesByPaneOf(panes, plottedSeries), [plottedSeries, panes]);",
+      "const target = handoffTargetPane(panes, seriesByPane, activeTicker, handoff.series);",
+      "const { ind, applied, labels } = applyHandoffIndicators(indicatorsMapRef.current[target.id] ?? {}, handoff.indicators,",
+    ]) assert.ok(area.includes(line), line);
+    for (const line of [
+      "const target = handoffTargetPane(panes, seriesByPaneOf(panes, series), ticker, { kind: \"metric\", metric: pi.metric });",
+      "const a = applyHandoffIndicators(indicatorsMap[target.id] ?? {}, r.indicators);",
+    ]) assert.ok(built.includes(line), line);
+    // ChartPane's rule on a pane without candles: a registry indicator draws only on closes it can read alone.
+    const pane = fs.readFileSync("client/src/components/ChartPane.tsx", "utf8").replace(/\r\n/g, "\n");
+    assert.ok(pane.includes(`        const regBars: OhlcBar[] = own
+          ? own.bars.filter((b) => Number.isFinite(b.close))
+          : ohlcBars.length > 0
+            ? (freqSources && eff ? freqSources.ohlc(eff) : ohlcBars)
+            : regDef.worksOnCloseOnly`), "ChartPane's registry bars");
+  }
 
   // rename_chart: Charts' rename box (ChartArea → Dashboard renameCustomChartMut): the trimmed name, posted to the
   // rename route; nothing else of the chart changes.

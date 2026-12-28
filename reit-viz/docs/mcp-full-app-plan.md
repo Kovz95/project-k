@@ -163,7 +163,16 @@ What a person would otherwise click together, left saved for them to open.
   its workbook name, else the ticker (the page also knows names searched on that device). Each name needs prices at
   the chart's bar size; one below that copies the indicators has each checked on its own bars. Refused: the chart's
   own name, a name twice, a pair, and `copy_indicators` on an overlay (the page offers it only below).
-- **Still to build under A1** (§8): indicators on a metric pane; a wall's tiles given indicators. And a link that opens a saved chart
+- **Indicators on a metric pane** (2026-12-28, `pane_indicators`): calls drawn on one of the chart's metric panes,
+  where Charts' hand-off puts a research run's indicators when the run was on that metric. The pane is found by the
+  hand-off's own rule (`handoffTargetPane`, with `seriesByPaneOf`: ChartArea's, moved into `lib/handoffApply.ts`
+  as they stood, which ChartArea calls) and the indicators go on by its apply, beside none on the price. A metric's
+  pane is a line, one value a bar, so each call is checked on that line as the Alert indicator computes one there
+  (the engine told it lacks candles): what reads highs, lows, opens or volume is refused with the engine's reason.
+  Refused too: one Charts draws on candles only (a registry indicator that neither `worksOnCloseOnly` nor takes
+  `ownCandles`: ChartPane draws nothing for it on a line, CCI for one), a valuation (a pane of its own), a test, a
+  pane not in `panes`, the price pane, and a pair (the hand-off puts nothing on a pair's panes).
+- **Still to build under A1** (§8): a wall's tiles given indicators. And a link that opens a saved chart
   directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
@@ -928,7 +937,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 282: 230 covered, 18 partly, 13 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 282: 231 covered, 18 partly, 12 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -953,7 +962,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
 |  | A saved chart of a pair (A ÷ B: its candles, its indicators and its series) | ✅ `save_chart` |
 |  | A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %) | ✅ `save_chart` |
-|  | A saved chart with indicators on a metric pane | ☐ A1 |
+|  | A saved chart with indicators on a metric pane | ✅ `save_chart` |
 |  | Rename a saved chart | ✅ `rename_chart` |
 |  | A view template (label and metric panes), saved or deleted | ✅ `save_chart_view`, `delete_saved` |
 |  | The session as it stands saved as a named workspace, written over one, or opened | ✕ off: a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there |

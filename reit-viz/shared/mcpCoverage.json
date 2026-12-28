@@ -25,7 +25,7 @@
     {"what": "The saved charts; delete one", "is": "tool", "tools": ["list_charts", "delete_chart"]},
     {"what": "A saved chart of a pair (A ÷ B: its candles, its indicators and its series)", "is": "tool", "tools": ["save_chart"]},
     {"what": "A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %)", "is": "tool", "tools": ["save_chart"]},
-    {"what": "A saved chart with indicators on a metric pane", "is": "todo", "step": "A1"},
+    {"what": "A saved chart with indicators on a metric pane", "is": "tool", "tools": ["save_chart"]},
     {"what": "Rename a saved chart", "is": "tool", "tools": ["rename_chart"]},
     {"what": "A view template (label and metric panes), saved or deleted", "is": "tool", "tools": ["save_chart_view", "delete_saved"]},
     {"what": "The session as it stands saved as a named workspace, written over one, or opened", "is": "off", "why": "a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there"},
