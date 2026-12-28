@@ -9,7 +9,7 @@ import { getBasketOhlc } from "@/lib/basketOhlc";
 import { type GridCombo, type CategoryResult, type RocSweepPayload, type RocSweepResult } from "@/lib/rocSweep";
 import { SIGNAL_META } from "@/lib/rocSignalDetect";
 import { getGroupMedianByIndex } from "@/lib/dataService";
-import { filterByDateRange, fetchInputSeries } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, fetchInputSeries, pairInRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
 import { defaultInputSelection } from "@/lib/optimizerInputSeries";
@@ -78,15 +78,9 @@ export function downsampleWeeklyLocal(prices: number[], dates: string[], mode?: 
   return weeklyDownsamplePrices(prices, dates, mode, finish);
 }
 
-/** A pair's ratio inside the page's date range: its days cut by the rule a name's bars are cut by
- *  (lib/optimizerInputSeries filterByDateRange; no range, or "All", keeps every day). The page read a pair on
- *  every day both legs have, whatever range was picked, until 2026-12-28. `idxs`: each day's place on the date axis. */
-export function pairInRange(idxs: number[], prices: number[], dates: string[], dateRange: any): { closes: number[]; priceDates: string[]; globalIndexMap: number[] } {
-  const days = idxs.map((j) => dates[j] ?? "");
-  const kept = filterByDateRange({ dates: days, closes: prices }, dateRange ?? null);
-  const at = new Map(days.map((d, k) => [d, idxs[k]] as const));
-  return { closes: kept.closes, priceDates: kept.dates, globalIndexMap: kept.dates.map((d) => at.get(d) ?? -1) };
-}
+// A pair's ratio inside the page's date range: lib/optimizerInputSeries pairInRange (the page read a pair on every
+// day both legs have, whatever range was picked, until 2026-12-28). Re-exported: this page's Evaluate imports it here.
+export { pairInRange };
 
 export async function fetchTickerPriceData(
   ticker: string,

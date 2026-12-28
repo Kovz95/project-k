@@ -323,7 +323,7 @@ With `viz:write`:
       bars. Neither reads a metric nor, on Optimize, the relative basis (a pair and a basket have no peers).
     - **A pair follows the date range** (the page changed, 2026-12-28). The page read a pair on every day both
       legs have, whatever range was picked: its three pair branches took none. Each now cuts the ratio by the rule
-      a name's bars are cut by (`pairInRange` in `lib/rocEngine.ts`, on `filterByDateRange`; "All" keeps every
+      a name's bars are cut by (`pairInRange` in `lib/optimizerInputSeries.ts`, on `filterByDateRange`; "All" keeps every
       day, and a range with under a year of days is skipped as a name is). The tools take a `period` with pairs
       on ROC as elsewhere. The rule that refused one (`noPeriod` on a subject, `optimizerSubjects({ pairsAllDays })`)
       stays for a page found doing the same, with no page under it; `mcp.test.ts` holds it directly.
@@ -1070,6 +1070,13 @@ With `viz:write`:
     and Screen.
   - The page opened with 10Y lit and a range from 2000 to today, as RSI Regime did. It opens on the lit preset's
     range now.
+  - **A pair follows the date range** (the page changed, 2026-12-28). The page read a pair on every day both legs
+    have, whatever range was picked, as ROC did: its one fetch (`fetchOscTickerData`, which its sweeps, its
+    Evaluate and its nightly screen all go through) cut a name's bars by the range and a pair's by nothing. It
+    cuts a pair by the same rule now (`pairInRange`, moved beside `filterByDateRange` in
+    `lib/optimizerInputSeries.ts` for both pages); a range with under a year of days is skipped, as a name is.
+    A pair screen saved on the page reads its own range from its next run. Its projected bars needed nothing:
+    the Stochastic and the EWO both read finished weeks and months through the shared resampler already.
 - **`page_runs` and `run_page`** (2026-12-26) are the pages outside Research (the full-app plan's B6), one set as
   `research_pages` and `research_optimize` are for the hub (B2): `page_runs` lists the runs and, with one, its settings,
   each read off the run's own strict schema (type, choices or limits, the page's default); `run_page` takes a run and

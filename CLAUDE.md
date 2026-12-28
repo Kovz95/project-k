@@ -678,8 +678,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     Regime and ROC so far: the page's Pair Combo rows on daily bars, and its Basket on "combined", the site's own
     equal-weighted index), and a saved screen reopens the page in that mode (`scopePreset`). A page that applies
     no date range to a pair says so in its rule (`noPeriod`, `optimizerSubjects({ pairsAllDays })`): a period is
-    refused with pairs there and the answer says there is none. No page does now: ROC read a pair on every day
-    both legs have until its page was changed (`pairInRange` in `lib/rocEngine.ts`), and its projected bars read
+    refused with pairs there and the answer says there is none. No page known does now: ROC and Oscillators read a
+    pair on every day both legs have until their pages were changed (`pairInRange` in
+    `lib/optimizerInputSeries.ts`, beside the rule a name's bars are cut by), and ROC's projected bars read
     finished weeks and months since the same change (the shared `weeklyDownsamplePrices`). What the optimizer
     pages share for all this is `server/mcp/researchInput.ts` (the `metric` setting, the five bars `WITH_PROJECTED`,
     `optimizerSubjects`); the runs' side is `evaluateScope` in `server/alerts/research.ts`. Which pages offer the

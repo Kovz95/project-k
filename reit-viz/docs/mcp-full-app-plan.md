@@ -322,6 +322,8 @@ the way and changed on the page the same day: a pair now follows the date range 
 legs have), and the projected bars read finished weeks and months (the page kept the one still forming, so a
 cross made mid-week moved a bar forward each day and a nightly screen posted it again each night). The rule
 that refused a `period` with pairs (a subject's `noPeriod`) stays for a page found doing the same.
+Oscillators read a pair the same way and was changed before its widening (its projected bars already read
+finished periods). The other optimizer pages' pair branches are still to be read as each is widened.
 
 Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
 of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):
