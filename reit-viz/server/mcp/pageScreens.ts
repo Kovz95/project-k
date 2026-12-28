@@ -13,7 +13,7 @@
 import { z } from "zod";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { ANALOG_CONDITION, choiceOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, DISLOC_SETTINGS, choiceOf, settingOf } from "./settingDoc";
 import { FUNDAMENTAL_PRINTS_NAME, fundamentalPrintsScreen } from "@/lib/fundamentalPrintScreen";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import { LOOKBACKS as VRR_LOOKBACKS, VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES } from "@/lib/vrrDefaults";
@@ -23,6 +23,10 @@ import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } fro
 import { algoKeys, defaultFeatures as SS_FEATURES, featurePresets } from "@/lib/similarSetupsAlgorithms";
 import { buildHarsiDecilesAlertSpec, harsiCellAlertCfg, harsiDecilesAlertLabel, normalizeHarsiDecilesAlert } from "@/lib/harsiDecilesAlert";
 import { normalizeDecilesCfg } from "@/lib/harsiDecilesCfg";
+import { PAIR_SCREENER_BOUNDS as PSB, PAIR_SCREENER_DEFAULTS as PSD, pairScreenerScreenName, pairScreenerScreenSpec } from "@/lib/pairScreenerAlert";
+import { exactPinOf } from "@/lib/templateUniverse";
+import { DISLOC_DEFAULTS, DISLOC_MODES } from "@/lib/correlationRuns";
+import { PAIR_RANK_CAUTION, PAIR_RANK_INPUTS, PAIR_RANK_LADDER, pairRankCfg, pairRankChecks, pairRankLadderChecks, withLadder } from "./pairRankAsk";
 
 type Row = Record<string, any>;
 type TryRun = ReturnType<typeof tryKit>["tryRun"];
@@ -294,6 +298,97 @@ export const PAGE_SCREENS: PageScreen[] = [
         asked: { mode: s.mode, cell: b.spec.cells.map((c) => `${c.w + 1} × ${c.d + 1}`)[0], axes: s.axes, weekly_mode: b.spec.weeklyMode, ...(b.spec.metric ? { metric: b.spec.metric } : {}) },
         names: b.spec.tickers.length,
       };
+    },
+  }),
+  // ── Pair Rank (/pair-rank): the page's "Alert me" on its run's settings. ──
+  screen({
+    screen: "pair_rank", kind: "pair-rank", page: "Pair Rank", at: "/pair-rank",
+    does: "a name entering the top or bottom of the names ranked by judging every pair",
+    about: [
+      "The page's \"Alert me\": every night the names are ranked 1…N again as run_page's pair_rank ranks them (every pair judged on the chart of one against the other),",
+      "and a name entering the top or bottom (a third of them, at most 5; with `within`, of its group) is a hit. A try answers today's top and bottom.",
+      "Takes pair_rank's settings: a preset, judges or a saved composite, the basis, the bars or a ladder, within a classification level. 3 names at least (a group of 2 with within), 100 at most.",
+      PAIR_RANK_CAUTION,
+    ].join(" "),
+    names: "required", presetKey: "reit-viz:pair-rank:presets",
+    reopens: "its Inbox cards open Pair Rank with these judges and settings, on the page's own names (the screen keeps its own)",
+    settings: { ...PAIR_RANK_INPUTS, ...PAIR_RANK_LADDER },
+    async build(s, x) {
+      pairRankChecks(s);
+      pairRankLadderChecks(s);
+      if (x.names.length > 100) throw new Error(`${x.names.length} names: Pair Rank's screen takes 100 at most, as its run does`);
+      const { cfg } = await pairRankCfg(x.k, s);
+      return onPage("pair-rank", () => ({ cfg: withLadder(cfg, s) }))(s, x);
+    },
+  }),
+  // ── Pair Screener (/pair-screener): the page's "Alert me", built here from its pure module. ──
+  screen({
+    screen: "pair_screener", kind: "pair-screener", page: "Pair Screener", at: "/pair-screener",
+    does: "a pair of the names newly passing the cointegration screen",
+    about: [
+      "The page's \"Alert me\": every night every pair of the names is tested as the page tests it (cointegration p on the whole history and the recent window,",
+      "the spread's half-life, its z, a backtest of past entries), and a pair newly passing the screen is a hit, with which side is rich. A try answers the pairs passing now.",
+      "The settings are the page's fields: model ols (residual of ln A on ln B) or ratio (1:1 log ratio), the windows in days, the filters (p ≤ p_max, half-life between the two, |z| ≥ min_abs_z, the backtest's win rate). bars weekly reads completed weeks.",
+      "A large group stops on its time budget, says how far it got, and carries on the next night (a try too).",
+    ].join(" "),
+    names: "required", presetKey: "reit-viz:pair-screener:presets",
+    reopens: "its Inbox cards open the Pair Screener on these settings, pinned to the names asked",
+    settings: {
+      model: z.enum(["ols", "ratio"]).default(PSD.model),
+      ols_resid_window: z.number().int().min(PSB.olsResidWindow[0]).max(PSB.olsResidWindow[1]).default(PSD.olsResidWindow).describe("days of the OLS residual's z"),
+      beta_lookback: z.number().int().min(PSB.betaLookback[0]).max(PSB.betaLookback[1]).default(PSD.betaLookback).describe("days of the rolling hedge ratio"),
+      verify_days: z.number().int().min(PSB.verifyDays[0]).max(PSB.verifyDays[1]).default(PSD.verifyDays).describe("days of the recent cointegration test"),
+      p_max: z.number().min(PSB.pMax[0]).max(PSB.pMax[1]).default(PSD.pMax),
+      half_life_min: z.number().int().min(PSB.hlMin[0]).max(PSB.hlMin[1]).default(PSD.hlMin).describe("days"),
+      half_life_max: z.number().int().min(PSB.hlMax[0]).max(PSB.hlMax[1]).default(PSD.hlMax).describe("days"),
+      min_abs_z: z.number().min(PSB.absZMin[0]).max(PSB.absZMin[1]).default(PSD.absZMin),
+      stable_only: z.boolean().default(PSD.stableOnly).describe("only pairs whose recent test passes too"),
+      min_win_pct: z.number().min(PSB.minWinRatePct[0]).max(PSB.minWinRatePct[1]).default(PSD.minWinRate * 100).describe("the backtest's win rate, %"),
+      backtest_residual: z.enum(["rolling", "insample"]).default(PSD.btResidMode), backtest_window: z.number().int().min(PSB.btRollingWindow[0]).max(PSB.btRollingWindow[1]).default(PSD.btRollingWindow),
+      bars: z.enum(["daily", "weekly"]).default(PSD.bars),
+    },
+    async build(s, { names }) {
+      const st = {
+        model: s.model, olsResidWindow: s.ols_resid_window, betaLookback: s.beta_lookback, verifyDays: s.verify_days, pMax: s.p_max, hlMin: s.half_life_min, hlMax: s.half_life_max,
+        absZMin: s.min_abs_z, stableOnly: s.stable_only, minWinRate: s.min_win_pct / 100, btResidMode: s.backtest_residual, btRollingWindow: s.backtest_window, bars: s.bars,
+      };
+      const b = pairScreenerScreenSpec(names, "", st);
+      if ("error" in b) throw new Error(`the page wouldn't save this screen: ${b.error}`);
+      return {
+        spec: b.spec, summary: b.summary, name: pairScreenerScreenName(st.model, names.length),
+        // components/screener/PairsCointegrationScreener.tsx restoreWorkspaceState's keys: the fields, no as-of day, the names pinned.
+        config: { ...st, asOf: "", universePin: exactPinOf(names) },
+        asked: { model: st.model, settings: b.spec.settings, filters: b.spec.filters }, names: names.length,
+      };
+    },
+  }),
+  // ── Correlation › Dislocations (/correlation): the tab's "Alert me". ──
+  screen({
+    screen: "corr_dislocation", kind: "corr-dislocation", page: "Correlation › Dislocations", at: "/correlation",
+    does: "a pair (or, in idio, a name) newly entering the top 50 of the dislocation scan",
+    about: [
+      "The Dislocations tab's \"Alert me\": every night the tab's scan runs on the names as run_page's dislocation_scan runs it (pairs whose correlation broke from its own normal, ranked),",
+      "and a pair (a name in idio) newly entering the top 50 is a hit. A try answers today's top 50.",
+      `Modes: ${DISLOC_MODES.join(", ")} (default ${DISLOC_DEFAULTS.mode}); window in bars, z, anchor and min_baseline as the tab's fields; base weekly for breakdown, spreadZ and recoupling.`,
+      "Past 8,000 pairs or with names off the workbook it is the page's group run, on daily closes. 2 names at least, 300 at most.",
+    ].join(" "),
+    names: "required", presetKey: "page:disloc",
+    reopens: "its Inbox cards open Correlation's Dislocations tab on these settings, the names typed into its scope (the page reads a saved scope's typed names as additions to the whole workbook, so they don't narrow it)",
+    settings: {
+      mode: DISLOC_SETTINGS.mode.default(DISLOC_DEFAULTS.mode), window: DISLOC_SETTINGS.window.default(Number(DISLOC_DEFAULTS.window)),
+      z: DISLOC_SETTINGS.z.default(Number(DISLOC_DEFAULTS.zTh)), anchor: DISLOC_SETTINGS.anchor.default(Number(DISLOC_DEFAULTS.anchorTh)),
+      min_baseline: DISLOC_SETTINGS.min_baseline.default(Number(DISLOC_DEFAULTS.minBase)), base: DISLOC_SETTINGS.base.default(DISLOC_DEFAULTS.base),
+    },
+    async build(s, x) {
+      if (x.names.length > 300) throw new Error(`${x.names.length} names: the dislocation screen takes 300 at most, as its run does`);
+      // Each name's workbook row and subindustry, as dislocation_scan reads them.
+      const book = new Map((await x.k.workbook(x.k.api)).map((m: Row) => [x.k.upper(m.ticker), m]));
+      const names = x.names.map((t) => ({ ticker: t, inWorkbook: book.has(t), subindustry: book.get(t)?.subindustry }));
+      const t = await x.tryRun("research-screen-corr-dislocation", { names, mode: s.mode, window: s.window, zTh: s.z, anchorTh: s.anchor, minBase: s.min_baseline, base: s.base }, x.fresh, x.ctx);
+      if (t.status === "running") return { running: t };
+      const d = t.data as Row;
+      if (d?.refused) throw new Error(`the page wouldn't save this screen: ${d.refused}`);
+      return d as Built;
     },
   }),
 ];

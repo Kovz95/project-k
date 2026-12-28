@@ -9,6 +9,7 @@ import { engineOnNode } from "../server/engine";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import {
   PAIR_RANK_DEFAULTS, PRESET_MULTIPLE, addedJudge, basisModeOf, canRunOf, confMinOf, ladderOf, pairingOf, presetPatch, presetSpecs, priceGateOf, runCfgOf, scopeOf, skippedOf,
+  pairRankScreenSpec,
 } from "@/lib/pairRankSettings";
 import { getJudge, WITHIN_CONF_MIN } from "@/lib/pairRank";
 import { pipeJudgeSpec } from "@/lib/pairRankJudgeBuild";
@@ -342,7 +343,8 @@ test("Pair Rank's settings are the page's: defaults, presets, the run's settings
   const page = fs.readFileSync("client/src/pages/PairRank.tsx", "utf8");
   assert.match(page, /from "@\/lib\/pairRankSettings"/);
   assert.match(page, /const DEFAULT_CFG: PairRankConfig = PAIR_RANK_DEFAULTS;/, "the page's defaults are the module's");
-  assert.match(page, /const runCfg = runCfgOf\(cfg, within\);/, "Alert me hands the nightly run the module's settings");
+  assert.ok(page.includes("getSpec={() => pairRankScreenSpec({ cfg, within, canRun, levelLabel: pairingLevelLabel, scope, specs: activeSpecs, presetLabel, pairing })}"), "Alert me is the module's");
+  assert.match(fs.readFileSync("client/src/lib/pairRankSettings.ts", "utf8"), /const runCfg = runCfgOf\(cfg, within\);/, "Alert me hands the nightly run the module's settings");
   for (const gone of [/isPercentMetric\(cfg\.basis\) \? "spread"/, /Math\.max\(cfg\.confMin, WITHIN_CONF_MIN\)/, /const NON_PRICE_FAMILIES/, /interface PairRankConfig/]) assert.doesNotMatch(page, gone, `the page no longer writes ${gone} itself`);
 
   assert.equal(PAIR_RANK_DEFAULTS.presetId, JUDGE_PRESETS[0].id);
@@ -1412,6 +1414,79 @@ test("research-screen-analogs: the page's \"Alert me\" on today's readings (the 
   assert.doesNotMatch(src, /bandsFrom\(/, "moved out of the page");
   assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ ticker, pairB, freq, conditions \} = await analogsAsked\(spec\);/, "the page's run reads its subject and conditions the same way");
   assert.ok(fs.readFileSync("client/src/components/harsi/HarsiDecilesView.tsx", "utf8").includes("const alertCfg = harsiCellAlertCfg("), "the HARSI grid's cell alert is the module's");
+});
+
+test("research-screen-pair-rank: the page's \"Alert me\" on its run's settings (all pairs, within groups, a preset), the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-pair-rank"] as typeof run;
+  const { resolvePipeSpecs } = await import("@/lib/pairRankPipe");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"];
+  const out = await SS({ tickers: names.map((t) => t.toLowerCase()), cfg: {} });
+  // The page's builder on the page's pieces: its defaults, all pairs, the default preset's judges for a price basis.
+  const page = pairRankScreenSpec({
+    cfg: PAIR_RANK_DEFAULTS, within: false, canRun: true, levelLabel: "", scope: { legs: names, partition: null },
+    specs: resolvePipeSpecs(JUDGE_PRESETS[0].specs, "close", "ratio"), presetLabel: JUDGE_PRESETS[0].label, pairing: { mode: "all" } as never,
+  });
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, `Pair Rank · ${JUDGE_PRESETS[0].label} · 6 names`]);
+  assert.deepEqual([out.spec.edge, out.spec.cfg, out.spec.legs], [2, runCfgOf(PAIR_RANK_DEFAULTS, false), names], "a third of the names, at most 5; the run's settings");
+  assert.deepEqual(out.config, { cfg: PAIR_RANK_DEFAULTS }, "the page's apply takes its settings; its names stay its own");
+  assert.deepEqual([out.asked.judged_by, out.asked.judges.map((j: any) => j.id), out.names], [JUDGE_PRESETS[0].label, JUDGE_PRESETS[0].specs.map((s) => s.id), 6]);
+  // The nightly kind reads it: the strongest trend leads, the weakest trails.
+  const hits = await ADAPTERS["pair-rank"](out.spec as never);
+  assert.deepEqual(hits.map((h) => h.key).sort(), ["DN1|bottom", "DN2|bottom", "UP1|top", "UP2|top"].sort());
+  // Within groups: the groups resolved now, an edge of 5 (the kind takes a third of a small group), what was left out.
+  const within = await SS({ tickers: [...names, "NOPE"], cfg: { within: { level: "subsector" } } });
+  assert.deepEqual(within.spec.groups.map((g: any) => [g.label, g.legs]), [["Office", ["DN1", "MID", "UP1"]], ["Retail", ["DN2", "UP2"]]]);
+  assert.deepEqual([within.spec.edge, within.spec.pairing, within.left_out], [5, { mode: "within", level: "subsector", minGroup: 2 }, ["FLAT", "NOPE"]]);
+  assert.match(within.summary, /within their 2 .+ groups/);
+  assert.deepEqual(within.config.cfg.pairing, { mode: "within", level: "subsector", minGroup: 2 });
+  const grouped = await ADAPTERS["pair-rank"](within.spec as never);
+  assert.deepEqual(grouped.map((h) => h.key).sort(), ["DN1|bottom|Office", "DN2|bottom|Retail", "UP1|top|Office", "UP2|top|Retail"].sort());
+  // A preset, as the page's picker sets it.
+  const rev = await SS({ tickers: names, cfg: { presetId: "reversion" } });
+  assert.equal(rev.spec.presetLabel, JUDGE_PRESETS.find((p) => p.id === "reversion")!.label);
+  assert.equal(rev.config.cfg.presetId, "reversion");
+  // The run's refusals are the screen's.
+  await assert.rejects(SS({ tickers: ["UP1", "UP2"], cfg: {} }), /Pair Rank needs at least 3 names/);
+  await assert.rejects(SS({ tickers: names, cfg: { presetId: "nope" } }), /no preset "nope"/);
+  assert.deepEqual(writes, [], "a read");
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /export async function pairRankSetup\(/, "the run's setup, shared");
+});
+
+test("research-screen-corr-dislocation: the tab's \"Alert me\" on its fields, a group run, the refusals, and the nightly kind reads it", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-corr-dislocation"] as typeof run;
+  const [C, G] = await Promise.all([import("@/lib/correlationRuns"), import("@/lib/dislocGroupScan")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"].map((t) => ({ ticker: t, inWorkbook: true, subindustry: SUBSECTOR[t] }));
+  const out = await SS({ names, mode: "breakdown", window: 40, base: "weekly" });
+  const f = { mode: "breakdown" as const, window: "40", zTh: "1.5", anchorTh: "0.75", minBase: "0.3", base: "weekly" as const };
+  const page = C.dislocScreenSpec(names, f, G.groupHistoryLabel);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Dislocations · breakdown · universe (6)"]);
+  assert.deepEqual(Object.keys(out.spec), ["tickers", "tickerMeta", "window", "zThreshold", "anchorThreshold", "minBaselineCorr", "mode", "top", "baseTf"], "the saved spec's keys in their old order");
+  assert.deepEqual([out.spec.window, out.spec.baseTf, out.spec.top], [40, "weekly", 50]);
+  assert.deepEqual(out.config, {
+    mode: "breakdown", scope: "universe", basketId: "", window_: "40", zTh: "1.5", anchorTh: "0.75", minBase: "0.3", baseTf: "weekly",
+    clsFilters: {}, nations: [], exchanges: [], source: "workbook", manual: ["UP1", "UP2", "MID", "DN1", "DN2", "FLAT"], limit: null,
+  }, "pages/Correlation.tsx currentConfig's keys");
+  assert.equal(out.asked.group_run, false);
+  const hits = await ADAPTERS["corr-dislocation"](out.spec as never);
+  assert.ok(Array.isArray(hits) && hits.length <= 50);
+  // A name off the workbook makes it the page's group run; crossTF keeps a daily base.
+  const group = await SS({ names: [...names, { ticker: "OFFBOOK", inWorkbook: false }] });
+  assert.deepEqual([("names" in group.spec), ("tickers" in group.spec), group.spec.mode, "baseTf" in group.spec, group.asked.group_run], [true, false, "crossTF", false, true]);
+  assert.match(group.summary, new RegExp(`Daily closes over the ${G.groupHistoryLabel}`));
+  assert.deepEqual(await SS({ names: names.slice(0, 1) }), { refused: "Need at least 2 tickers in scope." });
+  await assert.rejects(SS({ names, mode: "nope" }), /no mode "nope"/);
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Correlation.tsx", "utf8");
+  for (const s of ["defaultName={dislocScreenName(mode, scope, scopeTickers.length)}", "getSpec={() => dislocScreenSpec(scopeMeta, { mode, window: window_, zTh, anchorTh, minBase, base: dislocBase }, groupHistoryLabel)}"]) assert.ok(src.includes(s), s);
+  const ps = fs.readFileSync("client/src/components/screener/PairsCointegrationScreener.tsx", "utf8");
+  assert.ok(ps.includes("getSpec={() => pairScreenerScreenSpec(tickerList, asOf, {"), "the Pair Screener's Alert me is lib/pairScreenerAlert's");
+  assert.ok(ps.includes("useState<\"ols\" | \"ratio\">(PSD.model)") && ps.includes("useState(PSD.btRollingWindow)"), "and its state starts from the module's defaults");
 });
 
 test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {

@@ -8,7 +8,8 @@
 // page's nightly kind (./tryRun.ts). The ids start "research-", so none can be saved as a screen.
 import type { ResearchRun } from "./research";
 import type { ColumnFilterState, FilterColumn } from "@/lib/columnFilters";
-import { analogsAsked, rankingAsked, setupsAsked, vrrAsked } from "./pageRuns";
+import { analogsAsked, pairRankSetup, rankingAsked, setupsAsked, vrrAsked } from "./pageRuns";
+import { exactPinOf } from "@/lib/templateUniverse";
 
 const upper = (t: unknown) => String(t ?? "").trim().toUpperCase();
 /** The names asked for, once each, in the site's spelling (none: the page's whole scope). */
@@ -28,7 +29,7 @@ const leftOut = (asked: string[], kept: string[]) => {
   return asked.length ? { left_out: asked.filter((t) => !k.has(t)) } : {};
 };
 /** A template's exact list (lib/universePin), for a page that reopens on exactly the names asked. */
-const pinOf = (names: string[]) => ({ name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" as const });
+const pinOf = exactPinOf;
 
 /** Column filters asked for, by a column's key or its label (either case), as the table's own filter boxes set them
  *  (lib/columnFilters withFilter: the display-units stamp included): each one must be a filter the column reads. */
@@ -264,6 +265,46 @@ const analogsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   };
 };
 
+// ── Pair Rank (/pair-rank): its settings as its run works them out (./pageRuns pairRankSetup: the page's defaults under
+// what was asked, the workbook's classification and its reclassifications for the within-group scope, the judges'
+// series for the basis), then the page's "Alert me" (lib/pairRankSettings pairRankScreenSpec). Reopens on these
+// settings; the names stay the page's own (the alert keeps its own).
+const pairRankScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const { S, cfg, pairing, within, levelLabel, legsAll, scope, presetLabel, specs, judges, settings } = await pairRankSetup({ legs: askedNames(spec), cfg: spec.cfg });
+  const alert = S.pairRankScreenSpec({ cfg, within, canRun: S.canRunOf(cfg, scope, within), levelLabel, scope, specs, presetLabel, pairing });
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: S.pairRankScreenName(presetLabel, scope.legs.length), config: { cfg },
+    asked: { judged_by: presetLabel, judges, settings }, names: scope.legs.length, ...leftOut(legsAll, scope.legs),
+  };
+};
+
+// ── Correlation › Dislocations (/correlation): the tab's "Alert me" (lib/correlationRuns dislocScreenSpec) on the names
+// as the connector reads them (each one's workbook row and subindustry, as dislocation_scan reads them), with the
+// group run's history (lib/dislocGroupScan groupHistoryLabel). Reopens on the tab's settings, the names typed into
+// its scope.
+const dislocScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [C, { groupHistoryLabel }] = await Promise.all([import("@/lib/correlationRuns"), import("@/lib/dislocGroupScan")]);
+  const D = C.DISLOC_DEFAULTS;
+  const names = (Array.isArray(spec.names) ? spec.names : []) as Array<{ ticker: string; inWorkbook: boolean; subindustry?: string }>;
+  const mode = spec.mode ?? D.mode;
+  if (!C.DISLOC_MODES.includes(mode)) throw new Error(`no mode "${mode}": the page's modes are ${C.DISLOC_MODES.join(", ")}`);
+  const f = { mode, window: String(spec.window ?? D.window), zTh: String(spec.zTh ?? D.zTh), anchorTh: String(spec.anchorTh ?? D.anchorTh), minBase: String(spec.minBase ?? D.minBase), base: (spec.base === "weekly" ? "weekly" : D.base) as "daily" | "weekly" };
+  const alert = C.dislocScreenSpec(names, f, groupHistoryLabel);
+  if ("error" in alert) return { refused: alert.error };
+  const params = C.dislocParams(f);
+  return {
+    spec: alert.spec, summary: alert.summary, name: C.dislocScreenName(mode, "universe", names.length),
+    // pages/Correlation.tsx currentConfig's keys: the tab's fields as it keeps them, a workbook scope with the names typed.
+    config: {
+      mode, scope: "universe", basketId: "", window_: f.window, zTh: f.zTh, anchorTh: f.anchorTh, minBase: f.minBase, ...(params.baseTf ? { baseTf: "weekly" } : {}),
+      clsFilters: {}, nations: [], exchanges: [], source: "workbook", manual: names.map((m) => m.ticker), limit: null,
+    },
+    asked: { mode, window: params.window, z: params.zThreshold, anchor: params.anchorThreshold, min_baseline: params.minBaselineCorr, base: params.baseTf ?? "daily", group_run: !("tickers" in alert.spec) },
+    names: names.length,
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
@@ -273,4 +314,6 @@ export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-trend-template": trendTemplateScreen,
   "research-screen-setups-screener": setupsScreenScreen,
   "research-screen-analogs": analogsScreen,
+  "research-screen-pair-rank": pairRankScreen,
+  "research-screen-corr-dislocation": dislocScreen,
 };

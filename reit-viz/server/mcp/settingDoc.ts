@@ -1,8 +1,19 @@
 // A setting as page_runs shows it (a page's run, ./pageTools.ts, or a page's nightly screen, ./pageScreens.ts), read
 // off its schema: never a second copy of a default or a choice. Also the settings both modules take.
 import { z } from "zod";
+import { DISLOC_MODES } from "@/lib/correlationRuns";
 
 type Row = Record<string, any>;
+
+/** Correlation's Dislocations fields, as its run (dislocation_scan) and its nightly screen take them: within the tab's
+ *  clamps (lib/correlationRuns dislocParams). */
+export const DISLOC_SETTINGS = {
+  mode: z.enum(DISLOC_MODES as [string, ...string[]]), window: z.number().int().min(20).max(500),
+  z: z.number().min(0.5).max(10), anchor: z.number().min(0.1).max(10), min_baseline: z.number().min(0).max(0.9), base: z.enum(["daily", "weekly"]),
+};
+
+/** The workbook's classification levels, as the pages' "within" and group settings take them. */
+export const CLASS_LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;
 
 /** One of the Analogs page's conditions, as its run (./pageTools.ts) and its nightly screen (./pageScreens.ts) take it. */
 export const ANALOG_CONDITION = z.object({
