@@ -805,7 +805,11 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   page's verdict backtest: `lib/ratingsBacktest.ts`, `lib/ratingsBacktestLoad.ts`), `si_verdict` (the Short Interest
   page's: `lib/siVerdict.ts`, `lib/siVerdictLoad.ts`), `spread_technicals` (Yield
   Correlation's Spread TA: `lib/spreadTechnicals.ts`, the pure `lib/spreadTaChoices.ts`), `global_universe` (Universe ›
-  Global's table: `lib/globalUniverseRows.ts`, `lib/earningsStatus.ts`, the pure `lib/globalUniverseChoices.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  Global's table: `lib/globalUniverseRows.ts`, `lib/earningsStatus.ts`, the pure `lib/globalUniverseChoices.ts`),
+  `wall_scan` (a wall's scan panel: the wall's names as the page orders them, `research.ts` `wallTickersFor`, each
+  series and the tiles' detectors, `lib/wallScanRun.ts`; its kinds, limits and list the pure `lib/wallScanChoices.ts`),
+  `mtf_setups` (MTF Setups' Run scan and Net bias: `lib/mtfRun.ts` `runMtfTargets`, `mtfNetBias`; its settings the pure
+  `lib/mtfDefaults.ts`, read through `settingDoc.ts` `MTF_FIELDS` / `mtfSettingsAsk` as its nightly screen reads them). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page
@@ -824,7 +828,10 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `regimeScreenSpec` with the Regimes view's settings, `lib/earningsReactionDefaults.ts` `earningsReactionScreenSpec` with
   Earnings reaction's settings, menus and choices, which `lib/earningsReaction` re-exports, `lib/seasonalUpcomingAlert.ts`
   `seasonalUpcomingScreenSpec` with the Upcoming panel's look-ahead menu and opening state in
-  `lib/seasonalUpcomingDefaults.ts` and the page's scan in `lib/seasonalSettings.ts` `seasonalScanOf` / `seasonalScanOnBars`), and where
+  `lib/seasonalUpcomingDefaults.ts` and the page's scan in `lib/seasonalSettings.ts` `seasonalScanOf` / `seasonalScanOnBars`,
+  `lib/mtfDefaults.ts` `mtfScreenSpec` with MTF Setups' settings, defaults, horizons and scan scopes, which
+  `lib/mtfEngine` re-exports, `lib/wallScanChoices.ts` `wallScanScreenSpec` with the wall scan panel's kinds, limits
+  and history menu), and where
   the page builds it from what it has loaded, the spec is built in the screens' worker by the page's own code
   (`server/alerts/pageScreenSpecs.ts` `SCREEN_SPECS`, ids `research-screen-<kind>`), which answers it with the
   page's name, reopen state, and the names it left out; a page's refusal comes back as `{ refused }`. No names = the
@@ -835,9 +842,13 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   `analogsAsked`, `pairRankSetup`; Pair Rank's settings as the connector takes them are `server/mcp/pairRankAsk.ts`,
   for its run and its screen, and the fields two tools take are `server/mcp/settingDoc.ts`'s: Dislocations', and a macro
   regime's, `REGIME_FIELDS` / `regimeSpecOf`, which `macro_regimes` reads too, and Seasonal Patterns' scan,
-  `SEASONAL_SCAN_FIELDS`, which `seasonality`'s course study reads too). A page whose "Alert me" passes no preset kind (Trend Template, HARSI deciles) is saved with its keys,
+  `SEASONAL_SCAN_FIELDS`, which `seasonality`'s course study reads too, MTF Setups' `MTF_FIELDS` / `mtfSettingsAsk`, which
+  run_page's `mtf_setups` reads too, and a wall scan's `WALL_SCAN_FIELDS`). A page whose "Alert me" passes no preset kind (Trend Template, HARSI deciles) is saved with its keys,
   which it doesn't apply when the screen is opened: the tool says so.
-  A screen that hasn't run once is never saved. Tests: `page-runs` and `mcp.test.ts`.
+  A screen that hasn't run once is never saved. Where a page's "Alert me" and its Templates bar keep the same state
+  (MTF Setups, the Pair Screener, and Correlation's scan presets, `lib/dislocPresets.ts`), `save_page_template` saves
+  that state as a template (`pageTemplateKeys.ts` `SCREEN_TEMPLATE_PAGES`), built by the screen with nothing run.
+  Tests: `page-runs` and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the

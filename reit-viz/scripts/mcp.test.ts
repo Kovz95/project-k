@@ -6524,6 +6524,152 @@ test("global_universe: Universe › Global's table through a try, as the page op
   await c.close();
 });
 
+test("wall_scan: a wall's scan panel through a try, the wall by id or name, the panel's options as asked; its nightly screen; refusals", async () => {
+  const { tokens } = await connect(await login(), "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const wallsKey = "walls:v1", had = site.prefs.get(wallsKey);
+  const office = { id: "w-a", name: "Office", source: { kind: "list", tickers: ["AAA", "BBB"] }, layout: "4x2", template: { metrics: ["P/FFO FY2"], sync: true }, createdAt: 1, updatedAt: 1 };
+  site.prefs.set(wallsKey, { walls: [office] });
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 200, data: { names: 2, found: 1, listed: 1, hits: [{ ticker: "AAA" }] } };
+  const out = await call("run_page", pageArgs("wall_scan", { wall: "office" }));
+  assert.equal(out.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-wall-scan", fresh: false, spec: { wall: office, opts: {}, seriesMode: "tile", kinds: null, dir: "all" } }, "the panel as it opens: its options are the worker's");
+  await call("run_page", pageArgs("wall_scan", { wall: "w-a", patterns: false, levels: true, macd_sr: true, series: "close", bars: "weekly", recent_bars: 20, sensitivity: 70, near_pct: 2, history: 0, kinds: ["pattern", "tl-break"], direction: "bear" }));
+  assert.deepEqual((site.tryPosts[1] as { spec: Record<string, unknown> }).spec, {
+    wall: office, opts: { patterns: false, levels: true, macdSr: true, bars: "weekly", recentBars: 20, sensitivity: 70, nearPct: 2, historyBars: 0 }, seriesMode: "close",
+    kinds: { pattern: true, "tl-near": false, "tl-break": true, "sr-break": false, "tl-intact": false, "sr-intact": false, "macdsr-break": false, "macdsr-intact": false }, dir: "bear",
+  }, "the panel's own names for what was asked");
+  const posts = site.tryPosts.length;
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "Nope" }))).error!, /no wall is called "Nope"/);
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "w-a", history: 100 }))).error!, /history is one of 252, 504, 756, 1260, 0/);
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "w-a", recent_bars: 501 }))).error!, /recent_bars/);
+  assert.match((await call("run_page", pageArgs("wall_scan", { wall: "w-a", kinds: ["nope"] }))).error!, /kinds/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  // Its nightly screen: the worker builds the panel's spec; the cards open the wall.
+  const built = { spec: { wallId: "w-a" }, summary: "s", name: "Office · wall scan", config: null, asked: {}, route: "/wall/w-a/1" };
+  site.tryData["research-screen-wall-scan"] = built;
+  const before = site.screens.length;
+  site.tryPosts.length = 0;
+  await call("page_screen", { screen: "wall_scan", settings: { wall: "Office", trendlines: false, direction: "bull" } });
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-wall-scan", spec: { wallId: "w-a", wallName: "Office", opts: { trendlines: false }, seriesMode: "tile", kinds: null, dir: "bull" }, fresh: false });
+  site.tryData["wall-scan"] = [];
+  await call("save_page_screen", { screen: "wall_scan", settings: { wall: "Office" } });
+  const saved = site.screens.at(-1) as Record<string, unknown>;
+  assert.deepEqual([site.screens.length, saved.screenId, saved.route, saved.presetKey, saved.config], [before + 1, "wall-scan", "/wall/w-a/1", null, null], "its cards open the wall");
+  site.screens = site.screens.slice(0, before);
+  delete site.tryData["research-screen-wall-scan"]; delete site.tryData["wall-scan"];
+  // A wall the Walls page only shows as a starter isn't saved: the night can't read it.
+  site.prefs.delete(wallsKey);
+  assert.match((await call("page_screen", { screen: "wall_scan", settings: { wall: "Office" } })).error!, /no wall is called "Office"/);
+  if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+  await c.close();
+});
+
+test("mtf_setups: MTF Setups' Run scan through a try, the page's settings as its switches set them; its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("mtf_setups", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const { DEFAULT_MTF_SETTINGS: MTF, defaultsForBase } = await import("@/lib/mtfDefaults");
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 200, data: { scope: "Universe", qualified: 3, rows: [] } };
+  assert.equal((await call({})).error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-mtf-setups", fresh: false, spec: { tickers: [], settings: { ...MTF, ...defaultsForBase(MTF.baseTf), baseTf: MTF.baseTf }, onlyActive: false, limit: 50 } }, "the page as it opens, on the Universe");
+  await call({ tickers: ["aaa", "bbb"], base: "weekly", target_pct: 4, horizon: "3M", as_of: "2025-01-31", only_active: true, limit: 10 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    tickers: ["AAA", "BBB"], settings: { ...MTF, ...defaultsForBase("W"), baseTf: "W", targetPct: 4, horizonLabel: "3M" }, asOf: "2025-01-31", onlyActive: true, limit: 10,
+  }, "the base's own defaults, then the fields given");
+  await call({ pairs: ["AAA/BBB"] });
+  assert.deepEqual((site.tryPosts[2] as { spec: Record<string, any> }).spec.pairs, [["AAA", "BBB"]]);
+  assert.equal((site.tryPosts[2] as { spec: Record<string, any> }).spec.settings.targetPct, 1.5, "pairs open at the page's 1.5%");
+  const posts = site.tryPosts.length;
+  assert.match((await call({ tickers: ["AAA"], pairs: ["AAA/BBB"] })).error!, /names or pairs/);
+  assert.match((await call({ base: "weekly", horizon: "5d" })).error!, /horizon on a weekly base is one of/);
+  assert.match((await call({ pairs: ["AAA/BBB"], metric: "P/FFO FY2" })).error!, /metric is for single names/);
+  assert.match((await call({ base: "hourly", metric: "P/FFO FY2" })).error!, /daily base or longer/);
+  assert.match((await call({ as_of: "31/01/2025" })).error!, /as_of/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
+test("save_page_template on a page screen's state: MTF Setups' and the Pair Screener's Templates bars, Correlation's scan presets; delete_saved", async () => {
+  const { tokens } = await connect(await login(), "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const { SCREEN_TEMPLATE_PAGES } = await import("../server/mcp/pageTemplateKeys");
+  const { PAGE_SCREENS } = await import("../server/mcp/pageScreens");
+  const { dislocPresetOf, dislocPresetsWithSaved } = await import("../client/src/lib/dislocPresets");
+  const stash = Object.fromEntries(Object.values(SCREEN_TEMPLATE_PAGES).map((T) => [T.key, site.prefs.get(T.key)]));
+  for (const T of Object.values(SCREEN_TEMPLATE_PAGES)) site.prefs.delete(T.key);
+  const tries = site.tryPosts.length;
+  // MTF Setups: the state its "Alert me" reopens (the page's serialize, which its bar captures), no names on a typed
+  // scope; on the Universe scope, that scope's names.
+  const mtfCfg = { ticker: "AAA", scope: "single", settings: { baseTf: "W" } };
+  site.tryData["research-screen-mtf-setups"] = { spec: { targets: [{ kind: "ticker", ticker: "AAA" }], settings: {} }, summary: "s", name: "MTF Setups · Single · AAA", config: mtfCfg, asked: {} };
+  const m1 = (await run("save_page_template", { page: "mtf", name: " Weekly AAA ", tickers: ["aaa"], settings: { base: "weekly" } })).data;
+  const mtfKey = SCREEN_TEMPLATE_PAGES.mtf.key;
+  const mStored = site.prefs.get(mtfKey) as PagePreset[];
+  assert.deepEqual(mStored, presetsWithSaved([], "Weekly AAA", mtfCfg, "bloomberg", undefined, Number(mStored[0].id.slice(3))), "the bar's own list, no names on a typed scope");
+  assert.deepEqual([m1.saved, m1.page, m1.name, m1.id, m1.names_kept, m1.templates_now], [true, "MTF Setups", "Weekly AAA", `mtf:${mStored[0].id}`, 0, 1]);
+  assert.equal((site.tryPosts.at(-1) as { spec: { settings: { baseTf: string } } }).spec.settings.baseTf, "W", "the screen's settings, read as page_screen reads them");
+  site.tryData["research-screen-mtf-setups"] = { spec: { targets: [{ kind: "ticker", ticker: "AAA" }, { kind: "ticker", ticker: "BBB" }], settings: {} }, summary: "s", name: "MTF Setups · Universe", config: { scope: "universe" }, asked: {} };
+  await run("save_page_template", { page: "mtf", name: "Everything" });
+  assert.deepEqual((site.prefs.get(mtfKey) as PagePreset[])[1].universe!.tickers, ["AAA", "BBB"], "the Universe scope's names, as its bar keeps them");
+  assert.deepEqual((await run("save_page_template", { page: "mtf", name: "Weekly AAA", tickers: ["AAA"] })).data.saved, false, "a twin is kept unless replace");
+  assert.match((await run("save_page_template", { page: "mtf", name: "X", frequency: "weekly" })).error!, /takes no frequency or period/);
+  assert.match((await run("save_page_template", { page: "mtf", name: "X", settings: { base: "weekly", horizon: "5d" } })).error!, /horizon on a weekly base/);
+  // The Pair Screener: its "Alert me"'s state (built on the main thread), the names with it.
+  const ps = (await run("save_page_template", { page: "pairscreener", name: "Two", tickers: ["aaa", "BBB"], settings: { model: "ratio" } })).data;
+  const pStored = site.prefs.get(SCREEN_TEMPLATE_PAGES.pairscreener.key) as PagePreset[];
+  assert.deepEqual([ps.saved, pStored.length, pStored[0].config.model, "universePin" in pStored[0].config, pStored[0].universe!.tickers], [true, 1, "ratio", false, ["AAA", "BBB"]], "the pin is page state, as the bar's own save drops it");
+  // Correlation's scan presets: the page's own list (lib/dislocPresets), the names the scan ran on.
+  const dCfg = { mode: "breakdown", scope: "universe", manual: ["AAA", "BBB"], colFilters: {}, idioColFilters: {} };
+  site.tryData["research-screen-corr-dislocation"] = { spec: { tickers: ["AAA", "BBB"] }, summary: "s", name: "Dislocations", config: dCfg, asked: {} };
+  const d1 = (await run("save_page_template", { page: "disloc", name: "Breaks", tickers: ["AAA", "BBB"] })).data;
+  const dKey = SCREEN_TEMPLATE_PAGES.disloc.key;
+  const dStored = site.prefs.get(dKey) as { id: string; name: string; universe: { tickers: string[]; savedAt: string } }[];
+  assert.deepEqual(dStored, dislocPresetsWithSaved([], dislocPresetOf("Breaks", dCfg, { tickers: ["AAA", "BBB"], savedAt: dStored[0].universe.savedAt }, Number(dStored[0].id.slice(3)))), "the page's savePreset list");
+  assert.deepEqual([d1.saved, d1.id, d1.page, "data_source" in d1], [true, `disloc:${dStored[0].id}`, "Correlation › Dislocations (scan presets)", false]);
+  await run("save_page_template", { page: "disloc", name: "Breaks", tickers: ["AAA", "BBB"], replace: true });
+  assert.equal((site.prefs.get(dKey) as unknown[]).length, 1, "a preset of the name is replaced, as the page's save does");
+  // delete_saved lists and deletes them with the Research pages'.
+  const listed = (await run("delete_saved", { kind: "page_template" })).data;
+  assert.deepEqual(listed.saved.filter((x: { page: string }) => /MTF|Pair Screener|Correlation/.test(x.page)).map((x: { name: string }) => x.name).sort(), ["Breaks", "Everything", "Two", "Weekly AAA"]);
+  await run("delete_saved", { kind: "page_template", which: `disloc:${(site.prefs.get(dKey) as { id: string }[])[0].id}` });
+  assert.deepEqual(site.prefs.get(dKey), []);
+  // Each bar's own capture is the page's "Alert me" state, and its pref the screen's preset key; Correlation's save is the module's.
+  const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", "client/src", f), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src("pages/MTFSetups.tsx"), /<PagePresets\s+storageKey="reit-viz:mtf-setups:presets"\s+capture=\{serialize\}[\s\S]{0,200}?universe=\{\(\) => \(scope === "universe" \? universeTickers : null\)\}/);
+  assert.match(src("pages/MTFSetups.tsx"), /getConfig=\{serialize\}/);
+  const psSrc = src("components/screener/PairsCointegrationScreener.tsx");
+  const cap = "() => { const { allResults: _r, ...cfg } = getWorkspaceState() as any; return cfg; }";
+  assert.ok(psSrc.includes(`capture={${cap}}`) && psSrc.includes(`getConfig={${cap}}`) && psSrc.includes("universe={() => tickerList}"));
+  assert.ok(src("pages/Correlation.tsx").includes("dislocPresetOf(name, { ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters }, makeTemplateUniverse(scopeTickersRef.current), Date.now());"));
+  assert.ok(src("pages/Correlation.tsx").includes("getConfig={() => ({ ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters })}"), "the state its \"Alert me\" reopens");
+  for (const [k, T] of Object.entries(SCREEN_TEMPLATE_PAGES)) {
+    const p = PAGE_SCREENS.find((x) => x.screen === T.screen)!;
+    assert.ok(p, k);
+    if (!T.format) assert.equal(p.presetKey, T.key, `${k}: the bar's pref is its screen's preset key`);
+  }
+  assert.ok(site.tryPosts.length > tries);
+  for (const id of ["research-screen-mtf-setups", "research-screen-corr-dislocation"]) delete site.tryData[id];
+  for (const [key, v] of Object.entries(stash)) if (v === undefined) site.prefs.delete(key); else site.prefs.set(key, v);
+  await c.close();
+});
+
 test("chart_patterns: Charts' Patterns panel through a try, the panel as it opens; its refusals", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -6706,7 +6852,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict", "si_verdict", "spread_technicals", "global_universe"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict", "si_verdict", "spread_technicals", "global_universe", "wall_scan", "mtf_setups"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -6766,7 +6912,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate, pair_ratios); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict); Short Interest (si_verdict); Yield Correlation (spread_technicals); Universe (global_universe)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict); Short Interest (si_verdict); Yield Correlation (spread_technicals); Universe (global_universe); Walls (wall_scan); MTF Setups (mtf_setups)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();
@@ -11017,7 +11163,7 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
 
   // page_runs lists them, and each one's settings read off its schema.
   const listed = (await run("page_runs", {})).data;
-  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction", "seasonal_upcoming"]);
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles", "pair_rank", "pair_screener", "corr_dislocation", "regime_flip", "earnings_reaction", "seasonal_upcoming", "mtf_setups", "wall_scan"]);
   const rk = (await run("page_runs", { screen: "ranking" })).data;
   assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
     ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);
@@ -11241,11 +11387,33 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
   assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { lookahead_days: 45 } })).error!, /lookahead_days is one of 14, 30, 60, 90/);
   assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { change: "pct" } })).error!, /change is for an outcome metric/);
   assert.match((await run("page_screen", { screen: "seasonal_upcoming", settings: { starts: "daily" } })).error!, /starts/);
+  // MTF Setups: the page's switches in order (the scope, the base, then each field).
+  site.tryData["research-screen-mtf-setups"] = { ...built, spec: { targets: [], settings: {} }, name: "MTF Setups · Single · AAA", config: {} };
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "mtf_setups", tickers: ["aaa"], settings: { base: "weekly", hit_rate_pct: 60, cooldown_bars: 3, metric: "P/FFO FY2" } });
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-mtf-setups", spec: { settings: {
+    baseTf: "W", targetPct: 3, cooldownBars: 3, minOccurrences: 6, hitRateThreshold: 0.6, horizonLabel: "1M", freqFloorPerYear: 1, deepScan: true, condMetric: "P/FFO FY2",
+  }, tickers: ["AAA"] }, fresh: false }, "the weekly base's density defaults, then the fields given");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "mtf_setups", settings: { pairs: ["aaa/bbb", "CCC/DDD"], horizon: "2W" } });
+  const mp = (site.tryPosts[0] as Record<string, any>).spec;
+  assert.deepEqual([mp.pairs, mp.settings.targetPct, mp.settings.horizonLabel, mp.tickers], [[["AAA", "BBB"], ["CCC", "DDD"]], 1.5, "2W", []], "pairs open at the page's pair target");
+  site.tryPosts.length = 0;
+  await run("page_screen", { screen: "mtf_setups", settings: { pairs: ["AAA/BBB"], target_pct: 2 } });
+  assert.equal((site.tryPosts[0] as Record<string, any>).spec.settings.targetPct, 2, "a target typed stays");
+  await run("save_page_screen", { screen: "mtf_setups", tickers: ["AAA"] });
+  const sm = site.screens.at(-1) as Saved;
+  assert.deepEqual([sm.screenId, sm.route, sm.presetKey], ["mtf-setups", "/mtf-setups", "reit-viz:mtf-setups:presets"]);
+  delete site.tryData["research-screen-mtf-setups"];
+  assert.match((await run("page_screen", { screen: "mtf_setups", settings: { base: "monthly", horizon: "1W" } })).error!, /horizon on a monthly base is one of 1M, 2M, 3M, 6M, 1Y/);
+  assert.match((await run("page_screen", { screen: "mtf_setups", tickers: ["AAA"], settings: { pairs: ["AAA/BBB"] } })).error!, /give names or pairs, one of the two/);
+  assert.match((await run("page_screen", { screen: "mtf_setups", settings: { pairs: ["AAA/BBB"], metric: "P/FFO FY2" } })).error!, /metric is for single names/);
+  assert.match((await run("page_screen", { screen: "mtf_setups", tickers: ["AAA"], settings: { base: "hourly", metric: "P/FFO FY2" } })).error!, /metric needs a daily base or longer/);
   site.tryGate = new Promise<void>((r) => { open = r; });
   site.tryData["research-screen-ranking"] = { ...built, name: "Ranking · slow" };
   const pending = run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"], avg_days: 5 } });
   const waiting = (await pending).data;
-  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 16]);
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 17]);
   open(); site.tryGate = null;
   await tryRuns.busy();
   site.screens = site.screens.slice(0, before);

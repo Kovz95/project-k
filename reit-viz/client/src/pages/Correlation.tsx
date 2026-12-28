@@ -54,6 +54,7 @@ import { loadDislocDetail } from "@/lib/dislocDetail";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { useUniversePin, isTemplateUniverse, makeTemplateUniverse, type TemplateUniverse, type PinMode } from "@/lib/universePin";
+import { DISLOC_PRESETS_KEY, dislocPresetName, dislocPresetOf, dislocPresetsWithSaved } from "@/lib/dislocPresets";
 import { UniversePinBanner } from "@/components/UniversePinBanner";
 import { useAlertApply, peekAlertApply } from "@/lib/alerts";
 const DISLOC_ALERT_KEY = "page:disloc";
@@ -830,7 +831,6 @@ interface DislocPreset {
 }
 /** Scans up to this many pairs may run on the page. It's where the scan used to stop. */
 type ScanName = { ticker: string; subindustry?: string; inWorkbook: boolean };
-const DISLOC_PRESETS_KEY = "reit-viz:disloc-scan-presets";
 const DISLOC_LAST_KEY = "reit-viz:disloc-last-config";
 function loadDislocPresets(): DislocPreset[] {
   try {
@@ -1071,9 +1071,10 @@ function DislocationScanPanel({
     saveServerPref(DISLOC_LAST_KEY, { ...currentConfig(), universePin: universePin.serialize() }, 800);
   }, [currentConfig, universePin.serialize]);
   const savePreset = useCallback(() => {
-    const name = presetName.trim() || `Preset ${presets.length + 1}`;
-    const p: DislocPreset = { id: `dp-${Date.now()}`, name, ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters, universe: makeTemplateUniverse(scopeTickersRef.current) };
-    const next = [...presets.filter((x) => x.name !== name), p];
+    // The save itself: lib/dislocPresets (the connector's save_page_template writes the same).
+    const name = dislocPresetName(presetName, presets.length);
+    const p: DislocPreset = dislocPresetOf(name, { ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters }, makeTemplateUniverse(scopeTickersRef.current), Date.now());
+    const next = dislocPresetsWithSaved(presets, p);
     setPresets(next);
     persistDislocPresets(next);
     setPresetName("");

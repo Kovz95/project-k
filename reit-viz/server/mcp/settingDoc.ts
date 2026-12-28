@@ -4,6 +4,10 @@ import { z } from "zod";
 import { DISLOC_MODES } from "@/lib/correlationRuns";
 import { DRIVERS, REGIME_PRESETS, normalizeSpec as normalizeRegimeSpec, type DriverId, type RegimeSpec } from "@shared/macroRegimes";
 import { SEASONAL_GRIDS, SEASONAL_LIMITS as SL, type SeasonalGrid } from "@shared/seasonalScan";
+import { WALL_SCAN_BOUNDS as WSB, WALL_SCAN_HISTORY, WALL_SCAN_KIND_LABEL, type WallScanDir, type WallScanSeriesMode } from "@/lib/wallScanChoices";
+import type { WallScanKind, WallScanOptions } from "@/lib/wallScan";
+import { DEFAULT_MTF_SETTINGS as MTF, PAIR_DEFAULT_TARGET, defaultsForBase, horizonsForBase, targetOnScope, type MtfBase, type MtfSettings } from "@/lib/mtfDefaults";
+import { isPriceMetric } from "@shared/metricChange";
 
 type Row = Record<string, any>;
 
@@ -42,6 +46,69 @@ export const SEASONAL_SCAN_FIELDS = {
   lengths: z.number().int().min(1).max(SL.maxSteps), starts: z.enum(SEASONAL_GRIDS.map((g) => g.key) as [SeasonalGrid, ...SeasonalGrid[]]),
   min_years: z.number().int().min(SL.minYears).max(SL.maxYears), distinct: z.boolean(),
 };
+
+/** MTF Setups' settings (lib/mtfDefaults), as its nightly screen and run_page's mtf_setups take them: the base's word,
+ *  each field optional where the base or the scope sets it. */
+export const MTF_BASE_WORD: Record<MtfBase, "hourly" | "daily" | "weekly" | "monthly"> = { H: "hourly", D: "daily", W: "weekly", M: "monthly" };
+export const MTF_FIELDS = {
+  pairs: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/)).min(1).max(200).optional().describe("\"A/B\": pairs' ratios, in place of names"),
+  base: z.enum(["hourly", "daily", "weekly", "monthly"]).default(MTF_BASE_WORD[MTF.baseTf]).describe("the bars the scan steps on"),
+  target_pct: z.number().min(0).max(100).optional().describe(`the move a setup must reach, % (${MTF.targetPct}, or ${PAIR_DEFAULT_TARGET} on pairs)`),
+  min_occurrences: z.number().int().min(1).max(1000).optional().describe("Min N: the fewest turns a setup qualifies on (by base)"),
+  hit_rate_pct: z.number().min(0).max(100).default(MTF.hitRateThreshold * 100).describe("Hit% >: the share of turns reaching the target within the horizon"),
+  horizon: z.string().optional().describe(`the horizon the hit rate is read at, one of the base's: ${(["H", "D", "W", "M"] as const).map((b) => `${MTF_BASE_WORD[b]} ${horizonsForBase(b).map((h) => h.label).join("/")}`).join("; ")}`),
+  cooldown_bars: z.number().int().min(0).max(1000).optional().describe("base bars skipped after a turn (by base)"),
+  freq_floor: z.number().min(0).max(52).optional().describe("the fewest turns a year a setup must average (by base)"),
+  deep_scan: z.boolean().default(MTF.deepScan).describe("triples, seeded from the qualified pairs"),
+  metric: z.string().min(1).max(80).optional().describe("conditions on this workbook metric instead of price"),
+};
+type MtfAsk = { pairs?: string[]; base: "hourly" | "daily" | "weekly" | "monthly"; target_pct?: number; min_occurrences?: number; hit_rate_pct: number; horizon?: string; cooldown_bars?: number; freq_floor?: number; deep_scan: boolean; metric?: string };
+/** The page's settings as its switches set them, in their order: the scope (pairs swap the default target), the base
+ *  (its density defaults), then each field given; and the pairs as legs. `names`: how many names were given beside. */
+export function mtfSettingsAsk(s: MtfAsk, names: number): { settings: MtfSettings; pairs?: string[][] } {
+  if (s.pairs && names) throw new Error("give names or pairs, one of the two");
+  const baseTf = (Object.keys(MTF_BASE_WORD) as MtfBase[]).find((b) => MTF_BASE_WORD[b] === s.base)!;
+  if (s.metric && s.pairs) throw new Error("metric is for single names: the page reads a pair's ratio on price");
+  if (s.metric && baseTf === "H") throw new Error("metric needs a daily base or longer: the page reads a metric on daily bars and up");
+  // The page's switches in order: the scope (pairs swap the default target), the base (its density defaults), then each field.
+  let st = targetOnScope({ ...MTF, ...defaultsForBase(baseTf), baseTf }, "single", s.pairs ? (s.pairs.length === 1 ? "pair" : "combos") : "single");
+  const horizons = horizonsForBase(baseTf).map((h) => h.label);
+  if (s.horizon != null && !horizons.includes(s.horizon)) throw new Error(`horizon on a ${s.base} base is one of ${horizons.join(", ")}`);
+  st = {
+    ...st, hitRateThreshold: s.hit_rate_pct / 100, deepScan: s.deep_scan,
+    ...(s.target_pct != null ? { targetPct: s.target_pct } : {}), ...(s.min_occurrences != null ? { minOccurrences: s.min_occurrences } : {}),
+    ...(s.horizon != null ? { horizonLabel: s.horizon } : {}), ...(s.cooldown_bars != null ? { cooldownBars: s.cooldown_bars } : {}),
+    ...(s.freq_floor != null ? { freqFloorPerYear: s.freq_floor } : {}), ...(s.metric && !isPriceMetric(s.metric) ? { condMetric: s.metric } : {}),
+  };
+  const pairs = s.pairs?.map((p: string) => p.split("/").map((t) => t.trim().toUpperCase()));
+  return { settings: st, ...(pairs ? { pairs } : {}) };
+}
+
+/** The Walls page's scan panel (lib/wallScanChoices), as run_page's wall_scan and the wall's nightly screen take it;
+ *  a field left out is the panel's opening value (lib/wallScan DEFAULT_WALL_SCAN, read in the worker). */
+const WALL_SCAN_KINDS = Object.keys(WALL_SCAN_KIND_LABEL) as [WallScanKind, ...WallScanKind[]];
+export const WALL_SCAN_FIELDS = {
+  patterns: z.boolean().optional().describe("chart patterns (Pattern Recognition)"), trendlines: z.boolean().optional().describe("trendlines (Trendlines v2)"),
+  levels: z.boolean().optional().describe("horizontal S/R level breaks"), macd_sr: z.boolean().optional().describe("MACD S/R levels (off on the panel)"),
+  intact: z.boolean().optional().describe("also list key lines and levels that haven't broken, with distance"),
+  series: z.enum(["tile", "close"]).default("tile").describe("each tile's plotted metric, or the share price"),
+  bars: z.enum(["daily", "weekly"]).optional().describe("daily, or each completed week's last value"),
+  recent_bars: z.number().int().min(WSB.recentBars[0]).max(WSB.recentBars[1]).optional().describe("a pattern must complete, a line break, within this many trading days"),
+  sensitivity: z.number().min(WSB.sensitivity[0]).max(WSB.sensitivity[1]).optional().describe("pattern sensitivity: 0 strict … 100 loose"),
+  near_pct: z.number().min(WSB.nearPct[0]).max(WSB.nearPct[1]).optional().describe("\"at trendline\": the last value within this % of the line"),
+  history: z.number().int().refine((d) => WALL_SCAN_HISTORY.some((h) => h.bars === d), `history is one of ${WALL_SCAN_HISTORY.map((h) => h.bars).join(", ")} trading days (0 = all)`).optional(),
+  kinds: z.array(z.enum(WALL_SCAN_KINDS)).min(1).optional().describe(`the kinds listed (${WALL_SCAN_KINDS.map((k) => `${k}: ${WALL_SCAN_KIND_LABEL[k]}`).join(", ")}); left out, all`),
+  direction: z.enum(["all", "bull", "bear"]).default("all"),
+};
+type WallScanAsk = { [K in keyof typeof WALL_SCAN_FIELDS]?: unknown } & { series: WallScanSeriesMode; direction: WallScanDir; kinds?: WallScanKind[] };
+/** What was asked, as the panel holds it: the options changed (the rest the panel's), the series, the kinds ticked, the side. */
+export function wallScanAsk(a: WallScanAsk): { opts: Partial<WallScanOptions>; seriesMode: WallScanSeriesMode; kinds: Record<WallScanKind, boolean> | null; dir: WallScanDir } {
+  const opts: Partial<WallScanOptions> = Object.fromEntries(Object.entries({
+    patterns: a.patterns, trendlines: a.trendlines, levels: a.levels, macdSr: a.macd_sr, intact: a.intact, bars: a.bars === "daily" ? undefined : a.bars,
+    recentBars: a.recent_bars, sensitivity: a.sensitivity, nearPct: a.near_pct, historyBars: a.history,
+  }).filter(([, v]) => v !== undefined));
+  return { opts, seriesMode: a.series, kinds: a.kinds ? Object.fromEntries(WALL_SCAN_KINDS.map((k) => [k, a.kinds!.includes(k)])) as Record<WallScanKind, boolean> : null, dir: a.direction };
+}
 
 /** The workbook's classification levels, as the pages' "within" and group settings take them. */
 export const CLASS_LEVELS = ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"] as const;

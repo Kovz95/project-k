@@ -1584,6 +1584,74 @@ test("research-screen-seasonal-upcoming: the Upcoming panel's \"Alert me\" on th
   assert.ok(sec.includes('import { RANK_OPTIONS, SEASONAL_SETTINGS_DEFAULTS, type SeasonalSettings } from "@/lib/seasonalSettings";') && !sec.includes("export const RANK_OPTIONS"));
 });
 
+test("research-screen-mtf-setups: the scan's \"Alert me\" on each of the page's scopes as names or pairs are given", async () => {
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-mtf-setups"] as typeof run;
+  const [M, G] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/scanScopeDefaults")]);
+  writes.length = 0;
+  const st = { ...M.DEFAULT_MTF_SETTINGS, baseTf: "W" as const, ...M.defaultsForBase("W"), targetPct: 4 };
+  const one = await SS({ tickers: ["up1"], settings: st });
+  const t1 = [{ kind: "ticker" as const, ticker: "UP1" }];
+  const page = M.mtfScreenSpec(t1, st, "");
+  assert.ok("spec" in page);
+  assert.deepEqual([one.spec, one.summary, one.name, one.names], [page.spec, page.summary, "MTF Setups · Single · UP1", 1]);
+  assert.deepEqual(Object.keys(one.spec), ["targets", "settings"]);
+  const base = { customLegs: ["", "", ""], customDir: "long", onlyActive: false, gridOpen: false, groupScope: G.wholeWorkbookScope(), colFilters: {}, universePin: null };
+  assert.deepEqual(one.config, { ticker: "UP1", settings: st, ...base, scope: "single", listTickers: [], pairA: "", pairB: "", combo: { legs: [], pairs: [] } }, "the page's serialize keys");
+  assert.deepEqual(Object.keys(one.config!), ["ticker", "settings", "customLegs", "customDir", "onlyActive", "gridOpen", "scope", "listTickers", "pairA", "pairB", "groupScope", "combo", "colFilters", "universePin"]);
+  const list = await SS({ tickers: ["UP1", "DN1", "OFFX"], settings: st });
+  assert.deepEqual([list.name, list.config!.scope, list.config!.listTickers, list.names], ["MTF Setups · Ticker list", "list", ["UP1", "DN1", "OFFX"], 3], "typed names, as the page's list scope takes them");
+  const pr = await SS({ pairs: [["up1", "dn1"]], settings: st });
+  assert.deepEqual([pr.name, pr.spec.targets, pr.config!.scope, pr.config!.pairA, pr.config!.pairB], ["MTF Setups · Pair · UP1/DN1", [{ kind: "pair", a: "UP1", b: "DN1" }], "pair", "UP1", "DN1"]);
+  const cb = await SS({ pairs: [["UP1", "DN1"], ["UP2", "DN2"]], settings: st });
+  assert.deepEqual([cb.name, cb.config!.scope, cb.config!.combo], ["MTF Setups · Pair combos", "combos", { legs: [], pairs: [
+    { tickerA: "UP1", tickerB: "DN1", a: "UP1", b: "DN1", label: "UP1/DN1", id: "UP1/DN1", kind: "pair" }, { tickerA: "UP2", tickerB: "DN2", a: "UP2", b: "DN2", label: "UP2/DN2", id: "UP2/DN2", kind: "pair" },
+  ] }], "explicit pairs, which the combo picker restores ahead of its legs");
+  const all = await SS({ settings: {} });
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  assert.deepEqual([all.name, all.config!.scope, all.spec.targets.map((t: { ticker: string }) => t.ticker)], ["MTF Setups · Universe", "universe", (await fetchWorkbookTickers()).map((t) => t.ticker.toUpperCase())], "no names: the whole workbook");
+  assert.deepEqual(all.spec.settings, M.mtfSettingsOf({}), "the page's defaults");
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/MTFSetups.tsx", "utf8");
+  for (const s of ["presetKey={MTF_ALERT_KEY}", "defaultName={mtfScreenName(scope, scanTargets)}", "getSpec={() => mtfScreenSpec(scanTargets, settings, asOf)}", "getConfig={serialize}",
+    "if (isPairScope(s) !== isPairScope(prev)) setSettings((st) => targetOnScope(st, prev, s));", "setSettings(mtfSettingsOf(s.settings))"]) assert.ok(src.includes(s), s);
+  assert.ok(!/const SCOPE_LABEL|PAIR_DEFAULT_TARGET = /.test(src), "one copy: lib/mtfDefaults");
+  assert.match(fs.readFileSync("client/src/lib/mtfEngine.ts", "utf8"), /export \* from "@\/lib\/mtfDefaults";/);
+});
+
+test("research-mtf-setups: MTF Setups' Run scan by its own code (lib/mtfRun), the scope from what was asked, the table as it opens and the Net bias", async () => {
+  const PR = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-mtf-setups"] as typeof run;
+  const [M, R, TS] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/mtfRun"), import("@/lib/tableSortRows")]);
+  writes.length = 0;
+  const st = { ...M.DEFAULT_MTF_SETTINGS, baseTf: "W" as const, ...M.defaultsForBase("W"), deepScan: false, hitRateThreshold: 0.4, minOccurrences: 3, freqFloorPerYear: 0 };
+  const out = await PR({ tickers: ["up1", "dn1"], settings: st, asOf: "", onlyActive: false, limit: 5 });
+  // The page's run on the same scope, as its Run button calls it.
+  const targets = [{ kind: "ticker" as const, ticker: "UP1" }, { kind: "ticker" as const, ticker: "DN1" }];
+  const page = await R.runMtfTargets(targets, { settings: st, scope: "list", bundle: null, asOf: "", metricSel: null, cancelRef: { current: false } });
+  assert.ok(page.scan.qualified.length > 5, "the fixture's walks qualify setups");
+  const order = TS.sortRowsBy(page.scan.qualified, (r) => r.hitRate, "hitRate", "desc");
+  assert.deepEqual([out.scope, out.names, out.qualified, out.combos_evaluated, out.base_bars, out.note, out.listed], ["Ticker list", 2, page.scan.qualified.length, page.scan.combosEvaluated, page.scan.baseBars, page.note, order.length]);
+  assert.deepEqual(out.rows.map((r: any) => [r.symbol, r.setup, r.direction, r.occurrences, r.last_fired, r.active_now]), order.slice(0, 5).map((r) => [r.symbol, r.legs.map((l) => l.label).join(" + "), r.direction, r.occurrences, r.lastFiredLabel, r.activeNow]));
+  assert.deepEqual(out.net_bias, R.mtfNetBias(page.scan.qualified));
+  assert.ok(out.rows.every((r: any, i: number) => i === 0 || r.hit_rate_pct <= out.rows[i - 1].hit_rate_pct), "hit rate, highest first");
+  // Only active, and one name: the page's Single scope keeps every row.
+  const active = await PR({ tickers: ["UP1"], settings: st, onlyActive: true, limit: 1000 });
+  const one = await R.runMtfTargets([targets[0]], { settings: st, scope: "single", bundle: null, asOf: "", metricSel: null, cancelRef: { current: false } });
+  assert.deepEqual([active.scope, active.qualified, active.listed, active.note], ["Single", one.scan.qualified.length, one.scan.qualified.filter((r) => r.activeNow).length, null]);
+  assert.ok(active.rows.every((r: any) => r.active_now));
+  // As of: the bars up to that day.
+  const asOf = await PR({ tickers: ["UP1"], settings: st, asOf: "2022-06-30", limit: 1 });
+  assert.ok(asOf.base_bars < active.base_bars, "fewer bars as of an earlier day");
+  // A pair, its ratio.
+  const pr = await PR({ pairs: [["up1", "dn1"]], settings: st, limit: 3 });
+  assert.equal(pr.scope, "Pair");
+  assert.ok(pr.rows.every((r: any) => r.symbol === "UP1/DN1"));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/MTFSetups.tsx", "utf8");
+  for (const x of ["const r = await runMtfTargets(scanTargets, { settings, scope, bundle, asOf, metricSel, cancelRef, setProgressLabel, setProgress });",
+    "setScan(r.scan);", "setSkipped(r.skipped);", "setScanNote(r.note);", "const bias = useMemo(() => mtfNetBias(scan?.qualified), [scan]);"]) assert.ok(src.includes(x), x);
+  assert.ok(!/const perSymbolKeep|await runMtfScan\(|RUN_LANES/.test(src), "one copy: lib/mtfRun");
+});
+
 test("research-screen-earnings-reaction: the Screen view's \"Alert me\" on names or a pair set, the refusals, and the nightly kind reads it", async () => {
   const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-earnings-reaction"] as typeof run;
   const [E, CF, G] = await Promise.all([import("@/lib/earningsReactionDefaults"), import("@/lib/classFilterCore"), import("@/lib/scanScopeDefaults")]);
@@ -3418,6 +3486,45 @@ test("research-wall-order: a wall's tiles in the Walls page's order (lib/walls u
     // The grid's pages from the order (WallCard): wallPageCount and wallPageTickers on the same tiles.
     assert.deepEqual(WC.wallPageCount({ ...list, layout: "2x1" } as any, ["DN1", "MID", "UP1", "UP2"]), 2);
   } finally { hiddenWb = []; }
+});
+
+test("research-wall-scan: a wall's scan panel by its own code (the page's names, each series, the tiles' detectors, the list), and its nightly screen", async () => {
+  const PR = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-wall-scan"] as typeof run;
+  const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-wall-scan"] as typeof run;
+  const [WD, WS, WC, WR, R, WDa] = await Promise.all([import("@/lib/wallDefs"), import("@/lib/wallScan"), import("@/lib/wallScanChoices"), import("@/lib/wallScanRun"), import("../server/alerts/research"), import("@/lib/wallData")]);
+  writes.length = 0;
+  const wall = WD.wallFromTickers("A", [], { metric: "P/FFO FY2", source: { kind: "list", tickers: ["UP1", "DN1", "MID", "UP2", "DN2"] } as never }, 0, "w1");
+  const opts = { ...WS.DEFAULT_WALL_SCAN, recentBars: 120, historyBars: 0 };
+  const out = await PR({ wall, opts: { recentBars: 120, historyBars: 0 }, seriesMode: "close", kinds: null, dir: "all" });
+  const { tickers } = await R.wallTickersFor(wall as never);
+  // The panel's steps by hand: each name's close, the detectors, strongest first.
+  const hand: import("@/lib/wallScan").WallScanHit[] = [];
+  for (const t of tickers) for (const h of WS.scanSeries(t, await WDa.loadWallSeries(t, "close"), opts)) hand.push({ ...h, metric: "close" });
+  WR.sortWallScanHits(hand);
+  assert.deepEqual([out.names, out.series_read, out.found, out.opts], [tickers.length, tickers.length, hand.length, opts]);
+  assert.ok(hand.length > 0, "the fixture's walks have setups to list");
+  const shown = WC.wallScanShown(hand, WC.WALL_SCAN_KINDS_ON, "all");
+  assert.deepEqual(out.hits.map((h: any) => [h.ticker, h.label, h.date, h.score, h.on]), shown.map((h) => [h.ticker, h.label, h.date, h.score, "close"]));
+  assert.deepEqual(out.hits.map((h: any) => h.kind), shown.map((h) => WC.WALL_SCAN_KIND_LABEL[h.kind]));
+  // The kinds ticked and one side: the panel's own filter.
+  const kinds = Object.fromEntries(Object.keys(WC.WALL_SCAN_KINDS_ON).map((k) => [k, k.endsWith("intact")])) as Record<import("@/lib/wallScan").WallScanKind, boolean>;
+  const bear = await PR({ wall, opts: { recentBars: 120, historyBars: 0 }, seriesMode: "close", kinds, dir: "bear" });
+  assert.deepEqual(bear.hits.map((h: any) => [h.ticker, h.label]), WC.wallScanShown(hand, kinds, "bear").map((h) => [h.ticker, h.label]));
+  assert.ok(bear.hits.every((h: any) => h.side === "bearish"));
+  await assert.rejects(PR({ wall, opts: { patterns: false, trendlines: false }, seriesMode: "close", kinds: null, dir: "all" }), /turn on patterns or trendlines/);
+  // The nightly screen: the panel's opening options under those asked, its spec, name and the wall's address.
+  const s = await SS({ wallId: "w 1", wallName: "Office", opts: { recentBars: 30 }, seriesMode: "tile", kinds: null, dir: "bear" });
+  const page = WC.wallScanScreenSpec("w 1", { ...WS.DEFAULT_WALL_SCAN, recentBars: 30 }, "tile", WC.WALL_SCAN_KINDS_ON, "bear");
+  assert.ok("spec" in page);
+  assert.deepEqual([s.spec, s.summary, s.name, s.route, s.config], [page.spec, page.summary, "Office · wall scan", "/wall/w%201/1", null]);
+  assert.deepEqual(Object.keys(s.spec), ["wallId", "opts", "seriesMode", "kinds", "dir"], "the panel's spec keys");
+  assert.deepEqual(await SS({ wallId: "w1", wallName: "A", opts: { patterns: false, trendlines: false, levels: false }, seriesMode: "tile", kinds: null, dir: "all" }), { refused: "Turn on patterns, trendlines or S/R levels first." });
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/components/wall/WallScanPanel.tsx", "utf8");
+  for (const x of ["getSpec={() => wallScanScreenSpec(p.wall.id, opts, seriesMode, kinds, dir)}", "route={wallScanRoute(p.wall.id)}", "defaultName={wallScanScreenName(p.wall.name)}",
+    "const { items, metricOf } = await wallScanItems(p.wall, batch, seriesMode, pairOpt);", "p.onHits(sortWallScanHits(out));", "useMemo(() => wallScanShown(p.hits, kinds, dir), [p.hits, kinds, dir])",
+    "useState<Record<WallScanKind, boolean>>(WALL_SCAN_KINDS_ON)", "{WALL_SCAN_HISTORY.map((h) =>", 'num("recentBars", e.target.value, ...WALL_SCAN_BOUNDS.recentBars)']) assert.ok(src.includes(x), x);
+  assert.ok(!/const KIND_LABEL|<option value=\{252\}>/.test(src), "one copy: lib/wallScanChoices");
 });
 
 test("research-daily-group: a Daily Ranks group's members by the nightly job's own resolver (lib/dailyGroup), and what a built group can be", async () => {

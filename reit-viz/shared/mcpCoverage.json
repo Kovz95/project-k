@@ -152,7 +152,7 @@
   ] },
   { "group": "Pairs", "page": "Pair Screener", "at": ["/pair-screener"], "does": [
     {"what": "Every pair of a group: stretch, correlation, cointegration, half-life", "is": "tool", "tools": ["pairs_screen"]},
-    {"what": "Save a pair screen preset", "is": "todo", "step": "A2"},
+    {"what": "Save a pair screen preset", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
     {"nightly": "pair-screener"}
   ] },
   { "group": "Pairs", "page": "Correlation", "at": ["/correlation"], "does": [
@@ -164,7 +164,7 @@
     {"nightly": "corr-dislocation"},
     {"what": "Save a matrix list (its series, by name), or update or delete one", "is": "tool", "tools": ["save_matrix_list", "delete_saved"]},
     {"what": "Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one", "is": "tool", "tools": ["save_pair_template", "delete_saved"]},
-    {"what": "Save a scan preset", "is": "todo", "step": "A2"}
+    {"what": "Save a scan preset", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Pairs", "page": "Liquidity and Capacity", "at": ["/liquidity-capacity"], "does": [
     {"what": "Dollar volume a name trades", "is": "tool", "tools": ["liquidity"]},
@@ -371,9 +371,9 @@
     {"what": "Past moments most like a name's chart now, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]}
   ] },
   { "group": "Setups", "page": "MTF Setups", "at": ["/mtf-setups"], "does": [
-    {"what": "Names meeting a set of tests on several timeframes", "is": "todo", "step": "B4"},
+    {"what": "Names meeting a set of tests on several timeframes", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "mtf-setups"},
-    {"what": "Save an MTF setup on its Templates bar", "is": "todo", "step": "A2"},
+    {"what": "Save an MTF setup on its Templates bar", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
     {"what": "Bookmark a name", "is": "off", "why": "kept in the browser alone (localStorage), so nothing on the server can read or write it"}
   ] },
   { "group": "Setups", "page": "Analogs", "at": ["/analogs"], "does": [
@@ -389,7 +389,7 @@
     {"what": "A tile's own settings cleared (the tile overrides row's ×)", "is": "tool", "tools": ["edit_wall"]},
     {"what": "A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic", "is": "tool", "tools": ["arrange_wall"]},
     {"what": "A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all)", "is": "tool", "tools": ["set_wall_indicators"]},
-    {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
+    {"what": "Scan a wall's names for a condition", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "wall-scan"},
     {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}
   ] },
@@ -545,7 +545,7 @@
   "signal-scanner": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "analogs": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "stock-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
-  "mtf-setups": {"save": {"is": "todo", "step": "A3"}},
+  "mtf-setups": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "seasonal-upcoming": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "corr-dislocation": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "pair-rank": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
@@ -567,7 +567,7 @@
   "attribution-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "pattern-screener": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
   "ma-slope": {"save": {"is": "tool", "tools": ["save_research_screen"]}},
-  "wall-scan": {"save": {"is": "todo", "step": "A3"}},
+  "wall-scan": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "earnings-reaction": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}},
   "macro-regime-flip": {"save": {"is": "tool", "tools": ["save_page_screen", "page_screen"]}}
  },

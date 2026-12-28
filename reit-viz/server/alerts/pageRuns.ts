@@ -3053,6 +3053,59 @@ const spreadTechnicals: ResearchRun = async (spec) => {
 // and its Group by's headers (lib/universeGroups). The page's column funnels and tag columns stay the open tab's.
 
 const GU_NUM = ["price", "marketCapMM", "salesMM", "adv", "dollarVolMM", "peFy2"];
+// The Walls page's scan panel (components/wall/WallScanPanel.tsx): the wall's names as the page resolves and orders them
+// (research.ts wallTickersFor, as research-wall-order), each one's series as its tile plots it or the close, the tiles' own
+// detectors (lib/wallScanRun scanWallNames, the panel's run), and the hits the panel lists (lib/wallScanChoices
+// wallScanShown: the kinds ticked, the side). spec: { wall, opts (the options asked; the rest the panel's), seriesMode,
+// kinds (null = all), dir }.
+const wallScanRun: ResearchRun = async (spec) => {
+  const [WS, WC, WR, W, R] = await Promise.all([import("@/lib/wallScan"), import("@/lib/wallScanChoices"), import("@/lib/wallScanRun"), import("@/lib/walls"), import("./research")]);
+  const wall = spec.wall as import("@/lib/walls").Wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const opts = { ...WS.DEFAULT_WALL_SCAN, ...(spec.opts ?? {}) };
+  // The panel's Scan button is off with neither patterns nor trendlines on.
+  if (!opts.patterns && !opts.trendlines) throw new Error("turn on patterns or trendlines: the panel's Scan is off without them");
+  const { tickers, baskets } = await R.wallTickersFor(wall);
+  const { hits, read } = await WR.scanWallNames(wall, tickers, opts, spec.seriesMode === "close" ? "close" : "tile", W.wallPairOpt(wall, baskets));
+  const kinds = spec.kinds ?? WC.WALL_SCAN_KINDS_ON;
+  const dir = spec.dir === "bull" || spec.dir === "bear" ? spec.dir : "all";
+  const shown = WC.wallScanShown(hits, kinds, dir);
+  const byKind: Record<string, number> = {};
+  for (const h of shown) byKind[h.kind] = (byKind[h.kind] ?? 0) + 1;
+  return {
+    wall: { id: wall.id, name: wall.name }, names: tickers.length, series_read: read, opts, found: hits.length, listed: shown.length, by_kind: byKind,
+    hits: shown.map((h) => ({ ticker: h.ticker, kind: WC.WALL_SCAN_KIND_LABEL[h.kind], label: h.label, side: h.direction > 0 ? "bullish" : h.direction < 0 ? "bearish" : "neutral", date: h.date, detail: h.detail, score: h.score, on: h.metric })),
+  };
+};
+
+// MTF Setups' Run scan (lib/mtfRun runMtfTargets, the page's handleRun): the scope as its screen reads what was asked
+// (pageScreenSpecs mtfScopeOf), the page's settings, its "As of", and the table as it opens (hit rate, highest first;
+// "Only active" as asked), with the page's Net bias. spec: { names?, pairs?, settings, asOf, onlyActive, limit }.
+const mtfSetupsRun: ResearchRun = async (spec) => {
+  const [R, M, PS, TS] = await Promise.all([import("@/lib/mtfRun"), import("@/lib/mtfDefaults"), import("./pageScreenSpecs"), import("@/lib/tableSortRows")]);
+  const { scope, targets } = await PS.mtfScopeOf(spec);
+  if (!targets.length) throw new Error("no names to scan");
+  const settings = M.mtfSettingsOf(spec.settings ?? {});
+  // The page's rule: conditions on a metric for single names only; pairs keep their ratio.
+  const metricSel = scope === "pair" || scope === "combos" ? null : settings.condMetric ?? null;
+  const r = await R.runMtfTargets(targets, { settings, scope, bundle: null, asOf: typeof spec.asOf === "string" ? spec.asOf : "", metricSel, cancelRef: { current: false } });
+  // The table as it opens: useTableSort("hitRate", "desc") over the rows "Only active" leaves.
+  const shown = TS.sortRowsBy(spec.onlyActive ? r.scan.qualified.filter((x) => x.activeNow) : r.scan.qualified, (row) => row.hitRate, "hitRate", "desc");
+  const limit = Number.isFinite(spec.limit) ? Number(spec.limit) : 50;
+  const pct = (v: number) => (Number.isFinite(v) ? Math.round(v * 1000) / 10 : null);
+  const r2 = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  return {
+    scope: M.SCOPE_LABEL[scope], names: targets.length, horizon: settings.horizonLabel, settings,
+    qualified: r.scan.qualified.length, combos_evaluated: r.scan.combosEvaluated, base_bars: r.scan.baseBars, span_years: r2(r.scan.spanYears),
+    note: r.note, skipped: r.skipped, net_bias: R.mtfNetBias(r.scan.qualified), listed: shown.length,
+    rows: shown.slice(0, limit).map((x) => ({
+      symbol: x.symbol, setup: x.legs.map((l) => l.label).join(" + "), direction: x.direction, hit_rate_pct: pct(x.hitRate), win_rate_pct: pct(x.winRate),
+      avg_return_pct: r2(x.avgReturn), t: r2(x.tStat), occurrences: x.occurrences, per_year: r2(x.freqPerYear), last_fired: x.lastFiredLabel, active_now: x.activeNow,
+      ...(x.source ? { on: x.source } : {}),
+    })),
+  };
+};
+
 const globalUniverse: ResearchRun = async (spec) => {
   const [GU, GR, GC, CF, CT, UG, CO, ES, LR, FP, EX, DS, TT, UC] = await Promise.all([
     import("@/lib/globalUniverse"), import("@/lib/globalUniverseRows"), import("@/lib/globalUniverseChoices"), import("@/lib/classFilterCore"),
@@ -3173,4 +3226,6 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-spread-technicals": spreadTechnicals,
   "research-si-verdict": siVerdict,
   "research-global-universe": globalUniverse,
+  "research-wall-scan": wallScanRun,
+  "research-mtf-setups": mtfSetupsRun,
 };
