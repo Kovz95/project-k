@@ -7367,3 +7367,79 @@ test("Dual MA on a metric, on pairs and on the names as one basket: the backtest
   assert.ok(engine.indexOf("if (isPair) {") < engine.indexOf("} else if (basketObj && mode === \"basket\") {") && engine.indexOf("} else if (basketObj && mode === \"basket\") {") < engine.indexOf("} else if (isMetricInput(inputSelection)) {", engine.indexOf("if (isPair) {")));
   assert.ok(!evaluate.includes("getYahooPairsRatio") && evaluate.includes('if (basketMode === "combined") {') && page.includes("pair and combined-basket runs have no per-ticker series"));
 });
+
+// ── Combo and Momentum on a metric (B5): the page's Input Series on a workbook metric, the outcome on the price ──
+import { comboEvaluateRun as COMBO_EVALUATE } from "@/lib/comboEvaluate";
+
+test("Combo and Momentum on a metric: the worker's Optimize and Evaluate hand the page's own code the metric as its Input Series", async () => {
+  const yieldIn = { kind: "workbook", metric: "Dividend Yield" };
+  const two = [{ ticker: "AAA", name: "AAA" }, { ticker: "BBB", name: "BBB" }];
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+  const ask = { frequency: "daily", target_return_pct: 5 } as never;
+  const T = buildTriggers(), F = buildFilters();
+  const key = (c: any) => `${c.trigger ?? c.triggerLabel} | ${(c.filters ?? c.filterLabels).join(" & ")}`;
+
+  // ── Combo's Optimize: the tool's spec, the worker's run, and the page's run asked directly on the metric.
+  const co = OPT.find((x) => x.key === "combo")!;
+  const cSpec = (settings: Record<string, unknown>) => plain(co.spec(ask, co.settings.parse(settings) as never, { kind: "names" }));
+  const onYield = cSpec({ metric: "Dividend Yield" }), onPrice = cSpec({});
+  assert.deepEqual([onYield.metric, "metric" in onPrice, "inputSelection" in onYield.settings], ["Dividend Yield", false, false]);
+  const cRun = async (spec: any) => (await (RESEARCH["research-combo"] as (x: any) => Promise<any>)({ ...spec, list: two, datePreset: "10y", top: 3 })).rows as any[];
+  const [cy, cp] = [await cRun(onYield), await cRun(onPrice)];
+  for (const [k, t] of ["AAA", "BBB"].entries()) {
+    const page = (await runComboItem({ ticker: t }, {
+      ...onYield.settings, dateRange: createDateRangeFromPreset("10y"), inputSelection: yieldIn, allTriggers: T, allFilters: F, scoreWeights: comboScoreWeights(onYield.rankBy),
+    } as any, { globalDates: axis, combinedBasket: null, sweep: async (p) => runComboSweep(p) }))!;
+    const row = cy[k];
+    assert.ok(!row.none && row.combos.length > 0, `combo on a metric ${t}: ${JSON.stringify(row).slice(0, 200)}`);
+    assert.deepEqual([row.combos.map(key), row.triggerSignals, row.bars], [page.topCombos.slice(0, 3).map(key), page.triggerCount, page.priceContext.prices.length], `combo on a metric ${t}: the page's own run`);
+    assert.notDeepEqual([row.combos.map(key), row.triggerSignals], [cp[k].combos.map(key), cp[k].triggerSignals], `combo on a metric ${t}: the legs read the metric, not the price`);
+  }
+
+  // ── Combo's Evaluate: one trigger's record on the metric, as the page's handler reads it.
+  const ce = EVALUATE.find((x) => x.key === "combo")!, csc = SCREENS.find((x) => x.key === "combo")!;
+  const trigger = T.find((t) => t.direction === "buy")!.label;
+  const evalSettings = (settings: Record<string, unknown>) => plain(ce.settings({ frequency: "daily", side: "long", targetPct: 5, minHold: 1 } as never, csc.settings.parse({ trigger, ...settings }) as never));
+  const eSet = evalSettings({ metric: "Dividend Yield" });
+  assert.deepEqual([eSet.inputMetric, evalSettings({}).inputMetric], ["Dividend Yield", null]);
+  const eRun = async (settings: any) => (await (RESEARCH["research-combo-evaluate"] as (x: any) => Promise<any>)({ list: [{ ticker: "AAA", name: "AAA" }], datePreset: "10y", settings })).rows[0];
+  const [ey, ep] = [await eRun(eSet), await eRun(evalSettings({}))];
+  const direct = (await COMBO_EVALUATE({
+    allTriggers: T, allFilters: F, evalTriggerKey: trigger, evalFilterKeys: [], evalDirection: "long", runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: "AAA", basketTickers: [], basketMode: "separate",
+    filteredAllTickers: [], baskets: [], inputSelection: yieldIn, dateRange: createDateRangeFromPreset("10y"), frequency: "daily", targetReturn: 0.05, minHold: 1, horizon: CD.horizon,
+  } as any)) as any;
+  assert.ok(ey.signals > 0, `combo evaluate on a metric: ${ey.signals} signals`);
+  assert.deepEqual([ey.signals, ey.first, ey.last, ey.bars], [direct.result.signalCount, direct.result.firstSignalDate, direct.result.lastSignalDate, direct.priceContext.dates.length], "combo evaluate: the page's handler on the metric");
+  assert.notDeepEqual([ey.signals, ey.first, ey.last], [ep.signals, ep.first, ep.last], "combo evaluate: the trigger reads the metric");
+
+  // ── Momentum's Optimize: the tool puts the metric in the run's Input Series; the page's run asked directly.
+  const mo = OPT.find((x) => x.key === "momentum")!;
+  const mSpec = (settings: Record<string, unknown>) => plain(mo.spec(ask, mo.settings.parse(settings) as never, { kind: "names" }));
+  const myS = mSpec({ metric: "Dividend Yield" }), mpS = mSpec({});
+  assert.deepEqual([myS.settings.inputSelection, mpS.settings.inputSelection], [yieldIn, MD.inputSelection]);
+  const mRun = async (spec: any) => (await (RESEARCH["research-momentum"] as (x: any) => Promise<any>)({ ...spec, list: two, datePreset: "10y", top: 3 })).rows as any[];
+  const [my, mp] = [await mRun(myS), await mRun(mpS)];
+  for (const [k, t] of ["AAA", "BBB"].entries()) {
+    const page = (await MOM_ITEM({ ticker: t }, { ...myS.settings, dateRange: createDateRangeFromPreset("10y") } as any, { globalDates: axis, combinedBasket: null, sweep: async (p) => MOM_SWEEP(p) }))!;
+    const row = my[k];
+    assert.ok(!row.none, `momentum on a metric ${t}`);
+    assert.deepEqual([row.bestScore, row.bestCategory, row.now.signal, row.bars], [page.bestScore, page.bestCategory, page.currentSignal, page.priceContext.prices.length], `momentum on a metric ${t}: the page's own run`);
+    assert.notDeepEqual([row.bestScore, row.configs.map((c: any) => c.score)], [mp[k].bestScore, mp[k].configs.map((c: any) => c.score)], `momentum on a metric ${t}: the momentum reads the metric`);
+  }
+
+  // ── Momentum's Evaluate: the reading crossing its level on the metric, as the page's handler reads it.
+  const me = EVALUATE.find((x) => x.key === "momentum")!, msc = SCREENS.find((x) => x.key === "momentum")!;
+  const mEval = (settings: Record<string, unknown>) => plain(me.settings({ frequency: "daily", side: "long", targetPct: 5, minHold: 0 } as never, msc.settings.parse({ threshold_pct: 0, ...settings }) as never));
+  const meS = mEval({ metric: "Dividend Yield" });
+  assert.equal(meS.inputMetric, "Dividend Yield");
+  const meRun = async (settings: any) => (await (RESEARCH["research-momentum-evaluate"] as (x: any) => Promise<any>)({ list: [{ ticker: "AAA", name: "AAA" }], datePreset: "10y", settings })).rows[0];
+  const [mey, mep] = [await meRun(meS), await meRun(mEval({}))];
+  const mdirect = (await MOM_EVALUATE({
+    runMode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: "AAA", basketTickers: [], basketMode: "separate", filteredByUniverse: [], baskets: [],
+    inputSelection: yieldIn, dateRange: createDateRangeFromPreset("10y"), frequency: "daily", freqKey: meS.freqKey, rollAdj: meS.rollAdj, signalMode: meS.signalMode, momentumLookback: meS.momentumLookback,
+    evalThreshold: meS.evalThreshold, evalRevLookback: meS.evalRevLookback, evalRevMetric: meS.evalRevMetric, evalSide: "long", targetReturn: 0.05, minHold: 0,
+  } as any)) as any;
+  assert.ok(mey.signals > 0, `momentum evaluate on a metric: ${mey.signals} signals`);
+  assert.deepEqual([mey.signals, mey.first, mey.last, mey.bars], [mdirect.result.signalCount, mdirect.result.firstSignalDate, mdirect.result.lastSignalDate, mdirect.priceContext.dates.length], "momentum evaluate: the page's handler on the metric");
+  assert.notDeepEqual([mey.signals, mey.first, mey.last], [mep.signals, mep.first, mep.last], "momentum evaluate: the reading is the metric's");
+});

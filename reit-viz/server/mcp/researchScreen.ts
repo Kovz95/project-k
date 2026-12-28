@@ -650,6 +650,7 @@ export const SCREENS: ScreenPage[] = [
       signal_side: z.enum(["long", "short"]).default(MOM_SCREEN_DEFAULTS.side),
       rev_metric: z.string().min(1).max(80).default(MOM_SCREEN_DEFAULTS.revMetric),
       rev_lookback_days: z.number().int().min(1).max(756).default(MOM_SCREEN_DEFAULTS.revLookback),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
       mode: "momentum (the return itself), revision (an estimate's change) or percentile (the return's place in its own last year)",
@@ -658,23 +659,29 @@ export const SCREENS: ScreenPage[] = [
       signal_side: "long (the crossing up) or short (the crossing down)",
       rev_metric: "the estimate whose change is read (list_metrics has the names); revision only",
       rev_lookback_days: "trading days the estimate's change is read over; revision only",
+      ...METRIC_DOC,
     },
     classified: false,
     // The page's Frequency buttons for a list of names: its three, and the reading on weeks or months carried onto the days.
     frequencies: WITH_PROJECTED,
+    // A metric has to be one the workbook carries; a saved screen reopens the page on it (its restore reads a
+    // workbook selection, and leaves the price alone otherwise).
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "momentum", "metric", metricOf(s)!); return {}; },
+    reopen: (s) => (metricOf(s) ? { inputSelection: inputOf(s) } : {}),
     label: (s) => momScreenLabel(momCfgOf(s)),
     // pages/MomentumOptimizer.tsx "Alert me" getSpec (lib/screenAlertDefaults evalScreenSpec) with the page's
-    // momScreenSettings: here the page's defaults with what was asked.
+    // momScreenSettings: here the page's defaults with what was asked, and the metric of its Input Series beside them,
+    // as the page passes it (`metric: inputMetricOf(inputSelection)`).
     spec: (c, s, tickers) => evalScreenSpec({
       tickers: tickers.map((t) => t.ticker), cfg: momCfgOf(s), label: momScreenLabel(momCfgOf(s)), range: { datePreset: c.period, rollingEnd: false },
-      settings: { dateRange: createDateRangeFromPreset(c.period), inputSelection: MOMENTUM_DEFAULTS.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency) },
-      firingMode: c.firingFilter, firingN: c.firingBars,
+      settings: { dateRange: createDateRangeFromPreset(c.period), inputSelection: metricOf(s) ? inputOf(s) : MOMENTUM_DEFAULTS.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency) },
+      metric: metricOf(s), firingMode: c.firingFilter, firingN: c.firingBars,
     }),
     asked: (s) => ({
       mode: s.mode, ...(s.mode === "revision" ? { rev_metric: s.rev_metric, rev_lookback_days: s.rev_lookback_days } : { lookback_days: s.lookback_days }),
-      threshold_pct: s.threshold_pct, signal_side: s.signal_side,
+      threshold_pct: s.threshold_pct, signal_side: s.signal_side, ...metricAsked(s),
     }),
-    notOffered: "hourly bars, a metric as the input series, and a percentile crossing read against its side (a row's Screen on the page): the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
+    notOffered: "hourly bars, and a percentile crossing read against its side (a row's Screen on the page): the page itself runs those. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "z", kind: "zscore-signal",
@@ -725,11 +732,13 @@ export const SCREENS: ScreenPage[] = [
       trigger: z.enum(COMBO_TRIGGER_NAMES),
       filters: z.array(z.string()).max(4).default([]),
       signal_side: z.enum(["long", "short"]).optional(),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
       trigger: "the event, by the page's own name for it (no default: the page opens with none picked)",
       filters: `the conditions that have to hold on the trigger's bar, by the page's names: ${COMBO_FILTERS.join(", ")}`,
       signal_side: "long or short; left out, a buy trigger is long and a sell trigger short",
+      ...METRIC_DOC,
     },
     classified: false,
     refuse: (s) => {
@@ -738,15 +747,19 @@ export const SCREENS: ScreenPage[] = [
     },
     // The page's Frequency buttons for a list of names: its three, and the indicators on weeks or months carried onto the days.
     frequencies: WITH_PROJECTED,
+    // A metric has to be one the workbook carries.
+    prepare: async (s, k) => { if (metricOf(s)) await workbookMetric(k, "combo", "metric", metricOf(s)!); return {}; },
+    reopen: (s) => (metricOf(s) ? { inputSelection: inputOf(s) } : {}),
     label: (s) => comboScreenLabel(comboCfgOf(s)),
-    // pages/ComboOptimizer.tsx "Alert me" getSpec (evalScreenSpec) with the page's comboScreenSettings.
+    // pages/ComboOptimizer.tsx "Alert me" getSpec (evalScreenSpec) with the page's comboScreenSettings, whose Input
+    // Series holds the metric (the page passes no `metric` beside it).
     spec: (c, s, tickers) => evalScreenSpec({
       tickers: tickers.map((t) => t.ticker), cfg: comboCfgOf(s), label: comboScreenLabel(comboCfgOf(s)), range: { datePreset: c.period, rollingEnd: false },
-      settings: { inputSelection: defaultInputSelection, dateRange: createDateRangeFromPreset(c.period), frequency: c.frequency },
+      settings: { inputSelection: inputOf(s), dateRange: createDateRangeFromPreset(c.period), frequency: c.frequency },
       firingMode: c.firingFilter, firingN: c.firingBars,
     }),
-    asked: (s) => ({ trigger: s.trigger, filters: s.filters, signal_side: comboCfgOf(s).direction }),
-    notOffered: "a metric as the input series: the page itself runs that. Its Screen takes names alone (no pair, no combined basket), as the page's does",
+    asked: (s) => ({ trigger: s.trigger, filters: s.filters, signal_side: comboCfgOf(s).direction, ...metricAsked(s) }),
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log): the page itself runs that. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "dualma", kind: "dual-ma-signal",

@@ -526,14 +526,15 @@ of "twelve pages with projected bars" counted pages whose code names them but wh
 - **Projected bars (W/D, M/D)**: MA Cross, RSI Regime, ROC, Oscillators, Z-Score, Momentum and Combo (done).
   Slow Stochastic, HARSI, Dual MA, TVA and Range offer daily, weekly and monthly only.
 - **A metric as the input**: MA Cross, RSI Regime, ROC, Oscillators, Slow Stochastic and HARSI (done), Range
-  (its nightly kind takes `metric`), Dual MA (done); Z-Score already takes its own metric; Momentum has its own input; Combo
-  takes one on the page (to do).
+  (its nightly kind takes `metric`), Dual MA, Momentum and Combo (done); Z-Score already takes its own metric.
 - **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC, Oscillators,
   Slow Stochastic, HARSI, Z-Score, Momentum, Combo, TVA and Dual MA are done (Oscillators' Evaluate has no combined
   basket on the page, so none there; Dual MA's has no pair; the Z-Score, Momentum, Combo and Dual MA Screens take
   single names, as the pages' do; TVA's input is a price series, so it has no metric).
 
 Next: Range (its pair and basket loads move out of the page first), then a metric on Momentum and Combo.
+Momentum and Combo took a metric on their four tools (2026-12-28): the page's Input Series, read by the momentum
+and by every Combo leg, what followed read on the price; no page code changed.
 Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
 that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
 the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
@@ -1002,7 +1003,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 261 covered, 0 partly, 11 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 294: 263 covered, 0 partly, 10 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1289,12 +1290,13 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`momentum-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names) | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
-|  | A metric as the input series, and hourly bars | ☐ B5 |
+|  | A metric as the input series (the momentum read on the metric, what followed on the price) on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | Hourly bars | ☐ B5 |
 | **Combo** `/combo-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`combo-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names) | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
-|  | A metric as the input series | ☐ B5 |
+|  | A metric as the input series (every leg read on the metric, what followed on the price) on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 | **Range** `/range-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`range-bands`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |

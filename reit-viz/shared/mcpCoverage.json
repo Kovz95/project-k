@@ -308,13 +308,14 @@
     {"research": "momentum"},
     {"nightly": "momentum-signal"},
     {"what": "The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "A metric as the input series, and hourly bars", "is": "todo", "step": "B5"}
+    {"what": "A metric as the input series (the momentum read on the metric, what followed on the price) on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "Hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Combo", "at": ["/combo-optimizer"], "does": [
     {"research": "combo"},
     {"nightly": "combo-signal"},
     {"what": "The bars projected onto daily ones (W/D, M/D) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize and Evaluate (the page's Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "A metric as the input series", "is": "todo", "step": "B5"}
+    {"what": "A metric as the input series (every leg read on the metric, what followed on the price) on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]}
   ] },
   { "group": "Research", "page": "Range", "at": ["/range-optimizer"], "does": [
     {"research": "range"},

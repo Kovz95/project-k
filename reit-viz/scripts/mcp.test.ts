@@ -9239,9 +9239,9 @@ test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluat
       ["harsi", kinds[0], {}, { resampleMode: "daily", candleSmoothing: 1, rsiSmoothed: true, stochFit: 80, evalSignalKind: "rsi_threshold", evalCandleLen: 14, evalRsiLen: 14, evalStochLen: 14, evalSmoothK: 3, evalSmoothD: 3,
         evalObThreshold: 20, evalOsThreshold: -20, evalConfirmation: 0, evalCompositeLookback: 5, evalSide: "long", targetReturn: 0.05, minHold: 1, inputMetric: null }],
       ["z", kinds[1], {}, { selectedMetric: "P/FFO LTM", frequency: "daily", freqKey: "daily", transform: "none", evalFracDiffD: 0.4, evalSignalType: "breakout", evalWindow: 63, evalThreshold: 2, evalSide: "long", targetReturn: 0.05, evalHold: 0 }],
-      ["momentum", kinds[2], {}, { frequency: "daily", freqKey: "daily", rollAdj: true, signalMode: "momentum", momentumLookback: 63, evalThreshold: 0.05, evalRevLookback: 63, evalRevMetric: "FFO FY2", evalSide: "long", targetReturn: 0.05, minHold: 0 }],
+      ["momentum", kinds[2], {}, { frequency: "daily", freqKey: "daily", rollAdj: true, signalMode: "momentum", momentumLookback: 63, evalThreshold: 0.05, evalRevLookback: 63, evalRevMetric: "FFO FY2", evalSide: "long", targetReturn: 0.05, minHold: 0, inputMetric: null }],
       // Combo opens with no trigger picked: one has to be named, and its own side is the side read.
-      ["combo", kinds[3], { settings: { trigger: sell } }, { evalTriggerKey: sell, evalFilterKeys: [], evalDirection: "short", frequency: "daily", targetReturn: 0.05, minHold: 1, horizon: "3M" }],
+      ["combo", kinds[3], { settings: { trigger: sell } }, { evalTriggerKey: sell, evalFilterKeys: [], evalDirection: "short", frequency: "daily", targetReturn: 0.05, minHold: 1, horizon: "3M", inputMetric: null }],
     ] as [string, string, Record<string, unknown>, Record<string, unknown>][]) {
       const d = (await call({ page, ...args })).data;
       assert.deepEqual([last().screenId, last().spec], [kind, { list: [{ ticker: "AAA", name: "Alpha Realty" }], datePreset: "10y", settings }], page);
@@ -9254,9 +9254,9 @@ test("research_evaluate, HARSI, Z-Score, Momentum and Combo: each page's Evaluat
     await call({ page: "z", frequency: "monthly", min_hold_bars: 3, settings: { metric: "Dividend Yield", transform: "fracdiff", frac_diff_d: 0.3, window: 126, level: 1.5, signal: "both", signal_side: "short" } });
     assert.deepEqual(last().spec.settings, { selectedMetric: "Dividend Yield", frequency: "monthly", freqKey: "monthly", transform: "fracdiff", evalFracDiffD: 0.3, evalSignalType: "both", evalWindow: 126, evalThreshold: 1.5, evalSide: "short", targetReturn: 0.05, evalHold: 3 });
     await call({ page: "momentum", frequency: "weekly", target_return_pct: 2.5, settings: { mode: "revision", lookback_days: 126, threshold_pct: -2, signal_side: "short", rev_metric: "FFO FY1", rev_lookback_days: 21 } });
-    assert.deepEqual(last().spec.settings, { frequency: "weekly", freqKey: "weekly", rollAdj: true, signalMode: "revision", momentumLookback: 126, evalThreshold: -0.02, evalRevLookback: 21, evalRevMetric: "FFO FY1", evalSide: "short", targetReturn: 0.025, minHold: 0 });
+    assert.deepEqual(last().spec.settings, { frequency: "weekly", freqKey: "weekly", rollAdj: true, signalMode: "revision", momentumLookback: 126, evalThreshold: -0.02, evalRevLookback: 21, evalRevMetric: "FFO FY1", evalSide: "short", targetReturn: 0.025, minHold: 0, inputMetric: null });
     await call({ page: "combo", period: "all", min_hold_bars: 9, settings: { trigger: buy, filters: [filters[0], filters[3]] } });
-    assert.deepEqual([last().spec.datePreset, last().spec.settings], ["all", { evalTriggerKey: buy, evalFilterKeys: [filters[0], filters[3]], evalDirection: "long", frequency: "daily", targetReturn: 0.05, minHold: 9, horizon: "3M" }]);
+    assert.deepEqual([last().spec.datePreset, last().spec.settings], ["all", { evalTriggerKey: buy, evalFilterKeys: [filters[0], filters[3]], evalDirection: "long", frequency: "daily", targetReturn: 0.05, minHold: 9, horizon: "3M", inputMetric: null }]);
 
     // One side: where the page's Screen takes signal_side (the Evaluate tab's Side), `side` and it are one word.
     for (const [page, state, extra] of [["z", "evalSide", {}], ["momentum", "evalSide", {}], ["combo", "evalDirection", { trigger: buy }]] as [string, string, Record<string, unknown>][]) {
@@ -9790,7 +9790,7 @@ test("research tools, Z-Score and Momentum widened: the projected bars on every 
     page: "momentum", opt: "research-momentum", screen: "momentum-signal", evaluate: "research-momentum-evaluate", modeKey: "runMode",
     optSettings: (runMode: string, frequency = "daily") => ({ runMode, pairTickerA: "", pairTickerB: "", inputSelection: M.inputSelection, frequency, freqKey: frequency === "weekly" || frequency === "monthly" ? frequency : "daily",
       selectedRevMetric: M.selectedRevMetric, rollAdj: true, momThreshold: M.momThreshold, revThreshold: M.revThreshold, returnMode: M.returnMode, bandMin: M.bandMin, bandMax: M.bandMax, targetReturn: M.targetReturn, minHold: M.minHold }),
-    evalState: (frequency = "daily") => ({ frequency, freqKey: "daily", rollAdj: true, signalMode: "momentum", momentumLookback: 63, evalThreshold: 0.05, evalRevLookback: 63, evalRevMetric: "FFO FY2", evalSide: "long", targetReturn: 0.05, minHold: M.minHold }),
+    evalState: (frequency = "daily") => ({ frequency, freqKey: "daily", rollAdj: true, signalMode: "momentum", momentumLookback: 63, evalThreshold: 0.05, evalRevLookback: 63, evalRevMetric: "FFO FY2", evalSide: "long", targetReturn: 0.05, minHold: M.minHold, inputMetric: null }),
     optRow: (ticker: string) => ({ ticker, swept: 4, bestScore: 55, bestCategory: "Momentum Long", revisions: false, bars: 2515, from: "2016-12-27", to: "2026-12-24", now: { config: "Mom 1M × Rev 63d (FFO FY2)", signal: "None" }, configs: [] }),
     settled: null as string | null,
   }];
@@ -9915,7 +9915,7 @@ test("research tools, Combo widened: the projected bars on every run, pairs and 
   // The page's own state: its mode, and the bars its sweep resamples to (the projected ones stay daily bars).
   const optSettings = (runMode: string, frequency = "daily") => ({ runMode, pairTickerA: "", pairTickerB: "", frequency, resampleMode: frequency === "weekly" || frequency === "monthly" ? frequency : "daily",
     direction: C.direction, minSignals: C.minSignals, maxFilters: C.maxFilters, minLift: C.minLift, topN: C.topN, horizon: C.horizon, targetReturn: 0.05, minHold: C.minHold });
-  const evalState = (frequency = "daily") => ({ evalTriggerKey: trigger, evalFilterKeys: [], evalDirection: "long", frequency, targetReturn: 0.05, minHold: C.minHold, horizon: C.horizon });
+  const evalState = (frequency = "daily") => ({ evalTriggerKey: trigger, evalFilterKeys: [], evalDirection: "long", frequency, targetReturn: 0.05, minHold: C.minHold, horizon: C.horizon, inputMetric: null });
   site.tryJobs.length = 0; site.tryPosts.length = 0;
   try {
     // ── research_optimize. The projected bars as the page's frequency; pairs are the page's Pair Combo rows, a basket its "combined".
@@ -9983,7 +9983,7 @@ test("research tools, Combo widened: the projected bars on every run, pairs and 
     assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], verb);
     assert.match(pg[verb].also_takes.pairs, /; daily bars only, on the price \(no metric\)$/);
     assert.match(pg[verb].also_takes.as_basket, /; any of the page's bars, on the price \(no metric\)$/);
-    assert.ok(!/(^|, )pairs,|combined basket|W\/D|hourly/.test(pg[verb].not_offered) && /^a metric as the input series and /.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
+    assert.ok(!/(^|, )pairs,|combined basket|W\/D|hourly|a metric as the input/.test(pg[verb].not_offered) && /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\) and /.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
   }
 
   // The runs hand the page's own code the basket, and a pair as the page's own mode; the page's rule for a pair's bars.
@@ -9993,6 +9993,110 @@ test("research tools, Combo widened: the projected bars on every run, pairs and 
   const pageSrc = fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8");
   assert.ok(pageSrc.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);'), "the page runs pairs on daily bars alone");
   assert.ok(fs.readFileSync("client/src/lib/comboEngine.ts", "utf8").includes("const clipped = clipArraysByDateRange(pairDates, dateRange, pairData.prices, pairIndices);"), "a pair inside the date range");
+  await c.close();
+});
+
+test("research tools, a metric as the input series on Momentum and Combo: Optimize, Screen, the saved screen and Evaluate", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  type Saved = { name: string; screenId: string; presetKey: string; config: Record<string, any>; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const yieldIn = { kind: "workbook", metric: "Dividend Yield" };
+  const PAGES = [
+    { page: "momentum", opt: "research-momentum", screen: "momentum-signal", evaluate: "research-momentum-evaluate", screenSettings: {},
+      optRow: (ticker: string) => ({ ticker, swept: 4, bestScore: 55, bestCategory: "Momentum Long", revisions: false, bars: 2515, from: "2016-12-27", to: "2026-12-24", now: { config: "Mom 1M", signal: "None" }, configs: [] }),
+      evalRow: (ticker: string) => ({ ticker, bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 }),
+      // Momentum's run reads the metric in its Input Series; its "Alert me" passes it beside the settings too.
+      optMetric: (spec: Record<string, any>) => [spec.settings.inputSelection, "metric" in spec],
+      optWant: [yieldIn, false], screenMetric: "Dividend Yield" as string | undefined },
+    { page: "combo", opt: "research-combo", screen: "combo-signal", evaluate: "research-combo-evaluate", screenSettings: { trigger: "Golden 20/50" },
+      optRow: (ticker: string) => ({ ticker, horizon: "3M", triggerSignals: 40, kept: 0, bars: 2515, from: "2016-12-27", to: "2026-12-24", combos: [] }),
+      evalRow: (ticker: string) => ({ ticker, bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 }),
+      // Combo's worker puts the metric in the run's Input Series (it primes it for many names first, as the page does);
+      // its "Alert me" passes it in comboScreenSettings alone.
+      optMetric: (spec: Record<string, any>) => [spec.metric, "inputSelection" in spec.settings],
+      optWant: ["Dividend Yield", false], screenMetric: undefined as string | undefined },
+  ];
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  for (const P of PAGES) {
+    const { page } = P;
+    try {
+      // ── research_optimize: the metric as the page's Input Series; the price names it as none.
+      site.tryData[P.opt] = { asked: 2, rows: [P.optRow("AAA"), { ticker: "GLOB", none: true }] };
+      const om = (await run("research_optimize", { page, tickers: ["AAA", "GLOB"], frequency: "weekly_on_daily", settings: { metric: "Dividend Yield" } })).data;
+      assert.deepEqual([last().screenId, P.optMetric(last().spec), om.asked.metric, om.asked.frequency, om.too_little_history], [P.opt, P.optWant, "Dividend Yield", "weekly_on_daily", ["GLOB"]], page);
+      for (const metric of ["close", "Close", "price"]) {
+        const got = (await run("research_optimize", { page, tickers: ["AAA"], settings: { metric }, fresh: true })).data;
+        assert.deepEqual(["metric" in last().spec, last().spec.settings.inputSelection?.kind === "workbook", "metric" in got.asked], [false, false, false], `${page} ${metric}`);
+      }
+      site.tryData[P.opt] = { asked: 1, rows: [{ ticker: "GLOB", none: true }] };
+      assert.match((await run("research_optimize", { page, tickers: ["GLOB"], settings: { metric: "Dividend Yield" } })).data.note_on_names, /^no name asked for could be read on "Dividend Yield"/, page);
+      const tries = site.tryPosts.length;
+      for (const [args, why] of [
+        [{ page, pairs: ["AAA/BBB"], settings: { metric: "Dividend Yield" } }, /pairs run on the price: no metric with them \(the page ignores one there\)/],
+        [{ page, tickers: ["AAA", "BBB"], as_basket: true, settings: { metric: "Dividend Yield" } }, /a basket runs on the price: no metric with it/],
+        [{ page, tickers: ["AAA"], settings: { metric: "" } }, /metric/],
+      ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, `${page} ${JSON.stringify(args)}`);
+      assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+
+      // ── research_screen: the spec the page's "Alert me" saves, on the metric.
+      site.tryOutcome = { ok: true, ms: 600, hits: [] };
+      const sm = (await run("research_screen", { page, tickers: ["AAA", "CCC"], frequency: "monthly", settings: { ...P.screenSettings, metric: "Dividend Yield" } })).data;
+      assert.deepEqual([last().screenId, last().spec.settings.inputSelection, last().spec.metric, last().spec.tickers, sm.asked.metric], [P.screen, yieldIn, P.screenMetric, ["AAA", "CCC"], "Dividend Yield"], page);
+      await run("research_screen", { page, tickers: ["AAA"], settings: P.screenSettings });
+      assert.deepEqual(["metric" in last().spec, last().spec.settings.inputSelection.kind === "workbook"], [false, false], `${page}: the price`);
+      const screened = site.tryPosts.length;
+      for (const tool of ["research_screen", "save_research_screen"]) {
+        assert.match((await run(tool, { page, tickers: ["AAA"], name: "x", settings: { ...P.screenSettings, metric: "P/E" } })).error ?? "", new RegExp(`${page}'s settings: metric: no workbook name carries "P/E" \\(list_metrics gives the exact names\\)`), tool);
+      }
+      assert.equal(site.tryPosts.length, screened);
+      // A saved screen reopens the page on the metric, in the keys its restore reads.
+      await run("save_research_screen", { page, tickers: ["BBB", "CCC"], frequency: "weekly", settings: { ...P.screenSettings, metric: "Dividend Yield" }, name: `${page} on yield` });
+      const saved = site.screens.at(-1) as Saved;
+      assert.deepEqual([saved.screenId, saved.spec.settings.inputSelection, saved.config.frequency, saved.config.inputSelection, saved.config.basketTickers], [P.screen, yieldIn, "weekly", yieldIn, ["BBB", "CCC"]], page);
+
+      // ── research_evaluate: the Evaluate tab's state with the Input Series.
+      site.tryData[P.evaluate] = { asked: 1, rows: [P.evalRow("AAA")] };
+      const em = (await run("research_evaluate", { page, tickers: ["AAA"], frequency: "weekly", settings: { ...P.screenSettings, metric: "Dividend Yield" } })).data;
+      assert.deepEqual([last().screenId, last().spec.settings.inputMetric, em.asked.metric], [P.evaluate, "Dividend Yield", "Dividend Yield"], page);
+      await run("research_evaluate", { page, tickers: ["AAA"], settings: P.screenSettings });
+      assert.equal(last().spec.settings.inputMetric, null, `${page}: the price`);
+      const evaluated = site.tryPosts.length;
+      for (const [args, why] of [
+        [{ page, pairs: ["AAA/BBB"], settings: { ...P.screenSettings, metric: "Dividend Yield" } }, /pairs run on the price: no metric with them/],
+        [{ page, tickers: ["AAA", "BBB"], as_basket: true, settings: { ...P.screenSettings, metric: "Dividend Yield" } }, /a basket runs on the price: no metric with it/],
+      ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_evaluate", args)).error ?? "", why, `${page} ${JSON.stringify(args)}`);
+      assert.equal(site.tryPosts.length, evaluated);
+    } finally { delete site.tryData[P.opt]; delete site.tryData[P.evaluate]; site.tryOutcome = { ok: true, ms: 1, hits: [] }; }
+
+    // research_pages: a metric on each run, and it is no longer what the page keeps to itself.
+    const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+    for (const verb of ["optimize", "screen", "evaluate"]) {
+      assert.ok("metric" in pg[verb].settings, `${page} ${verb}: a metric`);
+      assert.doesNotMatch(pg[verb].not_offered, /a metric as the input series/, `${page} ${verb}`);
+    }
+  }
+
+  // The worker hands the page's own code the metric, as the page's Input Series; the pages read it there.
+  const research = fs.readFileSync("server/alerts/research.ts", "utf8");
+  for (const line of ['...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection,',
+    "if (metric && (spec.list as any[]).length > 1) await sig.primeSignalMetric((spec.list as any[]).map((m) => m.ticker), metric);",
+    'inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, freqKey: s.freqKey',
+    'inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, targetReturn: s.targetReturn, minHold: s.minHold, horizon: s.horizon,']) assert.ok(research.includes(line), line);
+  const combo = fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8").replace(/\r\n/g, "\n");
+  for (const line of ["runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency: frequency as string, resampleMode,", "await primeSignalMetric(tickerList.map((t: any) => t.ticker), runMetric);",
+    "const comboScreenSettings = useMemo((): ComboScreenSettings => ({ inputSelection, dateRange, frequency: frequency as string }), [inputSelection, dateRange, frequency]);",
+    "settings: comboScreenSettings, firingMode, firingN,", "const sel = parseInputSelection(state.inputSelection);"]) assert.ok(combo.includes(line), line);
+  const mom = fs.readFileSync("client/src/pages/MomentumOptimizer.tsx", "utf8").replace(/\r\n/g, "\n");
+  for (const line of ["runMode, pairTickerA, pairTickerB, dateRange, inputSelection, frequency: frequency as string, freqKey,", "settings: momScreenSettings, metric: inputMetricOf(inputSelection), firingMode, firingN,",
+    'else if (sel.kind === "workbook" && typeof sel.metric === "string") setInputSelection({ kind: "workbook", metric: sel.metric });']) assert.ok(mom.includes(line), line);
   await c.close();
 });
 
@@ -11841,7 +11945,7 @@ test("research_screen, Momentum, Z-Score, Combo and Dual MA: each page's own sav
   const pagesOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
   const [pm, pz, pc, pd] = [await pagesOf("momentum"), await pagesOf("z"), await pagesOf("combo"), await pagesOf("dualma")];
   assert.deepEqual([Object.keys(pm.screen.settings), Object.keys(pz.screen.settings), Object.keys(pc.screen.settings), Object.keys(pd.screen.settings)], [
-    ["mode", "lookback_days", "threshold_pct", "signal_side", "rev_metric", "rev_lookback_days"], ["metric", "transform", "window", "level", "signal", "signal_side", "frac_diff_d"], ["trigger", "filters", "signal_side"],
+    ["mode", "lookback_days", "threshold_pct", "signal_side", "rev_metric", "rev_lookback_days", "metric"], ["metric", "transform", "window", "level", "signal", "signal_side", "frac_diff_d"], ["trigger", "filters", "signal_side", "metric"],
     ["bias_type", "bias_length", "trigger_type", "trigger_length", "slope", "slope_lookback", "slope_min_pct", "allow_short", "metric"]]);
   assert.deepEqual([pc.screen.settings.trigger.default, pc.screen.settings.trigger.choices.length, pc.screen.settings.filters, pc.screen.settings.signal_side.choices, pd.screen.every_run.period, "periods" in pd.screen.every_run, pm.screen.every_run.period, pd.screen.settings.slope_min_pct.default], [
     undefined, 26, { default: [], type: "a list of text", what: pc.screen.settings.filters.what }, ["long", "short"], "none: the page has no date range: it reads every bar since 2000", false, "10y", 0.1]);
@@ -11911,9 +12015,9 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.deepEqual(dual.settings.grid, { default: DUAL_MA_DEFAULT_CFG.gridSize, choices: ["quick", "standard", "deep"], type: "choice", what: "quick, standard or deep: how many average types, lengths and slope readings are searched" });
   assert.deepEqual((await call({ page: "tva" })).data.optimize.settings.regime, { default: true, type: "true or false", what: "sweep the regime flips (the oscillator crossing 0)" });
   // What a run here leaves to the page is said for the page: the Z-Score page's input is its metric, and Combo's
-  // metric input stays the page's.
+  // other price series stay the page's (its metric is taken).
   assert.doesNotMatch((await call({ page: "z" })).data.optimize.not_offered, /a metric as the input series/);
-  assert.match((await call({ page: "combo" })).data.optimize.not_offered, /a metric as the input series/);
+  assert.match((await call({ page: "combo" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\) and a custom date range/);
   assert.deepEqual((await call({ page: "combo" })).data.optimize.every_run.frequencies, ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]);
   assert.match((await call({ page: "tva" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\) and a custom date range/);
   assert.match((await call({ page: "dualma" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\): the page itself has that$/);

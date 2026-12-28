@@ -376,6 +376,12 @@ With `viz:write`:
       refused for either (`optimizerSubjects({ basketDaily: true })`); a metric runs on daily, weekly and monthly
       bars, the page's three. The runs hand the pages' own loaders the Input Series and the basket, and their
       sweeps the price beside a metric's series (`priceCloses`), as the pages do.
+    - **Momentum and Combo on a metric** (2026-12-28): the four tools take `metric`, the page's Input Series on a
+      workbook metric; Momentum's momentum and every Combo leg read it, what followed is read on the price. Optimize
+      hands it to the page's run in its Input Series (Combo loads it for many names in one batch first, as its page
+      does), Evaluate as `inputMetric`, and the Screen saves it as each page's "Alert me" does: in the settings'
+      Input Series, and Momentum's beside them as `metric`. A saved screen reopens the page on it. A pair or a
+      basket runs on the price, so a metric with one is refused. No page code changed.
     - **Finished weeks and months on the projected bars** (the page changed, 2026-12-28). The page's own week
       resampler kept the week (month) still forming, so a cross made mid-week sat on the newest bar, moved a bar
       forward each day and could vanish, and a nightly screen saved on those bars posted it again each night (its

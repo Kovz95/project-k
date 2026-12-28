@@ -191,10 +191,10 @@ export const EVALUATE: EvaluatePage[] = [
     // pages/MomentumOptimizer.tsx runEvaluate (lib/momentumEvaluate momEvaluateRun): the Evaluate tab's state. Roll
     // adjust is the app's own switch, at what the page's Screen reads it as.
     settings: (c, s) => ({ frequency: c.frequency, freqKey: momFreqKey(c.frequency), rollAdj: MOMENTUM_DEFAULTS.rollAdjust, signalMode: s.mode, momentumLookback: s.lookback_days, evalThreshold: s.threshold_pct / 100,
-      evalRevLookback: s.rev_lookback_days, evalRevMetric: s.rev_metric, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+      evalRevLookback: s.rev_lookback_days, evalRevMetric: s.rev_metric, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
     // A pair and a combined basket have no estimate, so no revision to read.
     subjects: optimizerSubjects({ also: (kind, s) => (s.mode === "revision" ? `${kind === "pairs" ? "a pair has" : "a basket has"} no estimate: mode revision reads one (momentum and percentile read the ${kind === "pairs" ? "ratio" : "index"})` : undefined) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, a metric as the input series and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "combo", kind: "research-combo-evaluate",
@@ -202,9 +202,9 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: COMBO_DEFAULTS.frequency, datePreset: COMBO_DEFAULTS.datePreset, side: COMBO_SCREEN_DEFAULTS.direction, targetPct: COMBO_DEFAULTS.targetReturn * 100, minHold: COMBO_DEFAULTS.minHold },
     // pages/ComboOptimizer.tsx handleEvaluate (lib/comboEvaluate comboEvaluateRun): the Evaluate tab's state. The
     // running total is read at the page's own Horizon, 3M as the page opens.
-    settings: (c, s) => ({ evalTriggerKey: s.trigger, evalFilterKeys: s.filters, evalDirection: c.side, frequency: c.frequency, targetReturn: c.targetPct / 100, minHold: c.minHold, horizon: COMBO_DEFAULTS.horizon }),
+    settings: (c, s) => ({ evalTriggerKey: s.trigger, evalFilterKeys: s.filters, evalDirection: c.side, frequency: c.frequency, targetReturn: c.targetPct / 100, minHold: c.minHold, horizon: COMBO_DEFAULTS.horizon, inputMetric: metricOf(s) }),
     subjects: optimizerSubjects(),
-    notOffered: "a metric as the input series and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "macross", kind: "research-ma-cross-evaluate",

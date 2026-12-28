@@ -603,13 +603,17 @@ const wallTiles: ResearchRun = async (spec) => {
 // inputSelection, the triggers, the filters and the weights, rankBy, datePreset, top }.
 // A combination is one trigger alone or with one or two filters, read at one horizon against its trigger alone.
 const combo: ResearchRun = async (spec) => {
-  const [eng, sw, ds, fr, input] = await Promise.all([
-    import("@/lib/comboEngine"), import("@/lib/comboSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
+  const [eng, sw, ds, fr, input, sig] = await Promise.all([
+    import("@/lib/comboEngine"), import("@/lib/comboSweep"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/signalSeries"),
   ]);
   const globalDates = await ds.getDates();
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  // `metric`: the page's Input Series on a workbook metric (every leg reads it, what followed the price). The page
+  // loads a metric for many names in one batch before its sweep (primeSignalMetric), as here.
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  if (metric && (spec.list as any[]).length > 1) await sig.primeSignalMetric((spec.list as any[]).map((m) => m.ticker), metric);
   const settings = {
-    ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection,
+    ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection,
     allTriggers: sw.buildTriggers(), allFilters: sw.buildFilters(), scoreWeights: eng.comboScoreWeights(spec.rankBy),
     // The sweep keeps its best `topN`, cut after it has ordered them: a longer list starts with the shorter one.
     topN: Math.max(Number(spec.settings.topN) || 0, top),
@@ -1206,20 +1210,22 @@ const zEvaluate: ResearchRun = async (spec) => {
   }));
 };
 
-// Momentum (/momentum), Evaluate: lib/momentumEvaluate momEvaluateRun, on the price itself. Same spec.
+// Momentum (/momentum), Evaluate: lib/momentumEvaluate momEvaluateRun, on the price or (`inputMetric`) the page's
+// Input Series on a workbook metric. Same spec.
 const momEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/momentumEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
   return evaluateEach(spec, (ticker, dateRange, meta) => ev.momEvaluateRun({
     ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
     filteredByUniverse: [], baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, freqKey: s.freqKey, rollAdj: s.rollAdj,
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, freqKey: s.freqKey, rollAdj: s.rollAdj,
     signalMode: s.signalMode, momentumLookback: s.momentumLookback, evalThreshold: s.evalThreshold, evalRevLookback: s.evalRevLookback, evalRevMetric: s.evalRevMetric, evalSide: s.evalSide,
     targetReturn: s.targetReturn, minHold: s.minHold,
   }));
 };
 
-// Combo (/combo-optimizer), Evaluate: lib/comboEvaluate comboEvaluateRun, with the page's own triggers and filters. Same spec.
+// Combo (/combo-optimizer), Evaluate: lib/comboEvaluate comboEvaluateRun, with the page's own triggers and filters, on
+// the price or (`inputMetric`) the page's Input Series on a workbook metric. Same spec.
 const comboEvaluate: ResearchRun = async (spec) => {
   const [ev, sw, input] = await Promise.all([import("@/lib/comboEvaluate"), import("@/lib/comboSweep"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings, allTriggers = sw.buildTriggers(), allFilters = sw.buildFilters();
@@ -1227,7 +1233,7 @@ const comboEvaluate: ResearchRun = async (spec) => {
     allTriggers, allFilters, evalTriggerKey: s.evalTriggerKey, evalFilterKeys: s.evalFilterKeys, evalDirection: s.evalDirection,
     ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
     filteredAllTickers: [], baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, targetReturn: s.targetReturn, minHold: s.minHold, horizon: s.horizon,
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, targetReturn: s.targetReturn, minHold: s.minHold, horizon: s.horizon,
   }));
 };
 

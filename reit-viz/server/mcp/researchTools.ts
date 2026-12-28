@@ -31,7 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
+import { METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -87,7 +87,7 @@ interface OptimizePage {
   /** A reason not to run: of the settings, and (called again with them) of the names asked for. */
   refuse?(s: Row, names?: string[]): string | undefined;
   /** What to say when the page skipped every name asked for, where the likely reason is a setting. */
-  allSkipped?(s: Row): string;
+  allSkipped?(s: Row): string | undefined;
   /** What the page does that a run here doesn't, where it isn't the usual list. */
   notOffered?: string;
   /** What a run says of itself as a whole (a scan's pairs), added beside the rows. */
@@ -478,6 +478,7 @@ export const OPTIMIZE: OptimizePage[] = [
       revision_threshold_pct: z.number().min(0).max(100).default(+(MOMENTUM_DEFAULTS.revThreshold * 100).toPrecision(6)),
       min_hold_bars: MIN_HOLD(MOMENTUM_DEFAULTS.minHold),
       roll_adjust: z.boolean().default(MOMENTUM_DEFAULTS.rollAdjust),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
       revision_metric: "the estimate whose revisions are read, by its name in list_metrics",
@@ -485,10 +486,12 @@ export const OPTIMIZE: OptimizePage[] = [
       revision_threshold_pct: "how far, in percent, the estimate has to move over the revision look-back to count as revised",
       min_hold_bars: "bars a signal is held when its outcome is read",
       roll_adjust: "take the fiscal-year roll out of the estimate (the app-wide switch; on unless turned off)",
+      ...METRIC_DOC,
     },
     classified: false,
     // pages/MomentumOptimizer.tsx runOptimizer's `runSettings` (lib/momentumEngine MomOptimizeSettings), here the
-    // page's defaults (lib/momentumDefaults) with what was asked. Momentum on the close; no pair here.
+    // page's defaults (lib/momentumDefaults) with what was asked. Momentum on the close, or on a workbook metric (the
+    // page's Input Series: the momentum and its classes read the metric, what followed the price).
     // The page's Frequency buttons for a list of names: its three, and the momentum of weeks or months carried onto the days.
     frequencies: WITH_PROJECTED,
     // A pair and a combined basket have no estimate: their classes are the momentum's alone, and the row says so.
@@ -496,13 +499,14 @@ export const OPTIMIZE: OptimizePage[] = [
     spec: (c, s, subject = { kind: "names" }) => {
       const D = MOMENTUM_DEFAULTS;
       return { settings: {
-        runMode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", inputSelection: D.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency),
+        runMode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", inputSelection: metricOf(s) ? inputOf(s) : D.inputSelection, frequency: c.frequency, freqKey: momFreqKey(c.frequency),
         selectedRevMetric: s.revision_metric, rollAdj: s.roll_adjust, momThreshold: s.momentum_share, revThreshold: s.revision_threshold_pct / 100,
         returnMode: D.returnMode, bandMin: D.bandMin, bandMax: D.bandMax, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
       }, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
     },
-    asked: (s) => ({ revision_metric: s.revision_metric, momentum_share: s.momentum_share, revision_threshold_pct: s.revision_threshold_pct, min_hold_bars: s.min_hold_bars, roll_adjust: s.roll_adjust }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, a metric as the input series, a return band in place of a target and a custom date range: the page itself has those",
+    asked: (s) => ({ revision_metric: s.revision_metric, momentum_share: s.momentum_share, revision_threshold_pct: s.revision_threshold_pct, min_hold_bars: s.min_hold_bars, roll_adjust: s.roll_adjust, ...metricAsked(s) }),
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it before the period (list_metrics has the names)` : undefined),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, a return band in place of a target and a custom date range: the page itself has those",
     row: (r, side) => ({
       estimate_read: r.revisions,
       now: { configuration: r.now?.config ?? null, reading: r.now?.signal ?? null },
@@ -521,6 +525,7 @@ export const OPTIMIZE: OptimizePage[] = [
       min_lift_pct: z.number().min(-100).max(100).default(COMBO_DEFAULTS.minLift),
       min_hold_bars: z.number().int().min(0).max(60).default(COMBO_DEFAULTS.minHold),
       rank_by: z.enum(COMBO_RANK_BY).default(COMBO_DEFAULTS.rankBy as (typeof COMBO_RANK_BY)[number]),
+      ...METRIC_SHAPE,
     }).strict(),
     doc: {
       direction: "both, or only the triggers read as buys or as sells",
@@ -530,25 +535,28 @@ export const OPTIMIZE: OptimizePage[] = [
       min_lift_pct: "percentage points a filtered combination has to add to its trigger's own share that reached the target (0 keeps any that isn't worse)",
       min_hold_bars: "bars a signal is held when its outcome is read",
       rank_by: "what orders the combinations, each averaged over the six horizons: hitRate (the share that reached the target), avgReturn or profitFactor; composite is the page's default and, a combination having no blended score, orders as hitRate does",
+      ...METRIC_DOC,
     },
     classified: false,
-    notOffered: "a metric as the input series and a custom date range: the page itself has those",
+    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and a custom date range: the page itself has those",
     // The page's Frequency buttons for a list of names: its three, and the indicators on weeks or months carried onto the days.
     frequencies: WITH_PROJECTED,
     subjects: optimizerSubjects(),
-    allSkipped: (s) => `no combination on any name asked for had ${s.min_signals} signals: a lower min_signals, a longer period or fewer filters keeps more`,
+    allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}" with ${s.min_signals} signals in a combination: a name needs the metric and a year of it (list_metrics has the names), and a lower min_signals or fewer filters keeps more`
+      : `no combination on any name asked for had ${s.min_signals} signals: a lower min_signals, a longer period or fewer filters keeps more`),
     // pages/ComboOptimizer.tsx handleRun's `runSettings` (lib/comboEngine ComboOptimizeSettings), here the page's
     // defaults (lib/comboDefaults) with what was asked. The worker adds what needs its thread: the date range, the
-    // triggers, the filters and the weights of `rankBy`. No pair here.
+    // triggers, the filters and the weights of `rankBy`. `metric`: the page's Input Series on a workbook metric (every
+    // leg reads it, what followed reads the price).
     spec: (c, s, subject = { kind: "names" }) => ({
       settings: {
         runMode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", frequency: c.frequency, resampleMode: comboResample(c.frequency),
         direction: s.direction, minSignals: s.min_signals, maxFilters: s.max_filters, minLift: s.min_lift_pct, topN: COMBO_DEFAULTS.topN,
         horizon: s.horizon, targetReturn: c.target_return_pct! / 100, minHold: s.min_hold_bars,
       },
-      rankBy: s.rank_by, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
+      rankBy: s.rank_by, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
     }),
-    asked: (s) => ({ direction: s.direction, max_filters: s.max_filters, horizon: s.horizon, min_signals: s.min_signals, min_lift_pct: s.min_lift_pct, min_hold_bars: s.min_hold_bars, rank_by: s.rank_by }),
+    asked: (s) => ({ direction: s.direction, max_filters: s.max_filters, horizon: s.horizon, min_signals: s.min_signals, min_lift_pct: s.min_lift_pct, min_hold_bars: s.min_hold_bars, rank_by: s.rank_by, ...metricAsked(s) }),
     row: (r, side) => ({
       horizon: r.horizon, trigger_signals: r.triggerSignals, combinations_kept: r.kept,
       best: (r.combos as Row[]).map((c) => {
@@ -1049,7 +1057,7 @@ export function researchTools(k: Kit): void {
       ...(p.summary && (t.data as { summary?: Row })?.summary ? p.summary((t.data as { summary: Row }).summary, s) : {}),
       ...(rows.length && !done.length && subject.kind === "pairs" ? { note_on_names: "no pair asked for has a year of days on which both legs have a price" }
         : rows.length && !done.length && subject.kind === "basket" ? { note_on_names: "the basket has under a year of bars" }
-        : rows.length && !done.length && p.allSkipped ? { note_on_names: p.allSkipped(s) } : {}),
+        : rows.length && !done.length && p.allSkipped?.(s) ? { note_on_names: p.allSkipped(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };
   }));
