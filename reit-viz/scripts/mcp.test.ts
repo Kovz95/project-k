@@ -2959,7 +2959,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list \(or its settings changed, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list or a group \(or its settings changed, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -3711,8 +3711,8 @@ test("the tools that change something: only with the box ticked, each as the sit
   const wallsKey = "walls:v1", wallsHad = site.prefs.get(wallsKey);
   site.prefs.delete(wallsKey);
   assert.match((await run("save_wall", { name: " ", tickers: ["AAA"] })).error!, /the wall needs a name/);
-  assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], list: "My Office" })).error!, /give the names as `tickers` or a saved basket as `list` \(one of the two\)/);
-  assert.match((await run("save_wall", { name: "W" })).error!, /one of the two/);
+  assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], list: "My Office" })).error!, /give the names as `tickers`, a saved basket as `list` or a classification `group` \(one of the three\)/);
+  assert.match((await run("save_wall", { name: "W" })).error!, /one of the three/);
   assert.match((await run("save_wall", { name: "W", tickers: ["AAA"], metric: "FFO FY9" })).error!, /no workbook name has a series called "FFO FY9"/);
   assert.match((await run("save_wall", { name: "W", list: "Nope" })).error!, /no saved basket is called "Nope"/);
   assert.match((await run("save_wall", { name: "W", tickers: ["AAA", "a/b"] })).error!, /not tickers: A\/B/);
@@ -3750,6 +3750,91 @@ test("the tools that change something: only with the box ticked, each as the sit
     const book = fs.readFileSync("client/src/components/book/BookFind.tsx", "utf8"), page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8");
     assert.ok(book.includes('createWallFromTickers(`Book · ${side === "short" ? `longs ÷ ${r.t}` : `${r.t} ÷ shorts`}`, [], {') && book.includes('source: { kind: "pairs", legs: legsOrder, excluded },'), "the Book's pairs wall");
     assert.ok(page.includes('else if (v.startsWith("pairs-basket:")) source = { kind: "pairs", legs: src.kind === "pairs" ? src.legs : [], basketId: v.slice("pairs-basket:".length) };'), "the Walls page's pairs of a basket");
+  }
+  // A group wall: the Walls page's Group source, the group as its editor stores it (pages/Walls WallGroupEditor, through
+  // lib/useGroupScope), read the Walls page's way in the screens' worker (research-wall-tiles; the run itself is held to
+  // the page in page-runs), each word held to what the group's pool holds.
+  {
+    const GS = await import("@/lib/groupScope"), CF = await import("@/lib/classFilterCore");
+    const tilesOf = (over: Record<string, unknown> = {}) => ({
+      tickers: ["AAA", "BBB", "OFF1"], priceOnly: ["OFF1"],
+      levels: [{ key: "sector", label: "Sector" }, { key: "industry", label: "Industry" }, { key: "subindustry", label: "Subindustry" }],
+      values: { sector: ["Real Estate", "Utilities"], industry: ["Equity REITs"], subindustry: ["Office REITs", "Retail REITs"] },
+      nations: ["United Kingdom", "United States"], exchanges: ["LSE", "NYSE"], ...over,
+    });
+    // The page's way: the source switch's blank group (pages/Walls setSource "class"), hydrated from blank, the
+    // control's source switch (it clears the levels and the geography), each pick, serialize, then the editor's onChange.
+    const pageScope = (src: "global" | "workbook", picks: Record<string, string[]>, nations: string[], exchanges: string[], limit: number | null, manual: string[]) => {
+      let st = { ...GS.initialScopeState(), ...GS.savedScopeFields({ source: "global", filters: {}, nations: [], exchanges: [], limit: null, manual: [], start: "blank" }) };
+      if (src !== st.source) st = { ...st, source: src, filters: CF.emptyClassFilters(), nations: new Set(), exchanges: new Set() };
+      for (const [k, v] of Object.entries(picks)) st.filters = { ...st.filters, [k]: new Set(v) };
+      st.nations = new Set(nations); st.exchanges = new Set(exchanges); st.limit = limit; st.manual = new Set(manual.map((m) => m.trim().toUpperCase()));
+      const ser = { source: st.source, filters: CF.serializeClassFilters(st.filters), nations: [...st.nations], exchanges: [...st.exchanges], manual: [...st.manual], limit: st.limit };
+      return { source: ser.source, filters: ser.filters, nations: ser.nations, exchanges: ser.exchanges, limit: ser.limit, ...(ser.manual.length ? { manual: ser.manual } : {}) };
+    };
+    site.tryData["research-wall-tiles"] = tilesOf();
+    const wallsBefore = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    assert.match((await run("save_wall", { name: "G", tickers: ["AAA"], group: { levels: { sector: ["Real Estate"] } } })).error!, /one of the three/);
+    assert.match((await run("save_wall", { name: "G", group: { levels: { sector: ["Real Estate"] } }, pairs: true })).error!, /a group's pairs wall is the Walls page's own/);
+    assert.match((await run("save_wall", { name: "G", group: {} })).error!, /a blank group has no names/);
+    assert.ok((await run("save_wall", { name: "G", group: { levels: { sector: [] } } })).error, "a level with no values");
+    assert.ok((await run("save_wall", { name: "G", group: { levels: { region: ["Europe"] } } })).error, "a level the page doesn't have");
+    assert.match((await run("save_wall", { name: "G", group: { names: ["A/B"] } })).error!, /not tickers: A\/B/);
+    assert.match((await run("save_wall", { name: "G", group: { levels: { economy: ["Finance"] } } })).error!, /the Global Universe's levels are sector \(Sector\), industry \(Industry\), subindustry \(Subindustry\): not economy/);
+    assert.match((await run("save_wall", { name: "G", group: { levels: { subindustry: ["Office"] } } })).error!, /no name in the Global Universe has the subindustry "Office": "Office REITs" is close/);
+    assert.match((await run("save_wall", { name: "G", group: { levels: { sector: ["Real"] }, countries: ["France"] } })).error!, /the sector "Real": "Real Estate" is close/);
+    assert.match((await run("save_wall", { name: "G", group: { countries: ["France"] } })).error!, /no name in the Global Universe has the country "France"$/);
+    assert.match((await run("save_wall", { name: "G", group: { exchanges: ["ls"] } })).error!, /the exchange "ls": "LSE" is close/);
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [] });
+    assert.match((await run("save_wall", { name: "G", group: { levels: { sector: ["Utilities"] } } })).error!, /no name is in that group in the Global Universe: nothing was saved/);
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [], nations: ["United States"] });
+    assert.match((await run("save_wall", { name: "G", group: { from: "workbook", countries: ["United States"] } })).error!, /in the workbook \(a workbook group's countries and exchanges are the workbook's own: from global reads the Global Universe's\)/);
+    assert.equal((site.prefs.get(wallsKey) as { walls: unknown[] }).walls, wallsBefore, "nothing written for a refusal");
+    // Another spelling of a value is read as the pool spells it, and the group read again with it.
+    site.tryData["research-wall-tiles"] = tilesOf();
+    site.tryPosts.length = 0;
+    const g1 = (await run("save_wall", { name: "Office group", group: { levels: { sector: ["real estate"], subindustry: ["Office REITs", "Office REITs"] }, countries: ["united states"], largest: 25, names: [" off9"] } })).data;
+    const wallsG = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const made = wallsG.at(-1)!;
+    const scope1 = pageScope("global", { sector: ["Real Estate"], subindustry: ["Office REITs"] }, ["United States"], [], 25, ["OFF9"]);
+    assert.deepEqual(made, withUpsertedWall(wallsBefore as never, wallFromTickers("Office group", [], { metric: "P/FFO FY2", source: { kind: "class", scope: scope1 as never }, layout: "4x2" }, made.createdAt, made.id), made.createdAt, "bloomberg").stamped, "the page's group wall: a new wall, its source the group as the editor stores it");
+    const posts = site.tryPosts as { screenId: string; spec: Record<string, any> }[];
+    assert.deepEqual(posts.map((x) => [x.screenId, x.spec.wall.source.scope.filters.sector, x.spec.wall.source.scope.nations, x.spec.levels, x.spec.geo]), [
+      ["research-wall-tiles", ["real estate"], ["united states"], ["sector", "subindustry"], true],
+      ["research-wall-tiles", ["Real Estate"], ["United States"], ["sector", "subindustry"], true],
+    ], "read once as asked, then again with the pool's spellings");
+    assert.deepEqual(posts[1].spec.wall.source.scope, scope1);
+    assert.deepEqual([g1.saved, g1.id, g1.live, g1.tiles, g1.series, g1.layout], [true, made.id, true, 3, "P/FFO FY2", "4x2"]);
+    assert.deepEqual(g1.group, { from: "global", levels: { sector: ["Real Estate"], subindustry: ["Office REITs"] }, countries: ["United States"], largest: 25, names: ["OFF9"] });
+    assert.deepEqual(g1.without_the_series, { without_the_series: 1, of_them_price_only: 1, names: ["OFF1"] }, "a name off the workbook plots prices only");
+    // Exact words: read once. A workbook group, on the price.
+    site.tryPosts.length = 0;
+    const g2 = (await run("save_wall", { name: "Retail book", metric: "close", layout: "3x3", group: { from: "workbook", levels: { subindustry: ["Retail REITs"] } } })).data;
+    const made2 = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls.at(-1)!;
+    assert.deepEqual(made2.source, { kind: "class", scope: pageScope("workbook", { subindustry: ["Retail REITs"] }, [], [], null, []) });
+    assert.deepEqual([site.tryPosts.length, g2.tiles, g2.without_the_series, g2.group], [1, 3, undefined, { from: "workbook", levels: { subindustry: ["Retail REITs"] } }]);
+    assert.deepEqual((await run("save_wall", { name: "retail BOOK", group: { levels: { sector: ["Utilities"] } } })).data.already_there.id, made2.id, "a twin is kept before the group is read");
+    delete site.tryData["research-wall-tiles"];
+    const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8"), hook = fs.readFileSync("client/src/lib/useGroupScope.ts", "utf8");
+    for (const line of [
+      'else if (v === "class") source = { kind: "class", scope: src.kind === "pairs" && src.scope ? src.scope : { source: "global", filters: {} } };',
+      "if (saved) hydrate({ ...saved, nations: saved.nations ?? [], exchanges: saved.exchanges ?? [], limit: saved.limit ?? null, manual: saved.manual ?? [], start: \"blank\" });",
+      "const next: SavedScope = { source: s.source, filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit, ...(s.manual.length ? { manual: s.manual } : {}) };",
+      "{wall.source.kind === \"class\" && <WallGroupEditor wall={wall} metas={metas} tileCount={tickers.length} metric={metric} onChange={(scope) => patch({ source: { kind: \"class\", scope }, slots: undefined })} />}",
+    ]) assert.ok(page.includes(line), line);
+    for (const line of ["filters: serializeClassFilters(filters),", "setFilters(emptyClassFilters());\n    setNations(new Set());\n    setExchanges(new Set());\n  }, []);", "if (s) setManual((m) => new Set(m).add(s));"]) {
+      assert.ok(hook.replace(/\r\n/g, "\n").includes(line), line);
+    }
+    // The Walls page's resolution, whose pieces the worker's run calls (lib/walls useWallTickers).
+    const walls = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "const metas = useMemo(() => wallMetas(rawMetas, overrides), [rawMetas, overrides]);",
+      "const needsGlobal = wallNeedsGlobal(wall);",
+      "const globalRows = useMemo(() => wallGlobalRows(rawGlobalRows, rawMetas, overrides), [rawGlobalRows, rawMetas, overrides]);",
+      "wallGlobalRecords()\n      .then((recs) => { if (alive) setGlobalRows(recs); })",
+      "const raw = resolveWallTickers(wall, baskets, metas, wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);",
+      "return [...metas, ...wallPriceOnlyMetas(wall, metas, globalRows)];",
+    ]) assert.ok(walls.includes(line), line);
   }
   site.prefs.set(wallsKey, { walls: wallsThen });
   site.prefs.set(wallsKey, { walls: "broken" });

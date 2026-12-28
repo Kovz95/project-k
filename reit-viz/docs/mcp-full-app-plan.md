@@ -116,14 +116,21 @@ What a person would otherwise click together, left saved for them to open.
   the page would have saved it), into the `walls:v1` pref. It opens at its overview. `delete_saved` (kind `wall`)
   deletes one. **A pairs wall** (2026-12-28): with `pairs: true` the tiles are every A/B pair of the names, as the
   Book's pairs wall is made (no names of its own, the legs in order), or of a basket's members, live, as the Walls
-  page's "pairs of a basket" source; each tile plots A's series over B's. Up to 40 names (780 pairs). **A wall's settings** (2026-12-28): `edit_wall` changes
+  page's "pairs of a basket" source; each tile plots A's series over B's. Up to 40 names (780 pairs). **A group wall**
+  (2026-12-28): with `group` the wall's source is the Walls page's Group source, the group as its editor stores it
+  (`{ source, filters, nations, exchanges, limit, manual? }`, the filters as `useGroupScope` serializes them), live as
+  the page keeps it. The group is read the page's way in the screens' worker (`research-wall-tiles`: the pieces of
+  `useWallTickers` it calls, moved out of the hook as they stood, and `resolveWallTickers`), which answers the names and
+  what the group's pool holds at each level asked, so each word is held to it: another spelling of a value is read as
+  the pool spells it, a value it lacks is refused with the ones close to it, and a group with no names is refused. A
+  group's pairs wall stays the page's (its editor picks the largest 40 as the legs). **A wall's settings** (2026-12-28): `edit_wall` changes
   what its card on the Walls page holds (its name, the tiles' series, + close, axis sync, crosshair, layout, tiles a
   page, sort, a metric sort's own series, and a tile's own series as the card's tile overrides row sets it) through
   the card's own edits, moved out of the card as they stood (`lib/wallCardEdits`, with `setTileOverride` and
   `wallPageSize` from `lib/walls`; the grids into `lib/gridLayouts`, which GridLayoutPicker re-exports). A layout, tiles a page or
   sort re-flows every page and so clears an arrangement made by hand, which the card asks about first: the tool
   refuses until `clear_arrangement` is given. A wall's tiles arranged by hand or given indicators, a tile's own
-  settings cleared (the row's ×, which drops its indicators too) and a group wall are still the page's.
+  settings cleared (the row's ×, which drops its indicators too) and a group's pairs wall are still the page's.
 - **A pair's chart** (2026-12-27): `save_chart` takes a pair as `A/B`, Charts' pair target, read by the page's own
   rule (`parsePairTicker`, moved out of `Dashboard` into `lib/pairSymbol.ts` as it stood; run against the old on two
   seeds, 20,004 strings each: the same; 6 of 9 changes caught, the other 3 unobservable). Its price pane is the legs'
@@ -142,7 +149,7 @@ What a person would otherwise click together, left saved for them to open.
   its workbook name, else the ticker (the page also knows names searched on that device). Each name needs prices at
   the chart's bar size; one below that copies the indicators has each checked on its own bars. Refused: the chart's
   own name, a name twice, a pair, and `copy_indicators` on an overlay (the page offers it only below).
-- **Still to build under A1** (§8): indicators on a metric pane; a wall's own tiles and a group wall. And a link that opens a saved chart
+- **Still to build under A1** (§8): indicators on a metric pane; a wall's own tiles and a group's pairs wall. And a link that opens a saved chart
   directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
@@ -897,7 +904,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 277: 225 covered, 18 partly, 13 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 278: 226 covered, 18 partly, 13 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1233,8 +1240,9 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |---|---|---|
 | **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list or a basket and save it to open, or delete one | ✅ `save_wall`, `delete_saved` |
 |  | A pairs wall: every A/B pair of a set of names, or of a basket's members | ✅ `save_wall` |
+|  | A group wall: a classification group (levels, countries, exchanges, the largest N, names typed in), live | ✅ `save_wall` |
 |  | A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort, a tile's own series | ✅ `edit_wall` |
-|  | A wall's tiles arranged by hand or given indicators, a tile's own settings cleared; a group wall | ☐ A1 |
+|  | A wall's tiles arranged by hand or given indicators, a tile's own settings cleared; a group's pairs wall | ☐ A1 |
 |  | Scan a wall's names for a condition | ☐ B4 |
 |  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Arrange windows, sync tiles, pick a bar | view only |

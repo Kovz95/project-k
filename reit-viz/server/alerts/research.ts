@@ -427,6 +427,40 @@ const momentum: ResearchRun = async (spec) => {
 // spec: lib/savedChart SavedChartSpec.
 const chartState: ResearchRun = async (spec) => (await import("@/lib/savedChart")).buildSavedChart(spec);
 
+// ── A wall's names (Chart Walls): what its tiles are, read as the Walls page reads them (lib/walls useWallTickers'
+// pieces and resolveWallTickers): the workbook rows with the reclassifications, a global group's Global rows, and the
+// names hidden on the workbook and, for a global group, on the Global Universe. Also what its group can be: the levels
+// the pool shows (lib/classTaxonomy) and the values each asked level, country and exchange holds in that pool, which the
+// connector's save_wall reads a group's words against. Nothing is saved. spec: { wall: a Wall, levels?: string[],
+// geo?: boolean }.
+const wallTiles: ResearchRun = async (spec) => {
+  const [W, DS, RO, EX, GS, CT] = await Promise.all([
+    import("@/lib/walls"), import("@/lib/dataService"), import("@/lib/reclassificationOverrides"), import("@/lib/excludedTickers"),
+    import("@/lib/groupScope"), import("@/lib/classTaxonomy"),
+  ]);
+  const wall = spec.wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const rawMetas = (await DS.getTickersRaw()) as any[];
+  await RO.whenOverridesHydrated();
+  const overrides = RO.loadOverrides();
+  const metas = W.wallMetas(rawMetas, overrides);
+  const needsGlobal = W.wallNeedsGlobal(wall);
+  const globalRows = W.wallGlobalRows(needsGlobal ? await W.wallGlobalRecords() : [], rawMetas, overrides);
+  const [excluded, excludedGlobal] = await Promise.all([EX.loadExcludedTickers("workbook"), EX.loadExcludedTickers("global")]);
+  const tickers = W.resolveWallTickers(wall, [], metas, W.wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
+  const priceOnly = new Set(W.wallPriceOnlyMetas(wall, metas, globalRows).map((m) => m.ticker.toUpperCase()));
+  const out: Record<string, unknown> = { tickers, priceOnly: tickers.filter((t) => priceOnly.has(t)) };
+  if (wall.source.kind === "class") {
+    const pool = GS.mergeScopePool(wall.source.scope.source, metas as any[], globalRows);
+    const tax = CT.computeClassTaxonomy(pool as any[]);
+    const distinct = (k: string) => [...new Set(pool.map((r: any) => String(r[k] ?? "").trim()).filter(Boolean))].sort();
+    out.levels = tax.keys.map((k) => ({ key: k, label: tax.label(k) }));
+    out.values = Object.fromEntries(((spec.levels ?? []) as string[]).map((k) => [k, distinct(k)]));
+    if (spec.geo) { out.nations = distinct("nation"); out.exchanges = distinct("exchange"); }
+  }
+  return out;
+};
+
 // ── Combo optimizer (/combo-optimizer), Optimize: lib/comboEngine runComboItem + lib/comboSweep runComboSweep, the
 // page's own per-name run and sweep. spec: { list: metas, settings: ComboOptimizeSettings without dateRange,
 // inputSelection, the triggers, the filters and the weights, rankBy, datePreset, top }.
@@ -1153,4 +1187,5 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-auto-trendline": autoTrendlineBt,
   "research-pca": pcaRun,
   "research-chart-state": chartState,
+  "research-wall-tiles": wallTiles,
 };

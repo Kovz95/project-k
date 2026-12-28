@@ -2832,6 +2832,37 @@ test("research-si-verdict: one name's short-interest states and what followed ea
   assert.doesNotMatch(modal, /const MONTHLY_SI_BT|runSIVerdictBacktest|getMetricSeries|downsampleSeries/);
 });
 
+test("research-wall-tiles: a wall's names as the Walls page reads them (lib/walls useWallTickers' pieces), and what its group can be", async () => {
+  const run = async (spec: unknown) => (await import("../server/alerts/research")).RESEARCH["research-wall-tiles"](spec as any) as Promise<any>;
+  const [W, WD, DS, CO, GU] = await Promise.all([import("@/lib/walls"), import("@/lib/wallDefs"), import("@/lib/dataService"), import("@/lib/classOverrideApply"), import("@/lib/globalUniverse")]);
+  const scope = (source: "global" | "workbook", filters: Record<string, string[]>, more: Record<string, unknown> = {}) => ({ source, filters, nations: [], exchanges: [], limit: null, ...more });
+  const wallOf = (sc: unknown) => WD.wallFromTickers("G", [], { metric: "close", source: { kind: "class", scope: sc as never } }, 0, "w1");
+  hiddenWb = ["FLAT"];
+  try {
+    const g = wallOf(scope("global", { sector: ["REIT"] }));
+    const r = await run({ wall: g, levels: ["sector", "subsector", "subindustry"], geo: true });
+    // The hook's pieces as it holds them: the workbook with the reclassifications, the Global rows still listed, the
+    // names hidden on the workbook and the Global Universe.
+    const raw = (await DS.getTickersRaw()) as any[];
+    const recs = (await GU.loadGlobalRecords()).filter((x) => !GU.isDelistedGlobal(x));
+    const page = W.resolveWallTickers(g, [], CO.applyClassOverrides(raw, {}) as any, new Set(["FLAT"]), CO.effectiveGlobalRows(recs as any[], raw, {}) as any);
+    assert.deepEqual(r.tickers, page);
+    assert.deepEqual(r.tickers, ["OFF1", "OFF3", "UP1", "UP2", "MID", "DN1", "DN2", "SHORT"], "the Global rows first, then the workbook's; OFF2 no longer listed, FLAT hidden");
+    assert.deepEqual(r.priceOnly, ["OFF1", "OFF3"], "off the workbook: prices only");
+    assert.deepEqual(r.levels.map((l: { key: string }) => l.key), ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"]);
+    assert.deepEqual(r.values, { sector: ["REIT"], subsector: ["Alone", "Office", "Retail"], subindustry: ["Office"] }, "what the pool holds at each level asked");
+    assert.deepEqual([r.nations, r.exchanges], [[], []]);
+    // A workbook group reads the workbook alone, and asked no geography it answers none.
+    const w = await run({ wall: wallOf(scope("workbook", { subsector: ["Office"] })), levels: ["subsector"] });
+    assert.deepEqual([w.tickers, w.priceOnly, "nations" in w], [["UP1", "MID", "DN1", "SHORT"], [], false]);
+    assert.deepEqual((await run({ wall: wallOf(scope("workbook", { subsector: ["Alone"] })) })).tickers, [], "a hidden name stays off");
+    assert.deepEqual((await run({ wall: wallOf(scope("global", {}, { manual: ["OFF1", "ZZZ"] })) })).tickers, ["OFF1", "ZZZ"], "typed names alone are the group");
+    assert.deepEqual((await run({ wall: wallOf(scope("global", {})) })).tickers, [], "a blank group has no names");
+    const list = await run({ wall: WD.wallFromTickers("L", ["up1", "DN1"], {}, 0, "w2") });
+    assert.deepEqual([list.tickers, "levels" in list], [["UP1", "DN1"], false], "a list wall's names as listed");
+  } finally { hiddenWb = []; }
+});
+
 test("global_universe: Universe › Global's rows with their report columns, its filters, sort and group headers, by the page's own code", async () => {
   const run = (spec: unknown) => pageRun("research-global-universe", spec);
   const [MC, FP] = await Promise.all([import("@/lib/metricCatalog"), import("@/lib/fundamentalPeriods")]);

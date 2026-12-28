@@ -2,13 +2,16 @@
 // "wall" hand-offs do (lib/wallDefs wallFromTickers and withUpsertedWall, which lib/walls' createWallFromTickers and
 // upsertWall call), so it is on the Walls page and opens at its overview. delete_saved's `wall` deletes one.
 import { z } from "zod";
+import { deserializeClassFilters, serializeClassFilters } from "@/lib/classFilterCore";
+import { ALL_CLASS_KEYS, type ClassKey } from "@/lib/classTaxonomy";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
+import type { SavedScope } from "@/lib/scopeResolve";
 import { wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wallSortMetricSet, wallSortValue, wallSorted, wallTemplatePatched, wallTileSeriesSet } from "@/lib/wallCardEdits";
 import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import type { Wall } from "@/lib/walls";
 import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
-import type { Kit } from "./siteTools";
-import type { Api, ApiAnswer } from "./tools";
+import { tryKit, type Kit } from "./siteTools";
+import type { Api, ApiAnswer, Ctx } from "./tools";
 
 /** The grids a wall's window takes (components/GridLayoutPicker GridLayout; the type-check fails on one missing). */
 export const WALL_LAYOUTS = ["1x1", "2x1", "1x2", "2x2", "3x2", "2x3", "3x3", "4x2", "2x4", "4x4"] as const satisfies readonly GridLayout[];
@@ -34,31 +37,121 @@ export const wallShown = (w: Wall): Record<string, unknown> => {
   return { id: w.id, name: w.name, source, layout: w.layout, series: w.template?.metrics ?? [], ...(w.dataMode ? { data_source: w.dataMode } : {}) };
 };
 
+/** A group as the Walls page's group editor holds one (pages/Walls WallGroupEditor, lib/useGroupScope): a source, values
+ *  at the classification levels (OR within a level, AND across), countries and exchanges, the largest N by market cap,
+ *  and names typed in. */
+const groupLevels = Object.fromEntries(ALL_CLASS_KEYS.map((k) => [k, z.array(z.string().min(1).max(120)).min(1).max(60).optional()])) as Record<ClassKey, z.ZodOptional<z.ZodArray<z.ZodString>>>;
+export const wallGroupArg = z.object({
+  from: z.enum(["global", "workbook"]).default("global"),
+  levels: z.object(groupLevels).strict().optional(),
+  countries: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
+  exchanges: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
+  largest: z.number().int().min(1).max(10000).optional(),
+  names: z.array(z.string().min(1).max(40)).min(1).max(200).optional(),
+}).strict();
+export type WallGroupAsk = z.infer<typeof wallGroupArg>;
+
+/** The scope the group editor stores for a group (WallGroupEditor's onChange: `{ source, filters, nations, exchanges,
+ *  limit, manual? }`, the filters as useGroupScope serializes them, every level), from its values as given. */
+export function wallGroupScope(g: WallGroupAsk, levels: [ClassKey, string[]][], nations: string[], exchanges: string[], manual: string[]): SavedScope {
+  return {
+    source: g.from, filters: serializeClassFilters(deserializeClassFilters(Object.fromEntries(levels))) as Record<string, string[]>,
+    nations, exchanges, limit: g.largest ?? null, ...(manual.length ? { manual } : {}),
+  };
+}
+
+/** A group wall's group as the connector shows it. */
+export const groupShown = (sc: SavedScope): Record<string, unknown> => {
+  const levels = Object.fromEntries(Object.entries(sc.filters ?? {}).filter(([, v]) => Array.isArray(v) && v.length));
+  return {
+    from: sc.source, ...(Object.keys(levels).length ? { levels } : {}), ...(sc.nations?.length ? { countries: sc.nations } : {}),
+    ...(sc.exchanges?.length ? { exchanges: sc.exchanges } : {}), ...(sc.limit != null ? { largest: sc.limit } : {}), ...(sc.manual?.length ? { names: sc.manual } : {}),
+  };
+};
+
+/** What the Walls page's resolution reads a group wall as (server/alerts/research.ts research-wall-tiles). */
+type WallTilesRun = { tickers: string[]; priceOnly: string[]; levels?: { key: ClassKey; label: string }[]; values?: Record<string, string[]>; nations?: string[]; exchanges?: string[] };
+
 export function wallTools(k: Kit): void {
   const { tool, d, api, need, upper, okTicker, workbook } = k;
+  const { tryRun } = tryKit(k);
   const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: false, openWorldHint: false } as const;
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
+  const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()))];
+
+  /** A group's words read against what the wall's own pool holds: an exact value as it is, another spelling of one
+   *  as the pool spells it, and anything else refused with the values that contain it. */
+  const spelt = (asked: string[], have: string[], what: string, pool: string): string[] => asked.map((v) => {
+    if (have.includes(v)) return v;
+    const hit = have.find((h) => same(h, v));
+    if (hit) return hit;
+    const near = have.filter((h) => h.toLowerCase().includes(v.trim().toLowerCase())).slice(0, 8);
+    throw new Error(`no name in the ${pool} has ${what} "${v}"${near.length ? `: ${near.map((x) => `"${x}"`).join(", ")} ${near.length > 1 ? "are" : "is"} close` : ""}`);
+  });
+
+  /** A group wall: its group read the Walls page's way, in the screens' worker, then held to what the pool holds. */
+  const groupWall = async (name: string, metric: string, layout: GridLayout, g: WallGroupAsk, ctx: Ctx) => {
+    const levels = Object.entries(g.levels ?? {}).filter(([, v]) => v?.length).map(([k2, v]) => [k2 as ClassKey, uniq(v!)] as [ClassKey, string[]]);
+    const manual = uniq((g.names ?? []).map(upper));
+    if (!levels.length && !g.countries && !g.exchanges && !manual.length) {
+      throw new Error("a group needs values at a level, countries, exchanges or names: a wall's group starts blank, and a blank group has no names");
+    }
+    const bad = manual.filter((t) => !okTicker(t));
+    if (bad.length) throw new Error(`not tickers: ${bad.join(", ")}`);
+    const wallOf = (scope: SavedScope) => wallFromTickers(name, [], { metric, source: { kind: "class", scope }, layout }, 0, "ask");
+    const read = async (scope: SavedScope): Promise<WallTilesRun | null> => {
+      const run = await tryRun("research-wall-tiles", { wall: wallOf(scope), levels: levels.map(([k2]) => k2), geo: !!(g.countries || g.exchanges) }, false, ctx);
+      return run.status === "running" ? null : (run.data as WallTilesRun);
+    };
+    const asked = wallGroupScope(g, levels, uniq(g.countries ?? []), uniq(g.exchanges ?? []), manual);
+    const first = await read(asked);
+    if (!first) return null;
+    const pool = g.from === "global" ? "Global Universe" : "workbook";
+    const shown = (first.levels ?? []).map((l) => l.key);
+    const off = levels.filter(([k2]) => !shown.includes(k2)).map(([k2]) => k2);
+    if (off.length) throw new Error(`the ${pool}'s levels are ${(first.levels ?? []).map((l) => `${l.key} (${l.label})`).join(", ")}: not ${off.join(", ")}`);
+    const lv = levels.map(([k2, v]) => [k2, spelt(v, first.values?.[k2] ?? [], `the ${k2}`, pool)] as [ClassKey, string[]]);
+    const scope = wallGroupScope(g, lv, spelt(asked.nations ?? [], first.nations ?? [], "the country", pool), spelt(asked.exchanges ?? [], first.exchanges ?? [], "the exchange", pool), manual);
+    const r = JSON.stringify(scope) === JSON.stringify(asked) ? first : await read(scope);
+    if (!r) return null;
+    if (!r.tickers.length) throw new Error(`no name is in that group in the ${pool}${g.from === "workbook" && (g.countries || g.exchanges) ? " (a workbook group's countries and exchanges are the workbook's own: from global reads the Global Universe's)" : ""}: nothing was saved`);
+    return { scope, tickers: r.tickers, priceOnly: r.priceOnly };
+  };
 
   tool("save_wall", {
     title: "Make a chart wall",
-    description: "Make a wall on Chart Walls, as the pages' \"wall\" buttons do (Weekly Ranks, Ranking, a basket's): one tile a name, each plotting `metric` (P/FFO FY2 unless given: a stored series by its exact name, list_metrics has them, or close for the price), `layout` tiles a window (4x2 unless given), in the list's order. `tickers` freezes a list of names; `list` follows a saved basket's members as they change, as a basket's own button does. With `pairs: true` the tiles are every A/B pair of the names (or of the basket's members, live), each plotting A's series ÷ B's, as the Book's and the Walls page's pairs walls do. It opens at its overview (open_it), and each page is a window of its own. A name without the series shows an empty tile, and the answer names them. A wall of the same name is kept: give another name, or delete_saved (kind `wall`) deletes one.",
+    description: "Make a wall on Chart Walls, as the pages' \"wall\" buttons do (Weekly Ranks, Ranking, a basket's): one tile a name, each plotting `metric` (P/FFO FY2 unless given: a stored series by its exact name, list_metrics has them, or close for the price), `layout` tiles a window (4x2 unless given), in the list's order. `tickers` freezes a list of names; `list` follows a saved basket's members, as a basket's own button does. With `pairs: true` the tiles are every A/B pair of the names (or of the basket's members, live), each plotting A's series ÷ B's, as the Book's and the Walls page's pairs walls do. `group` makes a group wall, live as the Walls page's Group source is: `from` global (the default) or workbook, `levels` (economy, sector, subsector, industryGroup, industry, subindustry: values, spelt as the Global Universe spells them), `countries`, `exchanges`, `largest` (the N biggest by market cap) and `names`. It opens at its overview (open_it), and each page is a window of its own. A name without the series shows an empty tile, and the answer names them. A wall of the same name is kept: give another name, or delete_saved (kind `wall`) deletes one.",
     inputSchema: {
       name: z.string().min(1).max(80),
       tickers: z.array(z.string().min(1).max(40)).min(1).max(500).optional(), list: z.string().min(1).max(120).optional(),
       metric: z.string().min(1).max(80).default(DEFAULT_WALL_METRIC), layout: z.enum(WALL_LAYOUTS).default("4x2"),
-      pairs: z.boolean().default(false),
+      pairs: z.boolean().default(false), group: wallGroupArg.optional(),
     },
     annotations: { ...CHANGES, title: "Make a chart wall" },
-  }, (async (a: { name: string; tickers?: string[]; list?: string; metric: string; layout: GridLayout; pairs: boolean }) => {
+  }, (async (a: { name: string; tickers?: string[]; list?: string; metric: string; layout: GridLayout; pairs: boolean; group?: WallGroupAsk }, ctx: Ctx) => {
     const name = a.name.trim(), metric = a.metric.trim();
     if (!name) throw new Error("the wall needs a name");
-    if ((a.tickers ? 1 : 0) + (a.list ? 1 : 0) !== 1) throw new Error("give the names as `tickers` or a saved basket as `list` (one of the two)");
+    if ((a.tickers ? 1 : 0) + (a.list ? 1 : 0) + (a.group ? 1 : 0) !== 1) throw new Error("give the names as `tickers`, a saved basket as `list` or a classification `group` (one of the three)");
+    if (a.group && a.pairs) throw new Error("a group's pairs wall is the Walls page's own (its editor picks the largest 40 of the group as the legs): make a group wall, or give the pair's names as `tickers`");
     const book = await workbook(api);
     if (metric !== "close" && !book.some((n) => (n.metrics ?? []).includes(metric))) throw new Error(`no workbook name has a series called "${metric}": list_metrics has the exact names`);
     let tickers: string[];
     let source: Wall["source"] | undefined;
     let from: Record<string, unknown>;
-    if (a.list) {
+    let priceOnly: string[] = [];
+    if (a.group) {
+      const walls0 = await storedWalls(api, need);
+      const twin0 = walls0.find((w) => same(w.name, name));
+      if (twin0) return { saved: false, already_there: wallShown(twin0), note: "a wall of this name is saved: pick another name, or delete it first (delete_saved, kind wall) if the person asked to replace it" };
+      const got = await groupWall(name, metric, a.layout, a.group, ctx);
+      if (!got) return { saved: false, running: true, note: "the site is busy with another run: call save_wall again with the same arguments" };
+      // The Walls page's Group source (pages/Walls setSource "class"), the group as its editor stores it: live, so the
+      // wall follows the group and the universe.
+      source = { kind: "class", scope: got.scope };
+      tickers = got.tickers;
+      priceOnly = got.priceOnly;
+      from = { group: groupShown(got.scope), live: true };
+    } else if (a.list) {
       const baskets = (need(await api.get("/api/baskets"), "the baskets")?.baskets ?? []) as { id: string; name: string; tickers: string[] }[];
       const b = baskets.find((x) => x.id === a.list!.trim()) ?? baskets.find((x) => same(x.name, a.list!));
       if (!b) throw new Error(`no saved basket is called "${a.list}": saved_lists has them`);
@@ -87,10 +180,12 @@ export function wallTools(k: Kit): void {
     const { next, stamped } = withUpsertedWall(walls, wallFromTickers(name, legs ? [] : tickers, { metric, ...(source ? { source } : {}), layout: a.layout }, now, newWallId()), now, mode);
     need(await api.post(wallsPrefPath, { value: { walls: next } }), "saving the wall");
     const held = new Map(book.map((n) => [upper(n.ticker), n.metrics ?? []]));
+    // A group's names outside the workbook plot prices only (the group editor's note): their tiles are blank on another series.
     const without = metric === "close" ? [] : tickers.filter((t) => !(held.get(t) ?? []).includes(metric));
+    const groupWithout = a.group && without.length ? { without_the_series: without.length, of_them_price_only: priceOnly.length, ...(without.length <= 40 ? { names: without } : {}) } : null;
     return {
       saved: true, id: stamped.id, name: stamped.name, ...from, series: metric, layout: a.layout, ...(legs ? { pairs: true, tiles: pairKeysFromLegs(legs).length } : { tiles: tickers.length }),
-      ...(without.length ? { without_the_series: without } : {}),
+      ...(groupWithout ? { without_the_series: groupWithout } : without.length ? { without_the_series: without } : {}),
       ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : { open_it: "Chart Walls: it is listed there" }), walls_now: next.length,
     };
   }), true);

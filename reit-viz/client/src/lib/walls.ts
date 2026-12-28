@@ -19,7 +19,7 @@ import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
 import { resolveSavedScope, type SavedScope } from "@/lib/scopeResolve";
 import type { ScopeRow } from "@/lib/groupScope";
-import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
+import { useReclassificationOverrides, type OverridesMap } from "@/lib/reclassificationOverrides";
 import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 import { useDataRev } from "@/lib/dataRefresh";
@@ -224,6 +224,36 @@ export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerM
   }
   const seen = new Set<string>();
   return out.map((t) => t.toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
+}
+
+/** The workbook rows a wall reads (useWallTickers): every workbook name, with the reclassifications from Universe ›
+ *  Workbook / Global applied (group walls follow them). */
+export const wallMetas = (rawMetas: TickerMeta[], overrides: OverridesMap): TickerMeta[] => applyClassOverrides(rawMetas as any[], overrides) as TickerMeta[];
+
+/** Only a global group wall pays for the 9,414-name file. */
+export const wallNeedsGlobal = (wall: Wall | undefined): boolean => wall?.source.kind === "class" && wall.source.scope.source === "global";
+
+/** The Global rows a global group wall reads, as loaded: a wall lists companies, not the rows the alert database no
+ *  longer lists. */
+export async function wallGlobalRecords(): Promise<ScopeRow[]> {
+  const g = await import("@/lib/globalUniverse");
+  return (await g.loadGlobalRecords()).filter((r) => !g.isDelistedGlobal(r)) as ScopeRow[];
+}
+
+/** Those rows with the reclassifications applied. */
+export const wallGlobalRows = (rawGlobalRows: ScopeRow[], rawMetas: TickerMeta[], overrides: OverridesMap): ScopeRow[] =>
+  effectiveGlobalRows(rawGlobalRows as any[], rawMetas as any[], overrides) as ScopeRow[];
+
+/** The names left off a wall: the workbook's hidden names, and a global group's the Global Universe's too. */
+export const wallExcludedSet = (needsGlobal: boolean, excluded: Set<string>, excludedGlobal: Set<string>): Set<string> =>
+  needsGlobal ? new Set([...excluded, ...excludedGlobal]) : excluded;
+
+/** A group wall's tiles outside the workbook, which plot prices only (useWallTickers' names and price-only flags). */
+export function wallPriceOnlyMetas(wall: Wall | undefined, metas: TickerMeta[], globalRows: ScopeRow[]): TickerMeta[] {
+  if (wall?.source.kind !== "class") return [];
+  return resolveSavedScope(wall.source.scope, metas as ScopeRow[], globalRows)
+    .filter((r) => !r.inWorkbook)
+    .map((r) => ({ ticker: r.symbol, name: r.name ?? r.symbol, priceOnly: true }) as unknown as TickerMeta);
 }
 
 /** Price metrics exist for any name; everything else needs a workbook. */
@@ -466,21 +496,18 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, []);
   // Group walls follow reclassifications from Universe › Workbook / Global (one store).
   const overrides = useReclassificationOverrides();
-  const metas = useMemo(() => applyClassOverrides(rawMetas as any[], overrides) as TickerMeta[], [rawMetas, overrides]);
+  const metas = useMemo(() => wallMetas(rawMetas, overrides), [rawMetas, overrides]);
   const sortMetric = wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
   const [latest, setLatest] = useState<{ metric: string; map: Map<string, number | null> } | null>(null);
-  // Only a global group wall pays for the 9,414-name file.
-  const needsGlobal = wall?.source.kind === "class" && wall.source.scope.source === "global";
+  const needsGlobal = wallNeedsGlobal(wall);
   const excludedGlobal = useExcludedTickers("global");
   const [rawGlobalRows, setGlobalRows] = useState<ScopeRow[]>([]);
-  const globalRows = useMemo(() => effectiveGlobalRows(rawGlobalRows as any[], rawMetas as any[], overrides) as ScopeRow[], [rawGlobalRows, rawMetas, overrides]);
+  const globalRows = useMemo(() => wallGlobalRows(rawGlobalRows, rawMetas, overrides), [rawGlobalRows, rawMetas, overrides]);
   useEffect(() => {
     if (!needsGlobal) return;
     let alive = true;
-    import("@/lib/globalUniverse")
-      // A wall lists companies: not the rows the alert database no longer lists.
-      .then(async (g) => (await g.loadGlobalRecords()).filter((r) => !g.isDelistedGlobal(r)))
-      .then((recs) => { if (alive) setGlobalRows(recs as ScopeRow[]); })
+    wallGlobalRecords()
+      .then((recs) => { if (alive) setGlobalRows(recs); })
       .catch(() => {});
     return () => { alive = false; };
   }, [needsGlobal]);
@@ -493,7 +520,7 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, [sortMetric, dataRev]);
   const tickers = useMemo(() => {
     if (!wall) return [];
-    const raw = resolveWallTickers(wall, baskets, metas, needsGlobal ? new Set([...excluded, ...excludedGlobal]) : excluded, globalRows);
+    const raw = resolveWallTickers(wall, baskets, metas, wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
     let map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
     if (map && wall.source.kind === "pairs") map = withPairLatest(raw, new Set(wallPairLegs(wall, baskets)), map);
     return orderWallTickers(wall, raw, map);
@@ -502,10 +529,7 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   // Names and the price-only flag for tiles outside the workbook.
   const allMetas = useMemo(() => {
     if (wall?.source.kind !== "class") return metas;
-    const extra = resolveSavedScope(wall.source.scope, metas as ScopeRow[], globalRows)
-      .filter((r) => !r.inWorkbook)
-      .map((r) => ({ ticker: r.symbol, name: r.name ?? r.symbol, priceOnly: true }) as unknown as TickerMeta);
-    return [...metas, ...extra];
+    return [...metas, ...wallPriceOnlyMetas(wall, metas, globalRows)];
   }, [wall, metas, globalRows]);
   return { tickers, pages, metas: allMetas };
 }
