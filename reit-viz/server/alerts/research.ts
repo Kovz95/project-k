@@ -449,6 +449,74 @@ const dailyGroupRun: ResearchRun = async (spec) => {
   return out;
 };
 
+// The order a wall's tiles take on the Walls page (lib/walls useWallTickers), which its Arrange grid lays on pages: the
+// tiles as the page resolves them, with the page's baskets where the wall reads one (the saved lists, then the auto
+// baskets, built here as the browser builds them), sorted as the page sorts (a metric sort on lib/wallData's latest
+// values).
+const wallOrder: ResearchRun = async (spec) => {
+  const [W, DS, RO, EX, WD] = await Promise.all([
+    import("@/lib/walls"), import("@/lib/dataService"), import("@/lib/reclassificationOverrides"), import("@/lib/excludedTickers"),
+    import("@/lib/wallData"),
+  ]);
+  const wall = spec.wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const rawMetas = (await DS.getTickersRaw()) as any[];
+  await RO.whenOverridesHydrated();
+  const overrides = RO.loadOverrides();
+  const metas = W.wallMetas(rawMetas, overrides);
+  const needsGlobal = W.wallNeedsGlobal(wall);
+  const globalRows = W.wallGlobalRows(needsGlobal ? await W.wallGlobalRecords() : [], rawMetas, overrides);
+  const [excluded, excludedGlobal] = await Promise.all([EX.loadExcludedTickers("workbook"), EX.loadExcludedTickers("global")]);
+  // Only a basket's wall and a basket's pairs read the baskets.
+  let baskets: import("@/lib/useBaskets").Basket[] = [];
+  if (wall.source.kind === "basket" || (wall.source.kind === "pairs" && wall.source.basketId)) {
+    const [UB, AB] = await Promise.all([import("@/lib/useBaskets"), import("@/lib/autoBaskets")]);
+    const saved = await UB.loadSavedBaskets();
+    await DS.getTickers(); // waits for the reclassifications' first load (lib/reclassificationOverrides)
+    await (await import("@/lib/tickerTags")).hydrateTags(true);
+    await AB.refreshAutoBaskets();
+    baskets = [...saved, ...AB.getAutoBaskets()];
+  }
+  const raw = W.resolveWallTickers(wall, baskets, metas, W.wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
+  const metric = W.wallSortMetricOf(wall);
+  return { tickers: W.orderedWallTickers(wall, raw, baskets, metric ? await WD.fetchLatestValues(metric) : undefined) };
+};
+
+// A wall's indicators set by the connector (set_wall_indicators), as the wall page's Indicators panel sets them: the
+// expressions become Charts indicators by Open in Charts' rule and go on by the hand-off's apply (as a saved chart's,
+// lib/savedChart), onto every tile (the panel's apply to all, lib/wallCardEdits wallIndicatorsForAll) or onto the tiles
+// given (an edit on a tile, lib/walls applyTileEdit, which writes the wall's own while Sync is on). Answers the wall
+// edited, what went on, and each tile's line (the first series it plots, which its indicators draw on) for the engine's
+// check. Nothing is saved. spec: { wall, tiles?: string[], expressions: string[], replace: boolean, lines: string[] }.
+const wallIndicators: ResearchRun = async (spec) => {
+  const [W, E, CI, HA, SC] = await Promise.all([
+    import("@/lib/walls"), import("@/lib/wallCardEdits"), import("@/stock-alerts/viz/condition-indicators"), import("@/lib/handoffApply"),
+    import("@/lib/savedChart"),
+  ]);
+  const wall = spec.wall as import("@/lib/walls").Wall;
+  if (!wall?.source?.kind) throw new Error("a wall is needed");
+  const expressions = (spec.expressions ?? []) as string[];
+  const read = CI.conditionIndicators(expressions);
+  const onto = (base: import("@/components/ChartPane").ActiveIndicators) => HA.applyHandoffIndicators(spec.replace ? {} : base, read.indicators);
+  let next = wall;
+  let labels: string[] = [];
+  if (!spec.tiles) {
+    const a = onto(wall.template.indicators ?? {});
+    next = E.wallIndicatorsForAll(wall, a.ind);
+    labels = a.labels;
+  } else {
+    for (const tk of spec.tiles as string[]) {
+      const a = onto(W.effectiveTileTemplate(next, tk).indicators);
+      next = W.applyTileEdit(next, tk, { indicators: a.ind });
+      labels = a.labels;
+    }
+  }
+  return {
+    wall: next, labels, engine: read.engine, omitted: read.omitted, valuations: read.valuations ?? [], onCandlesOnly: SC.onCandlesOnlyOf(expressions),
+    lines: Object.fromEntries(((spec.lines ?? []) as string[]).map((tk) => [tk, W.effectiveTileTemplate(wall, tk).metrics[0]])),
+  };
+};
+
 // ── A wall's names (Chart Walls): what its tiles are, read as the Walls page reads them (lib/walls useWallTickers'
 // pieces and resolveWallTickers): the workbook rows with the reclassifications, a global group's Global rows, and the
 // names hidden on the workbook and, for a global group, on the Global Universe. Also what its group can be: the levels
@@ -1229,5 +1297,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-pca": pcaRun,
   "research-chart-state": chartState,
   "research-wall-tiles": wallTiles,
+  "research-wall-order": wallOrder,
+  "research-wall-indicators": wallIndicators,
   "research-daily-group": dailyGroupRun,
 };
