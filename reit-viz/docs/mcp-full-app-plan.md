@@ -297,7 +297,7 @@ keeps B5 and PCA.
 Under way (2026-12-28): `page_screen` tries a page's own nightly screen and `save_page_screen` saves it, one entry a
 page in `server/mcp/pageScreens.ts`; the spec is the page's own builder, run in the screens' worker where it reads
 what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking, Fundamental prints, Heatmap conviction,
-Re-rate and Residence, Ratings, Short Interest, Trend Template, the Setups Screener, Analogs, HARSI deciles, Pair Rank, the Pair Screener and Correlation's Dislocations.
+Re-rate and Residence, Ratings, Short Interest, Trend Template, the Setups Screener, Analogs, HARSI deciles, Pair Rank, the Pair Screener, Correlation's Dislocations, Performance's Regimes and Earnings reaction.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -986,7 +986,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 251 covered, 5 partly, 16 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 253 covered, 3 partly, 16 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1154,14 +1154,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A seasonal window's path, and the out-of-sample check ("Does it stay the course?") | ✅ `seasonality` |
 |  | How names did in each state of rates, the curve, inflation or credit | ✅ `macro_regimes` |
 |  | Two regimes crossed, the walk-forward check, the sensitivity grid | ✅ `macro_regimes` |
-|  | Its nightly screen (`macro-regime-flip`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`macro-regime-flip`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Its nightly screen (`seasonal-upcoming`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 | **Event Lab › Earnings calendar** `/earnings-calendar` | Who reports when | ✅ `earnings_calendar` |
 | **Event Lab › Earnings reaction, Guidance walk, Fundamental drivers** `/earnings-reaction` `/guidance-walk` `/fundamental-drivers` | Past reports, surprises and the moves around them | ✅ `earnings_history`, `event_returns` |
 |  | Reported and estimated fundamentals, with revisions | ✅ `fundamentals`, `estimate_revisions`, `dividends` |
 |  | Guidance walk as the page lays it out: print by print, and each fiscal year's table | ✅ `run_page`, `page_runs`, `fundamentals` |
 |  | The drivers regression as the page lays it out | ✅ `run_page`, `page_runs`, `fundamentals` |
-|  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`earnings-reaction`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Its nightly screen (`fundamentals-print`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Event Lab › Price action and Sigma move** `/price-action` `/sigma-move` | What followed each time a set of conditions fired, for a name, a pair, a group or a set of pairs | ✅ `run_page`, `page_runs`, `condition_history`, `cohort_backtest` |
 |  | Today's move in sigmas across names, with the live session | ✅ `run_page`, `page_runs` |
