@@ -9753,7 +9753,7 @@ test("research tools, Oscillators widened: a metric, projected bars, pairs and (
 
   // research_pages: the setting, the bars and what else each run takes.
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "oscillators" } })) as { content: { text: string }[] }).content[0].text);
-  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["family", "stoch_signals", "close_only", "min_hold_bars", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], "close"]);
+  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["family", "stoch_signals", "close_only", "min_hold_bars", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"], "close"]);
   for (const verb of ["optimize", "screen", "evaluate"]) {
     assert.deepEqual(Object.keys(pg[verb].also_takes), verb === "evaluate" ? ["pairs"] : ["pairs", "as_basket"], verb);
     assert.match(pg[verb].also_takes.pairs, /; daily bars only, on the price \(no metric\)$/);
@@ -10675,7 +10675,7 @@ test("research tools, ROC widened: a metric, projected bars, pairs and the names
 
   // research_pages: the setting, the bars and what else each run takes.
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "roc" } })) as { content: { text: string }[] }).content[0].text);
-  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["signal", "min_hold_bars", "basis", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], "close"]);
+  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["signal", "min_hold_bars", "basis", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"], "close"]);
   for (const verb of ["optimize", "screen", "evaluate"]) {
     assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], verb);
     assert.match(pg[verb].also_takes.pairs, verb === "optimize" ? /; daily bars only, on the price \(no metric\) and its own returns \(no relative basis\)$/ : /; daily bars only, on the price \(no metric\)$/);
