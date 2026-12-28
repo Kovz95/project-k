@@ -7888,3 +7888,179 @@ test("research-ma-slope-shootout: the page's Shootout for each name on the deep 
   const kinds = new Set(SHOOTOUT_COMBOS.flatMap((c) => [c.overrides.measure, c.overrides.normalization, c.overrides.thresholdMode]));
   assert.ok(["diff", "regress", "kalman", "ma", "atr", "mad", "tstat"].every((x) => kinds.has(x as never)), "the ways cover the three settings' choices");
 });
+
+// ── Range's other modes (B5): the page's Pair, Pair Combo, Pool and Basket runs, moved into lib/rangeEngine ──
+import * as RANGE_MODES from "@/lib/rangeEngine";
+import { getBasketOhlc } from "@/lib/basketOhlc";
+import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { getDates as rangeDates } from "@/lib/dataService";
+
+test("the Range page's Pair, Pair Combo, Pool and Basket runs are the module's, held to the page's blocks as they stood", async () => {
+  const page = fs.readFileSync("client/src/pages/RangeOptimizer.tsx", "utf8");
+  const runs = page.slice(page.indexOf("const runPair = async"), page.indexOf("const handleRun = async"));
+  for (const gone of ["getYahooPairsRatio(", "getBasketOhlc(", "computeIndicatorSeries(", "flattenFeatureMatrix(", "makeCache(", "minLift:", "CONCURRENCY", "rangePoolItem("]) assert.ok(!runs.includes(gone), gone);
+  for (const call of ["await rangePairRun(pairTickerA, pairTickerB, searchSettings(), dates, {", "await rangePairComboItems(pairCombo.pairs, activeIndicators, dates, {", "rangePoolPayload(poolItems, searchSettings(), 252)",
+    "await rangePoolItems(tickersToRun.map((t: any) => t.ticker), { inputSelection, freqMode, activeIndicators }, {", "await rangeBasketRun(buildBasketOhlc(basketTickers, baskets), searchSettings(), {",
+    "await rangePoolItems([...basketTickers], { inputSelection, freqMode, activeIndicators }, {", "rangePoolPayload(poolItems, searchSettings(), rangeWarmup(freqMode))"]) assert.ok(runs.includes(call), call);
+  assert.ok(page.includes("const searchSettings = (): RangeSearchSettings => ({ activeIndicators, horizonDays, bins, comboSize, minHits, minLiftPct, walkForwardEnabled, trainPct });"));
+  // The restore reads another price series back.
+  assert.ok(page.includes(`} else if (sel.kind === "ohlcv" && typeof sel.series === "string") {`) && page.includes(`setInputSelection({ kind: "ohlcv", series: sel.series });`));
+
+  // The page's blocks as they stood (pages/RangeOptimizer.tsx before B5), their exits as the module's.
+  const activeIndicators = defaultIndicators();
+  const st = (over: Record<string, unknown> = {}) => ({ activeIndicators, horizonDays: 21, bins: 5, comboSize: 2, minHits: 30, minLiftPct: 1.5, walkForwardEnabled: false, trainPct: 70, ...over });
+  const dates = await rangeDates();
+  const oldPair = async (pairTickerA: string, pairTickerB: string, s: any) => {
+    const ratio = await (getYahooPairsRatio as any)(pairTickerA, pairTickerB, dates);
+    if (!ratio || ratio.indices.length < 252) throw new Error(`Insufficient pair-ratio history for ${pairTickerA}/${pairTickerB} (need ≥252 daily bars).`);
+    const prices = ratio.prices.slice(), highs = prices.slice(), lows = prices.slice();
+    const ratDates = ratio.indices.map((i: number) => dates[i] || "");
+    const cache = RANGE_MODES.makeCache();
+    const seriesList = s.activeIndicators.map((ind: any) => RANGE_MODES.computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates));
+    const flat = RANGE_MODES.flattenFeatureMatrix(seriesList, prices.length);
+    return { mode: "single", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: 252,
+      walkForward: s.walkForwardEnabled ? { enabled: true, trainPct: s.trainPct / 100 } : undefined, single: { closes: prices, dates: ratDates, featureSeriesFlat: flat, featureSeriesLen: prices.length } };
+  };
+  const oldPairCombo = async (pairs: { a: string; b: string; label: string }[], s: any) => {
+    const CONCURRENCY = 5, poolItems: any[] = [], WARMUP = 252;
+    const processPair = async (pair: any) => {
+      try {
+        const ratio = await (getYahooPairsRatio as any)(pair.a, pair.b, dates);
+        if (!ratio || ratio.indices.length < WARMUP) return;
+        const prices = ratio.prices.slice(), highs = prices.slice(), lows = prices.slice();
+        const ratDates = ratio.indices.map((i: number) => dates[i] || "");
+        const cache = RANGE_MODES.makeCache();
+        const seriesList = s.activeIndicators.map((ind: any) => RANGE_MODES.computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates));
+        const flat = RANGE_MODES.flattenFeatureMatrix(seriesList, prices.length);
+        poolItems.push({ ticker: pair.label, closes: prices, dates: ratDates, featureSeriesFlat: flat, featureSeriesLen: prices.length });
+      } catch { /* skip */ }
+    };
+    const queue = [...pairs];
+    await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (queue.length > 0) { const pair = queue.shift(); if (!pair) break; await processPair(pair); } }));
+    return { mode: "pool", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: WARMUP, pool: poolItems };
+  };
+  const oldPool = async (tickers: string[], inputSelection: any, freqMode: string, s: any) => {
+    const CONCURRENCY = 5, WARMUP = freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252, poolItems: any[] = [];
+    const processTicker = async (ticker: string) => {
+      try { const item = await RANGE_MODES.rangePoolItem(ticker, { inputSelection, freqMode, activeIndicators: s.activeIndicators }); if (item) poolItems.push(item); } catch { /* skip */ }
+    };
+    const tickerQueue = [...tickers];
+    await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (tickerQueue.length > 0) { const ticker = tickerQueue.shift(); if (!ticker) break; await processTicker(ticker); } }));
+    return { mode: "pool", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: WARMUP, pool: poolItems };
+  };
+  const oldBasket = async (combined: any, s: any) => {
+    if (!combined || combined.closes.length < 252) throw new Error("Insufficient history for basket combined series (need ≥252 bars).");
+    const cache = RANGE_MODES.makeCache();
+    const seriesList = s.activeIndicators.map((ind: any) => RANGE_MODES.computeIndicatorSeries(ind, combined.closes, combined.highs, combined.lows, cache, combined.dates));
+    const flat = RANGE_MODES.flattenFeatureMatrix(seriesList, combined.closes.length);
+    return { mode: "single", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: 252,
+      walkForward: s.walkForwardEnabled ? { enabled: true, trainPct: s.trainPct / 100 } : undefined, single: { closes: combined.closes, dates: combined.priceDates, featureSeriesFlat: flat, featureSeriesLen: combined.closes.length } };
+  };
+  const err = async (f: () => Promise<unknown>) => { try { await f(); return null; } catch (e: any) { return String(e?.message ?? e); } };
+  const byTicker = (p: any) => ({ ...p, pool: [...p.pool].sort((x: any, y: any) => (x.ticker < y.ticker ? -1 : 1)) });
+  let compared = 0;
+  for (const s of [st(), st({ walkForwardEnabled: true, trainPct: 60 }), st({ comboSize: 3, bins: 3, horizonDays: 63, minHits: 100, minLiftPct: 0.5 })]) {
+    // Pair: the same payload, and the same message for a pair without a year of days.
+    for (const [a, b] of [["AAA", "BBB"], ["T1", "SOLO"], ["BBB", "AAA"], ["AAA", "NEW"], ["AAA", "GONE"]]) {
+      const was = await err(() => oldPair(a, b, s)), now = await err(() => RANGE_MODES.rangePairRun(a, b, s, dates));
+      assert.equal(now, was, `${a}/${b}`);
+      if (!was) { assert.deepEqual((await RANGE_MODES.rangePairRun(a, b, s, dates)).payload, await oldPair(a, b, s), `${a}/${b}`); compared++; }
+    }
+    // Pair Combo: the same datasets (the page's arrived in any order; the module's keep the order asked).
+    const pairs = [["AAA", "BBB"], ["T1", "SOLO"], ["AAA", "NEW"], ["SOLO", "BBB"]].map(([a, b]) => ({ a, b, label: `${a}/${b}` }));
+    const items = await RANGE_MODES.rangePairComboItems(pairs, activeIndicators, dates);
+    assert.deepEqual(items.map((x) => x.ticker), ["AAA/BBB", "T1/SOLO", "SOLO/BBB"], "a pair under 252 days left out, the rest in the order asked");
+    assert.deepEqual(byTicker(RANGE_MODES.rangePoolPayload(items, s, 252)), byTicker(await oldPairCombo(pairs, s)));
+    // Pool (and Basket stock by stock): each bar size, the close and a metric.
+    for (const [freqMode, input] of [["daily", DEFAULT_INPUT_SELECTION], ["weekly", DEFAULT_INPUT_SELECTION], ["monthly", { kind: "ohlcv", series: "hl2" }], ["daily", { kind: "workbook", metric: "P/FFO LTM" }]] as [string, any][]) {
+      const names = ["AAA", "BBB", "NEW", "GONE", "T1", "SOLO"];
+      const got = await RANGE_MODES.rangePoolItems(names, { inputSelection: input, freqMode, activeIndicators });
+      assert.deepEqual(byTicker(RANGE_MODES.rangePoolPayload(got, s, rangeWarmup(freqMode))), byTicker(await oldPool(names, input, freqMode, s)), `${freqMode} ${JSON.stringify(input)}`);
+      assert.deepEqual(got.map((x) => x.ticker), names.filter((t) => got.some((x) => x.ticker === t)), "the order asked");
+      compared++;
+    }
+    // Basket combined: the page handed getBasketOhlc the ticker list, which the site reads as no names.
+    const members = ["AAA", "BBB", "T1"], basket = buildBasketOhlc(members, [{ name: "a list", tickers: ["X"] }]);
+    assert.equal(await err(async () => oldBasket(await (getBasketOhlc as any)(members, [{ name: "a list" }]), s)), "Insufficient history for basket combined series (need ≥252 bars).", "the page's combined basket had no bars");
+    assert.deepEqual(basket, { name: "AAA+BBB+T1", tickers: members }, "a list of baskets gives no weighting");
+    assert.deepEqual((await RANGE_MODES.rangeBasketRun(basket, s)).payload, await oldBasket(await getBasketOhlc(basket), s), "the block itself, on the basket built");
+    assert.equal(await err(() => RANGE_MODES.rangeBasketRun({ name: "none", tickers: [] }, s)), "Insufficient history for basket combined series (need ≥252 bars).");
+    compared += 2;
+  }
+  assert.ok(compared >= 24, `${compared} compared`);
+});
+
+test("research-range's other modes: pools, pairs, the basket, and a metric or another price series, each the page's run", async () => {
+  const runR = RESEARCH["research-range"] as (spec: any) => Promise<any>;
+  const activeIndicators = defaultIndicators();
+  const names = (...ts: string[]) => ts.map((ticker) => ({ ticker, name: ticker }));
+  const pairsOf = (...ps: string[]) => ps.map((p) => ({ ticker: p, name: p, pairA: p.split("/")[0], pairB: p.split("/")[1] }));
+  const key = (b: any) => (b.parts as any[]).map((x) => x.display ?? x).join(" + ");
+  const six6 = (v: number) => +v.toPrecision(6);
+  const same = (row: any, r: any, what: string) => {
+    assert.deepEqual([row.swept, row.baselineN, row.baselineMean, row.longsFound, row.shortsFound], [r.totalBuckets, r.baselineN, six6(r.baselineMean), r.longs.length, r.shorts.length], what);
+    assert.deepEqual(row.longs.map((b: any) => [key(b), b.hits, b.lift]), r.longs.slice(0, row.longs.length).map((b: any) => [key(b), b.hits, six6(b.lift)]), `${what}: longs`);
+    assert.deepEqual(row.shorts.map((b: any) => [key(b), b.hits, b.lift]), r.shorts.slice(0, row.shorts.length).map((b: any) => [key(b), b.hits, six6(b.lift)]), `${what}: shorts`);
+  };
+  const dates = await rangeDates();
+
+  // A pool of names: one row, the names in it, each range with who sits in it now (the most a run answers, 50 a side:
+  // few ranges have a name in them on the newest bar).
+  const pool = await runR({ list: names("AAA", "BBB", "NEW", "T1", "SOLO"), settings: rangeSettings({ minHits: 100 }), pool: true, top: 50 });
+  assert.deepEqual(pool.rows.map((r: any) => [r.ticker, !!r.none]), [["POOL", false], ["NEW", true]], "a name with too little history is left out, and listed");
+  const p0 = pool.rows[0];
+  const items = await RANGE_MODES.rangePoolItems(["AAA", "BBB", "NEW", "T1", "SOLO"], { inputSelection: DEFAULT_INPUT_SELECTION, freqMode: "daily", activeIndicators });
+  const pr = runRangeSearch(RANGE_MODES.rangePoolPayload(items, rangeSettings({ minHits: 100, activeIndicators }) as any, 252));
+  same(p0, pr, "pool");
+  assert.deepEqual([p0.pool, p0.bars, p0.walkForward], [["AAA", "BBB", "T1", "SOLO"], items.reduce((n, x) => n + x.closes.length, 0), false]);
+  const nowL = new Map(pr.longsByTicker), nowS = new Map(pr.shortsByTicker);
+  assert.deepEqual([p0.longs.map((b: any) => b.namesNow), p0.shorts.map((b: any) => b.namesNow)], [p0.longs.map((_: any, i: number) => nowL.get(i) ?? []), p0.shorts.map((_: any, i: number) => nowS.get(i) ?? [])]);
+  assert.ok([...p0.longs, ...p0.shorts].some((b: any) => b.namesNow.length) && [...p0.longs, ...p0.shorts].every((b: any) => b.namesNow.every((t: string) => p0.pool.includes(t)) && b.currentlyIn === b.namesNow.length > 0));
+  assert.ok(p0.longs[0].parts[0].endsWith("(per-ticker)"), "a pool's buckets are each name's own");
+  // Every eligible bar of every name, counted again: the returns 21 bars on, from the warm-up.
+  let n = 0;
+  for (const x of items) for (let t = 252; t + 21 < x.closes.length; t++) if (x.closes[t] > 0 && x.closes[t + 21] > 0) n++;
+  assert.ok(Math.abs(p0.baselineN - n) <= items.length, `${p0.baselineN} against ${n}`);
+  // The pool is what the nightly screen searches: the same bands, the same names in them now.
+  const nightly = runRangeSearch({ mode: "pool", ...RANGE_PURE.rangeScreenSpec({ tickers: ["AAA", "BBB", "NEW", "T1", "SOLO"], inputSelection: DEFAULT_INPUT_SELECTION, freqMode: "daily", activeIndicators, metric: null, horizonDays: 21, bins: 5, comboSize: 2, minHits: 100, minLiftPct: 1.5 }).payload, warmupBars: 252, pool: items });
+  assert.deepEqual(nightly.longsByTicker, pr.longsByTicker);
+
+  // Pairs each, on their ratio: the page's Pair, walk-forward and all.
+  const pairs = await runR({ list: pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), settings: rangeSettings({ walkForwardEnabled: true, trainPct: 60 }), top: 4 });
+  assert.deepEqual(pairs.rows.map((r: any) => [r.ticker, !!r.none, r.why ?? null]), [["AAA/BBB", false, null], ["T1/SOLO", false, null], ["AAA/NEW", true, "Insufficient pair-ratio history for AAA/NEW (need ≥252 daily bars)."]]);
+  for (const [k, [a, b]] of [["AAA", "BBB"], ["T1", "SOLO"]].entries()) {
+    const run = await RANGE_MODES.rangePairRun(a, b, rangeSettings({ walkForwardEnabled: true, trainPct: 60, activeIndicators }) as any, dates);
+    same(pairs.rows[k], runRangeSearch(run.payload), `${a}/${b}`);
+    assert.ok(pairs.rows[k].walkForward && pairs.rows[k].oosBaselineN > 0 && pairs.rows[k].bars === run.dates.length);
+    // The ratio itself: A's price over B's on each day both have.
+    const ratio = await getYahooPairsRatio(a, b, dates);
+    assert.deepEqual(run.payload.single.closes, ratio!.prices);
+  }
+  // Pairs pooled: the page's Pair Combo.
+  const combo = await runR({ list: pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), settings: rangeSettings({ minHits: 100 }), pool: true, top: 4 });
+  assert.deepEqual(combo.rows.map((r: any) => [r.ticker, !!r.none]), [["POOL", false], ["AAA/NEW", true]]);
+  const comboItems = await RANGE_MODES.rangePairComboItems([{ a: "AAA", b: "BBB", label: "AAA/BBB" }, { a: "T1", b: "SOLO", label: "T1/SOLO" }, { a: "AAA", b: "NEW", label: "AAA/NEW" }], activeIndicators, dates);
+  same(combo.rows[0], runRangeSearch(RANGE_MODES.rangePoolPayload(comboItems, rangeSettings({ minHits: 100, activeIndicators }) as any, 252)), "pair combo");
+  assert.deepEqual(combo.rows[0].pool, ["AAA/BBB", "T1/SOLO"]);
+
+  // The names as one basket: the page's Basket combined, on the site's equal-weighted index.
+  const basket = { name: "AAA+BBB+T1", tickers: ["AAA", "BBB", "T1"] };
+  const bk = await runR({ list: [{ ticker: "BASKET:AAA+BBB+T1", name: "BASKET:AAA+BBB+T1" }], settings: rangeSettings(), combinedBasket: basket, top: 4 });
+  const bkRun = await RANGE_MODES.rangeBasketRun(basket, rangeSettings({ activeIndicators }) as any);
+  same(bk.rows[0], runRangeSearch(bkRun.payload), "basket");
+  assert.deepEqual(bkRun.payload.single.closes, basketIndex(basket.tickers), "the site's index of the three");
+
+  // A metric or another price series, on a name and on a pool.
+  for (const input of [{ kind: "workbook", metric: "P/FFO LTM" }, { kind: "ohlcv", series: "hl2" }, { kind: "ohlcv", series: "log" }]) {
+    const one = (await runR({ list: names("AAA"), settings: rangeSettings(), inputSelection: input, top: 4 })).rows[0];
+    const direct = await rangeSingleRun("AAA", { ...rangeSettings(), inputSelection: input, activeIndicators } as any);
+    same(one, runRangeSearch(direct.payload), JSON.stringify(input));
+    const onPool = (await runR({ list: names("AAA", "BBB"), settings: rangeSettings({ minHits: 100 }), inputSelection: input, pool: true, top: 4 })).rows[0];
+    const pi = await RANGE_MODES.rangePoolItems(["AAA", "BBB"], { inputSelection: input, freqMode: "daily", activeIndicators });
+    same(onPool, runRangeSearch(RANGE_MODES.rangePoolPayload(pi, rangeSettings({ minHits: 100, activeIndicators }) as any, 252)), `pool ${JSON.stringify(input)}`);
+  }
+  const close = (await runR({ list: names("AAA"), settings: rangeSettings(), top: 4 })).rows[0];
+  // The site's highs and lows sit 1% either side of the close, so its HL2 is the close: the log series isn't.
+  const logged = (await runR({ list: names("AAA"), settings: rangeSettings(), inputSelection: { kind: "ohlcv", series: "log" }, top: 4 })).rows[0];
+  assert.notDeepEqual(logged.longs.map(key), close.longs.map(key), "the log series reads other readings");
+});

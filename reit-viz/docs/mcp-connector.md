@@ -489,6 +489,20 @@ With `viz:write`:
   - No date range and no target. The indicators are the six the page opens with; others are for B5.
   - `last_in_it` is the last bar in the range that already has an outcome, so it can be months old while
     `in_it_now` is true: the tool's text says so.
+  - **Its other modes** (2026-12-28, B5). The page's Pair, Pair Combo, Pool and Basket runs were inline too: they are
+    `rangePairRun`, `rangePairComboItems`, `rangePoolItems`, `rangeBasketRun` and the pool's payload `rangePoolPayload`
+    in `rangeEngine.ts`, which the page calls. Pairs each are its Pair (the ratio of the legs' prices, daily), pairs
+    with `pool: true` its Pair Combo, names with `pool: true` its Pool (its Basket stock by stock is the same run on
+    the basket's names), `as_basket` its Basket combined. A pool's range lists the names (pairs) in it now
+    (`names_in_it_now`) and has no walk-forward split, as on the page.
+    - Two things the page did that changed. Its loads put a pool's names in the order their prices arrived, so a
+      pool's sums moved in their last digits with the network: they keep the order asked now (the nightly screen
+      already did). Its Basket combined handed `getBasketOhlc` the ticker list where it takes a basket, so the server
+      read no names and the mode always ended "Insufficient history": the basket is built as the other optimizers
+      build theirs (`buildBasketOhlc(basketTickers, baskets)`).
+    - A metric or another price series (the page's Input Series) on a name and a pool of names, on Optimize and on the
+      Screen and its saved screen (the page's Alert me is its Pool's). The page's restore read only the close and a
+      metric back, so a workspace or a saved screen on hl2 reopened on the close: it reads the price series too now.
 - **Pair Optimizer** (2026-12-26) is the fourteenth page, and the first whose rows are pairs. Its analysis of one
   pair was inline in the page: it is `runPairAnalysis` in `client/src/lib/pairOptEngine.ts` (only its exits changed:
   the page hands it its saved lists and its worker pool's sweep), and the scan's pair list is `scanPairsOf` there.

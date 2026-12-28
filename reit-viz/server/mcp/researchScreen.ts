@@ -832,8 +832,11 @@ export const SCREENS: ScreenPage[] = [
       horizon_bars: z.number().int().refine((v) => RANGE_HORIZONS.some((h) => h.days === v), { message: `one of ${RANGE_HORIZONS.map((h) => h.days).join(", ")}` }).default(RANGE_DEFAULTS.horizonDays),
       min_hits: z.number().int().min(5).max(5000).default(RANGE_DEFAULTS.minHits),
       min_lift_pct: z.number().min(0).max(100).default(RANGE_DEFAULTS.minLiftPct),
+      ...METRIC_SHAPE, ...PRICE_SERIES_SHAPE,
     }).strict(),
     doc: {
+      ...METRIC_DOC,
+      price_series: "the price series the search reads, the page's Input Series: close, hl2 ((high + low) / 2), ohlc4 (the average of the open, high, low and close), heikin (Heikin-Ashi's close, the same number as ohlc4) or log (the log of the close)",
       combo_size: "indicators in one band: 2 or 3",
       bins: "buckets each indicator's readings are cut into: 3, 4, 5 or 10",
       horizon_bars: `bars ahead a band's return is read: ${RANGE_HORIZONS.map((h) => `${h.days} (${h.label})`).join(", ")} on daily bars; on weekly or monthly bars it is that many of those bars`,
@@ -847,16 +850,21 @@ export const SCREENS: ScreenPage[] = [
     // The keys pages/RangeOptimizer.tsx applyInputs reads: the six indicators, all selected, and the search's settings.
     reopen: (s) => {
       const indicators = rangeOpeningIndicators();
-      return { indicators, selectedIds: indicators.map((i) => i.id), comboSize: s.combo_size, bins: s.bins, horizonDays: s.horizon_bars, minHits: s.min_hits, minLiftPct: s.min_lift_pct, maxPoolTickers: null };
+      return {
+        indicators, selectedIds: indicators.map((i) => i.id), comboSize: s.combo_size, bins: s.bins, horizonDays: s.horizon_bars, minHits: s.min_hits, minLiftPct: s.min_lift_pct, maxPoolTickers: null,
+        // The page's Input Series, which its restore reads (a metric, or another price series).
+        ...(metricOf(s) || priceSeriesOf(s) ? { inputSelection: inputOf(s) } : {}),
+      };
     },
+    refuse: (s) => priceSeriesRefusal(s),
     // pages/RangeOptimizer.tsx "Alert me" getSpec (lib/rangeDefaults rangeScreenSpec): the page's state, here its
     // opening indicators and input with what was asked.
     spec: (c, s, tickers) => rangeScreenSpec({
-      tickers: tickers.map((t) => t.ticker), inputSelection: RANGE_INPUT_SELECTION, freqMode: rangeFreqMode(c.frequency), activeIndicators: rangeOpeningIndicators(), metric: null,
+      tickers: tickers.map((t) => t.ticker), inputSelection: metricOf(s) || priceSeriesOf(s) ? inputOf(s) : RANGE_INPUT_SELECTION, freqMode: rangeFreqMode(c.frequency), activeIndicators: rangeOpeningIndicators(), metric: metricOf(s),
       horizonDays: s.horizon_bars, bins: s.bins, comboSize: s.combo_size, minHits: s.min_hits, minLiftPct: s.min_lift_pct,
     }),
-    asked: (s) => ({ combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct }),
-    notOffered: "other indicators than the six the page opens with, a walk-forward split, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    asked: (s) => ({ ...metricAsked(s), ...priceSeriesAsked(s), combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct }),
+    notOffered: "other indicators than the six the page opens with: the page itself runs those. Its Alert me is its Pool's and its Basket stock by stock's, so there is no walk-forward split, no pair and no combined basket",
     caution: () => "the bands are the strongest of many found on these names' own past, after the fact, and nothing here was tested on bars the search didn't see; a band's bars are often consecutive days whose returns overlap, so its t overstates. A different set of names is a different pool, and so different bands",
   },
   {

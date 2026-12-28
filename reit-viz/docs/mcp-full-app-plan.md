@@ -429,7 +429,7 @@ of job (a move first), not the MA Cross kind.
 | Momentum | `momentumEngine`, `momentumSweep` | Done. The per-name run was inline in the page: moved (`runMomentumItem`). |
 | Combo | `comboEngine`, `comboSweep` | Done. The per-name run was inline in the page: moved (`runComboItem`). |
 | MA Slope | `maSlopeSweep` | Done: its deep dive. The sweep and the loader were modules already; the grid rule moved (`deepDiveGrid`). |
-| Range | `rangeEngine`, `rangeSearch` | Done: its Single mode. The single run was inline in the page: moved (`rangeSingleRun`). Pool and Basket are B5. |
+| Range | `rangeEngine`, `rangeSearch` | Done: its Single mode. The single run was inline in the page: moved (`rangeSingleRun`). Pool, Basket, Pair and Pair Combo moved and taken in B5 (2026-12-28). |
 | Pair Optimizer | `pairOptEngine`, `pairSweep` | Done: its scan inside groups and its one pair. The pair analysis and the scan's pair list were inline in the page: moved (`runPairAnalysis`, `scanPairsOf`). A saved list as a leg and the band measure are B5. |
 | Fractal Trendline backtest | `autoTrendlineEngine` | Done: names on their own price. The scan of one name was a module already (`atlScanItem`); the length-list rule moved (`parseNList`). Pairs, saved lists as one series and a metric as the input are B5. |
 | PCA | `pcaRun`, `pcaMath` | Done: its workbook-sized run (Fundamentals, and the return modes on price). The run was inline in the page: moved (`pcaWorkbookRun`). Names outside the workbook (the group run) and a metric's changes are B5. |
@@ -551,7 +551,9 @@ TVA and Dual MA took another price series on their four tools (2026-12-28), read
 it; no page code changed.
 MA Slope's Shootout is `shootout: true` on research_optimize (2026-12-28), the page's Shootout now on `deepDiveGrid` as
 its Deep Dive is.
-Next: Range, and PCA's run.
+Range took its Pool, Basket, Pair and Pair Combo, and a metric or another price series, on its tools (2026-12-28): the
+page's loads moved into `rangeEngine.ts`, its combined basket fixed (it had read no names).
+Next: PCA's run, and Range's other indicators.
 Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
 that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
 the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
@@ -1020,7 +1022,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 295: 273 covered, 0 partly, 1 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 298: 275 covered, 0 partly, 2 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1318,6 +1320,9 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Range** `/range-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`range-bands`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Pool, Basket (each name, or combined), Pair and Pair Combo: the names pooled, the basket's index, a pair on its ratio, or the pairs pooled | ✅ `research_optimize` |
+|  | A metric or another price series as the Input Series, on a name and a pool of names (its Alert me takes them) | ✅ `research_optimize`, `research_screen`, `save_research_screen` |
+|  | Other indicators than the six it opens with | ☐ B5 |
 | **PCA** `/pca` | Optimize | ✅ `research_optimize` |
 |  | Factors, clusters and each name's residual | ☐ B6 |
 | **Pair Optimizer** `/pair-optimizer` | Optimize | ✅ `research_optimize` |

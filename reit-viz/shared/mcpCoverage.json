@@ -320,7 +320,10 @@
   ] },
   { "group": "Research", "page": "Range", "at": ["/range-optimizer"], "does": [
     {"research": "range"},
-    {"nightly": "range-bands"}
+    {"nightly": "range-bands"},
+    {"what": "Pool, Basket (each name, or combined), Pair and Pair Combo: the names pooled, the basket's index, a pair on its ratio, or the pairs pooled", "is": "tool", "tools": ["research_optimize"]},
+    {"what": "A metric or another price series as the Input Series, on a name and a pool of names (its Alert me takes them)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen"]},
+    {"what": "Other indicators than the six it opens with", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "PCA", "at": ["/pca"], "does": [
     {"research": "pca"},

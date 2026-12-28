@@ -34,10 +34,11 @@ export const priceSeriesOf = (s: Row): PriceSeries | null => (s.price_series && 
 /** The price series as the answer says it back, and as the worker's spec carries it: only when one was asked for. */
 export const priceSeriesAsked = (s: Row): Row => (priceSeriesOf(s) ? { price_series: priceSeriesOf(s) } : {});
 export const priceSeriesSpec = (s: Row): Row => (priceSeriesOf(s) ? { priceSeries: priceSeriesOf(s) } : {});
-/** What each page that takes a price series reads on it: both read what followed on it too, as the pages do. */
+/** What each page that takes a price series reads on it: each reads what followed on it too, as the pages do. */
 export const PRICE_SERIES_READS: Record<string, string> = {
   tva: "the oscillator and what followed it (the target and the returns)",
   dualma: "the averages and the trades",
+  range: "the six indicators and what followed (a range's return)",
 };
 const PRICE_SERIES_WHAT: Record<PriceSeries, string> = {
   close: "the close", hl2: "(high + low) / 2", ohlc4: "the average of the open, high, low and close", heikin: "Heikin-Ashi's close, the average of the open, high, low and close", log: "the log of the close",

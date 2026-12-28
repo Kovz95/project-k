@@ -990,36 +990,69 @@ const valattrEvaluate: ResearchRun = async (spec) => {
 };
 
 
-// ── Range optimizer (/range-optimizer), its Single mode a name: lib/rangeEngine rangeSingleRun (the name's bars, its
-// indicator features and the search's payload, as the page builds them) + lib/rangeSearch runRangeSearch. spec:
-// { list: metas, settings: RangeSingleSettings without the input series and the indicators, top }.
-// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators); the input is the close.
+// ── Range optimizer (/range-optimizer): lib/rangeEngine's runs, each as the page builds it (the bars, the indicator
+// features and the search's payload), then lib/rangeSearch runRangeSearch. spec: { list: metas, settings: the search's
+// settings (RangeSingleSettings without the input and the indicators), inputSelection?, pool?, combinedBasket?, top }.
+// - a name each (the page's Single, rangeSingleRun), or the names as one pool (its Pool and Basket › each,
+//   rangePoolItems);
+// - a pair each (its Pair, rangePairRun: the ratio of the legs' prices), or the pairs as one pool (its Pair Combo,
+//   rangePairComboItems);
+// - the names as one basket (its Basket › combined, rangeBasketRun).
+// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators). The input is the close unless a
+// metric or another price series is asked (the page's Input Series), which a name and a pool of names read.
 const range: ResearchRun = async (spec) => {
-  const [eng, search, input] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch"), import("@/lib/inputSeriesSelector")]);
+  const [eng, search, input, ds] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch"), import("@/lib/inputSeriesSelector"), import("@/lib/dataService")]);
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const activeIndicators = eng.defaultIndicators();
-  const settings = { ...spec.settings, inputSelection: input.DEFAULT_INPUT_SELECTION, activeIndicators };
+  const inputSelection = spec.inputSelection ?? input.DEFAULT_INPUT_SELECTION;
+  const settings = { ...spec.settings, inputSelection, activeIndicators };
+  const list = spec.list as any[];
   const band = (b: any) => ({
     parts: (b.parts as any[]).map((x) => x.display), hits: b.hits, winRate: six(b.winRate), meanReturn: six(b.meanReturn), medianReturn: six(b.medianReturn),
     lift: six(b.lift), tStat: six(b.tStat), lastDate: b.lastDate ?? null, currentlyIn: !!b.currentlyIn,
     ...(b.oosHits != null ? { oosHits: b.oosHits, oosMean: six(b.oosMean), oosLift: six(b.oosLift), oosWinRate: six(b.oosWinRate) } : {}),
   });
-  // One name at a time: a search is CPU on this thread.
-  const rows = await boundedMap(spec.list as any[], async (meta) => {
-    let run: Awaited<ReturnType<typeof eng.rangeSingleRun>>;
-    // The page's own message for a name with no prices or too little history.
-    try { run = await eng.rangeSingleRun(meta.ticker, settings); } catch (e: any) { return { ticker: meta.ticker, none: true, why: String(e?.message ?? e) }; }
+  const found = (r: any, now?: { longs: Map<number, string[]>; shorts: Map<number, string[]> }) => ({
+    features: activeIndicators.map((i) => i.label), swept: r.totalBuckets,
+    baselineMean: six(r.baselineMean), baselineN: r.baselineN, walkForward: !!r.walkForward,
+    ...(r.walkForward ? { oosBaselineMean: six(r.oosBaselineMean), oosBaselineN: r.oosBaselineN ?? null } : {}),
+    longsFound: r.longs.length, shortsFound: r.shorts.length,
+    // In a pool, the names (or pairs) whose newest bar is in the band: the page's "Tickers now" (longsByTicker), keyed by
+    // the band's place in the list.
+    longs: r.longs.slice(0, top).map((b: any, i: number) => ({ ...band(b), ...(now ? { namesNow: now.longs.get(i) ?? [] } : {}) })),
+    shorts: r.shorts.slice(0, top).map((b: any, i: number) => ({ ...band(b), ...(now ? { namesNow: now.shorts.get(i) ?? [] } : {}) })),
+  });
+  if (spec.pool) {
+    // One search over every dataset (the page's Pool, Basket › each and Pair Combo): no walk-forward split.
+    const pairs = list.some((m) => m.pairA);
+    const items = pairs
+      ? await eng.rangePairComboItems(list.map((m) => ({ a: m.pairA, b: m.pairB, label: m.ticker })), activeIndicators, await ds.getDates())
+      : await eng.rangePoolItems(list.map((m) => m.ticker), { inputSelection, freqMode: settings.freqMode, activeIndicators });
+    const kept = new Set(items.map((x) => x.ticker));
+    // A name (pair) the page leaves out of the pool: too little history, or no prices (no ratio).
+    const left = list.filter((m) => !kept.has(m.ticker)).map((m) => ({ ticker: m.ticker, none: true }));
+    if (!items.length) return { rows: left, asked: list.length };
+    const r = search.runRangeSearch(eng.rangePoolPayload(items, settings, pairs ? 252 : eng.rangeWarmup(settings.freqMode)));
+    const firsts = items.map((x) => x.dates[0]).filter(Boolean).sort(), lasts = items.map((x) => x.dates.at(-1)!).filter(Boolean).sort();
+    return { rows: [{
+      ticker: "POOL", pool: items.map((x) => x.ticker), bars: items.reduce((n, x) => n + x.closes.length, 0), from: firsts[0] ?? null, to: lasts.at(-1) ?? null,
+      ...found(r, { longs: new Map(r.longsByTicker ?? []), shorts: new Map(r.shortsByTicker ?? []) }),
+    }, ...left], asked: list.length };
+  }
+  const dates = list.some((m) => m.pairA) ? await ds.getDates() : [];
+  // One at a time: a search is CPU on this thread.
+  const rows = await boundedMap(list, async (meta) => {
+    let run: { dates: string[]; payload: any };
+    // The page's own message for a name, pair or basket with no prices or too little history.
+    try {
+      run = meta.pairA ? await eng.rangePairRun(meta.pairA, meta.pairB, settings, dates)
+        : spec.combinedBasket ? await eng.rangeBasketRun(spec.combinedBasket, settings)
+        : await eng.rangeSingleRun(meta.ticker, settings);
+    } catch (e: any) { return { ticker: meta.ticker, none: true, why: String(e?.message ?? e) }; }
     const r = search.runRangeSearch(run.payload);
-    return {
-      ticker: meta.ticker, bars: run.dates.length, from: run.dates[0] ?? null, to: run.dates.at(-1) ?? null,
-      features: activeIndicators.map((i) => i.label), swept: r.totalBuckets,
-      baselineMean: six(r.baselineMean), baselineN: r.baselineN, walkForward: !!r.walkForward,
-      ...(r.walkForward ? { oosBaselineMean: six(r.oosBaselineMean), oosBaselineN: r.oosBaselineN ?? null } : {}),
-      longsFound: r.longs.length, shortsFound: r.shorts.length,
-      longs: r.longs.slice(0, top).map(band), shorts: r.shorts.slice(0, top).map(band),
-    };
+    return { ticker: meta.ticker, bars: run.dates.length, from: run.dates[0] ?? null, to: run.dates.at(-1) ?? null, ...found(r) };
   }, { concurrency: 1 });
-  return { rows, asked: (spec.list as any[]).length };
+  return { rows, asked: list.length };
 };
 
 // ── Pair optimizer (/pair-optimizer): lib/pairOptEngine runPairAnalysis (the page's own analysis of one pair) +
