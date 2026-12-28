@@ -71,6 +71,11 @@ import { YC_DEFAULTS, YC_FREQS, YC_WINDOWS } from "@/lib/ycChoices";
 import type { YcDashboard } from "@/pages/yieldcorr/shared";
 import type { Api, ApiAnswer, Bars, Ctx, OwnHistory, ToolDef, ToolDeps } from "./tools";
 import { inboxChannelEdit, inboxRouteEdit, type ChannelEdit, type RouteEdit } from "./inboxChannels";
+import { SCANNER_OPENS, scannerPresetOf } from "@/stock-alerts/lib/scanner-preset";
+import type { SavedPreset, ScannerTimeframe } from "@/stock-alerts/lib/store/scanner";
+import { applyStockDatabaseFilters, type AssetTypeFilter, type StockDatabaseFiltersState } from "@/stock-alerts/app/database/stock/_components/types";
+import type { FullStockMetadataRow } from "../stockAlerts/actions/stock-database-actions";
+import { pickedLists } from "@/stock-alerts/viz/lists/lists-model";
 import { RULE_TAB_KINDS, TIMEFRAME_OPTIONS } from "@/stock-alerts/app/inbox/channels/_components/channelText";
 import type { InboxRuleKind } from "../stockAlerts/actions/inbox-actions";
 
@@ -4058,7 +4063,7 @@ export function siteWriteTools(k: Kit): void {
     title: "Save a Scanner template",
     description: [
       "Save a set of tests as a Scanner template, as the Scanner's own \"Save template\" does: the tests, their AND/OR, the timeframe and the look-back, to load again from its \"Load template…\" menu. A template holds no list of names: it is the question, to run on any list.",
-      "Tests are engine comparisons, as screen takes them, and are read by the engine first: one it can't read is refused. A template of that name is kept unless `replace: true`. The Scanner's saved presets (a scan with its list) and multi-timeframe setups are saved on the site.",
+      "Tests are engine comparisons, as screen takes them, and are read by the engine first: one it can't read is refused. A template of that name is kept unless `replace: true`. A Scanner preset (a scan with what it scans) is save_scanner_preset; multi-timeframe setups are saved on the site.",
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND"), timeframe: TF.default("daily"),
@@ -4076,6 +4081,122 @@ export function siteWriteTools(k: Kit): void {
     const template = { kind: "template", name: twin?.name ?? name, conditions, combinationLogic: a.logic, enableMixedTimeframe: false, timeframeGroups: [], interGroupLogic: "AND", timeframe, lookbackDays: a.lookback_bars, savedAt: new Date().toISOString() };
     await sa<void>(api, "scanner-template-actions", "saveScannerTemplate", [template]);
     return { saved: true, name: template.name, ...(twin ? { replaced: true } : {}), tests: conditions.length, logic: a.logic, timeframe: a.timeframe, templates_now: have.length + (twin ? 0 : 1) };
+  }), true);
+
+  // ── A Scanner preset (docs/mcp-full-app-plan.md A2): the Scanner's own "Save preset", a scan with what it scans ──
+  /** The Scanner's filters as the tool takes them, each the listings' own field (applyStockDatabaseFilters). */
+  const PRESET_FILTERS = {
+    countries: ["countries", "country"], exchanges: ["exchanges", "exchange"], economies: ["economies", "rbicsEconomy"], sectors: ["sectors", "rbicsSector"],
+    subsectors: ["subsectors", "rbicsSubsector"], industry_groups: ["industryGroups", "rbicsIndustryGroup"], industries: ["industries", "rbicsIndustry"],
+    subindustries: ["subindustries", "rbicsSubindustry"], issuers: ["issuers", "etfIssuer"], asset_classes: ["assetClasses", "etfAssetClass"],
+    focuses: ["focuses", "etfFocus"], niches: ["niches", "etfNiche"],
+  } as const satisfies Record<string, readonly [keyof StockDatabaseFiltersState, keyof FullStockMetadataRow]>;
+  const RBICS_FILTERS = ["economies", "sectors", "subsectors", "industry_groups", "industries", "subindustries"], ETF_FILTERS = ["issuers", "asset_classes", "focuses", "niches"];
+  type PresetFilterArgs = Partial<Record<keyof typeof PRESET_FILTERS, string[]>> & { asset_type?: AssetTypeFilter };
+  const storedPresets = () => sa<SavedPreset[]>(api, "scanner-preset-actions", "listScannerPresets", []);
+  /** What a stored preset scans, in a few words. */
+  const presetScans = (p: Partial<SavedPreset>): Record<string, unknown> => {
+    const names = (s?: string) => (s ?? "").split(/[\s,;]+/).filter(Boolean).length;
+    if (p.pairMode) return p.pairSource === "portfolio" ? { pairs_of_list: p.portfolioId ?? null } : { pairs_of: names(p.ratioGroupTickers) };
+    if (p.universeSource === "symbols") return { names: names(p.symbolList) };
+    const f = p.filters as Partial<StockDatabaseFiltersState> | undefined;
+    const on = f ? Object.entries(f).filter(([k, v]) => (k === "assetType" ? v !== "All" : Array.isArray(v) && v.length)).map(([k]) => k) : [];
+    return { ...(p.portfolioId && p.portfolioId !== "All" ? { list: p.portfolioId } : {}), ...(p.universeSource === "universe" && p.universeKey ? { universe: p.universeKey } : {}), ...(on.length ? { filters: on } : {}), ...(!on.length && (p.portfolioId ?? "All") === "All" && p.universeSource !== "universe" ? { every_listing: true } : {}) };
+  };
+
+  tool("save_scanner_preset", {
+    title: "Save a Scanner preset",
+    description: [
+      "Save a scan as a Scanner preset, as the Scanner's own \"Save preset\" does: its tests, their AND/OR, the timeframe, the look-back and what it scans, to load again from the page's presets (a template, save_scan_setup, is the tests alone).",
+      "What it scans: `tickers` (the page's own symbol list), `list` (a saved list, one of the Book's or an auto basket, by name or id, as its list picker picks one), `pairs_of` (names read as a ratio group: every pair among them) or `list_pairs` (a saved list's own pairs). `filters` narrows `list`, or picks listings alone, by the alert database's own spellings (listings has them).",
+      "Tests are engine comparisons, as screen takes them, read by the engine first. What isn't given is as the Scanner opens. A preset of that name is kept unless `replace: true` (the page would overwrite it); delete_saved deletes one.",
+    ].join(" "),
+    inputSchema: {
+      name: z.string().min(1).max(120), conditions: z.array(z.string().min(1).max(300)).min(1).max(30), logic: z.enum(["AND", "OR"]).default("AND"), timeframe: TF.default("daily"),
+      lookback_bars: z.number().int().min(0).max(100).default(0).describe("also passes when the tests held on any of this many bars before the newest"),
+      tickers: z.array(z.string()).min(1).max(2000).optional().describe("the names to scan, as the site spells them"),
+      list: z.string().min(1).max(200).optional().describe("a saved list, the Book's (book:all, book:long, book:short) or an auto basket, by its name or id"),
+      pairs_of: z.array(z.string()).min(2).max(200).optional().describe("names whose every pair is scanned as a ratio"),
+      list_pairs: z.string().min(1).max(200).optional().describe("a saved list whose own pairs are scanned as ratios"),
+      filters: z.object({
+        ...Object.fromEntries(Object.keys(PRESET_FILTERS).map((k) => [k, z.array(z.string().min(1).max(120)).min(1).max(60)])),
+        asset_type: z.enum(["All", "Stocks", "ETFs", "Futures"]),
+      }).partial().strict().optional().describe(`the Scanner's filters, each a list of values as the alert database spells them: ${Object.keys(PRESET_FILTERS).join(", ")}, and asset_type (All, Stocks, ETFs or Futures; RBICS levels read stocks, the ETF fields ETFs)`),
+      replace: z.boolean().default(false),
+    },
+    annotations: { ...DELETES, title: "Save a Scanner preset" },
+  }, (async (a: { name: string; conditions: string[]; logic: "AND" | "OR"; timeframe: "hourly" | "daily" | "weekly" | "monthly"; lookback_bars: number; tickers?: string[]; list?: string; pairs_of?: string[]; list_pairs?: string; filters?: PresetFilterArgs; replace: boolean }) => {
+    const name = a.name.trim(), conditions = a.conditions.map((c) => c.trim()), timeframe = SCAN_TF[a.timeframe] as ScannerTimeframe;
+    if (!name) throw new Error("the preset needs a name");
+    const given = [a.tickers && "tickers", a.list && "list", a.pairs_of && "pairs_of", a.list_pairs && "list_pairs"].filter(Boolean) as string[];
+    if (given.length > 1) throw new Error(`give one of tickers, list, pairs_of or list_pairs, not ${given.join(" and ")}`);
+    if (!given.length && !a.filters) throw new Error("say what it scans: tickers, list, pairs_of, list_pairs or filters");
+    if (a.filters && (a.tickers || a.pairs_of || a.list_pairs)) throw new Error("filters narrow a list or the listings: the Scanner doesn't read them on a symbol list or on pairs");
+    const f = a.filters ?? {}, assetType = f.asset_type ?? SCANNER_OPENS.filters.assetType;
+    const used = Object.keys(PRESET_FILTERS).filter((k) => (f as Record<string, unknown>)[k]);
+    const offType = used.filter((k) => (RBICS_FILTERS.includes(k) && (assetType === "ETFs" || assetType === "Futures")) || (ETF_FILTERS.includes(k) && (assetType === "Stocks" || assetType === "Futures")));
+    if (offType.length) throw new Error(`with asset_type ${assetType} the Scanner doesn't read ${offType.join(", ")}`);
+    const have = await storedPresets();
+    const twin = have.find((x) => same(String(x.name ?? ""), name));
+    if (twin && !a.replace) return { saved: false, already_there: { name: twin.name, tests: Array.isArray(twin.conditions) ? twin.conditions.length : null, saved_at: twin.savedAt ?? null }, note: "a preset of this name exists: pick another name, or pass replace: true to write over it" };
+    // The list, as the Scanner's list picker offers it (viz/lists/lists-model pickedLists): saved lists, the Book's, auto baskets.
+    const pickList = async (asked: string) => {
+      const lists = pickedLists(need(await api.get("/api/lists?book=1&auto=1"), "the saved lists"));
+      const hits = lists.filter((l) => l.portfolioId === asked.trim()).length ? lists.filter((l) => l.portfolioId === asked.trim()) : lists.filter((l) => same(l.name, asked));
+      if (!hits.length) throw new Error(`no list "${asked}": saved_lists has them (or book:all, book:long, book:short)`);
+      if (hits.length > 1) throw new Error(`${hits.length} lists are called "${hits[0].name}" (${hits.map((l) => l.portfolioId).join(", ")}): give its id`);
+      return hits[0];
+    };
+    const st = { ...SCANNER_OPENS, conditions, combinationLogic: a.logic, timeframe, lookbackDays: a.lookback_bars };
+    let scans: Record<string, unknown> = {}, missing: string[] = [];
+    const symbolsOf = async (names: string[]) => {
+      const asked = [...new Set(names.map(upper).filter(okTicker))];
+      const { symbol } = await alertSymbols(api, asked);
+      missing = asked.filter((t) => !symbol.has(t));
+      const out = [...new Set(asked.filter((t) => symbol.has(t)).map((t) => symbol.get(t)!))];
+      if (!out.length) throw new Error(`none of these is in the alert price database: ${missing.slice(0, 20).join(", ")}`);
+      return out;
+    };
+    if (a.tickers) {
+      const syms = await symbolsOf(a.tickers);
+      Object.assign(st, { universeSource: "symbols", symbolList: syms.join(", ") });
+      scans = { names: syms.length };
+    } else if (a.pairs_of) {
+      const syms = await symbolsOf(a.pairs_of);
+      if (syms.length < 2) throw new Error("a ratio group needs two names in the alert price database at least");
+      Object.assign(st, { pairMode: true, pairSource: "group", ratioGroupTickers: syms.join(", ") });
+      scans = { pairs_of: syms.length, pairs: (syms.length * (syms.length - 1)) / 2 };
+    } else if (a.list_pairs) {
+      const l = await pickList(a.list_pairs);
+      if (!l.pairs.length) throw new Error(`the list "${l.name}" has no pairs with both legs in the alert price database`);
+      Object.assign(st, { pairMode: true, pairSource: "portfolio", portfolioId: l.portfolioId });
+      scans = { list_pairs: l.name, id: l.portfolioId, pairs: l.pairs.length };
+    } else if (a.list) {
+      const l = await pickList(a.list);
+      Object.assign(st, { portfolioId: l.portfolioId });
+      scans = { list: l.name, id: l.portfolioId, members: l.members, with_alert_symbol: l.tickers.length };
+    }
+    if (a.filters) {
+      // Each value is one the listings hold (the page's filter menus offer only those), and the count is the page's own filter.
+      const r = await sa<{ data?: FullStockMetadataRow[]; error?: string }>(api, "stock-database-actions", "getFullStockMetadata", []);
+      if (!r?.data) throw new Error(`the alert database's listings didn't answer: ${r?.error ?? "no answer"}`);
+      const filters: StockDatabaseFiltersState = { ...SCANNER_OPENS.filters, assetType };
+      for (const k of used) {
+        const [key, field] = PRESET_FILTERS[k as keyof typeof PRESET_FILTERS], want = [...new Set((f as Record<string, string[]>)[k].map((v) => v.trim()))];
+        const held = new Set(r.data.map((row) => String(row[field] ?? "")).filter(Boolean));
+        const off = want.filter((v) => !held.has(v));
+        if (off.length) throw new Error(`no listing has ${k} ${off.map((v) => `"${v}"`).join(", ")} (listings gives the alert database's own spellings)`);
+        (filters[key] as string[]) = want;
+      }
+      st.filters = filters;
+      const picked = applyStockDatabaseFilters(r.data, filters);
+      scans = { ...scans, filters: Object.fromEntries([...used.map((k) => [k, (f as Record<string, string[]>)[k].length]), ...(assetType !== "All" ? [["asset_type", assetType]] : [])]), listings_now: picked.length };
+    }
+    await readable((await workbook(api)).slice(0, 5).map((n) => upper(n.ticker)), conditions, a.logic, timeframe);
+    // The Scanner page's own object (app/scanner/page.tsx handleSavePreset → lib/scanner-preset scannerPresetOf).
+    const preset = scannerPresetOf(twin?.name ?? name, st, new Date().toISOString())!;
+    await sa<void>(api, "scanner-preset-actions", "saveScannerPreset", [preset]);
+    return { saved: true, name: preset.name, ...(twin ? { replaced: true } : {}), tests: conditions.length, logic: a.logic, timeframe: a.timeframe, lookback_bars: a.lookback_bars, scans, ...(missing.length ? { not_in_alert_database: missing } : {}), presets_now: have.length + (twin ? 0 : 1) };
   }), true);
 
   tool("save_ranking_template", {
@@ -4177,6 +4298,13 @@ export function siteWriteTools(k: Kit): void {
       del: async (id) => sa<void>(api, "scanner-template-actions", "deleteScannerTemplate", [String(id)]),
       shown: (x) => ({ name: x.label, tests: Array.isArray(x.conditions) ? x.conditions.length : null, logic: x.combinationLogic ?? null, timeframe: x.timeframe ?? null, saved_at: x.savedAt ?? null }),
     },
+    // The Scanner's preset delete (app/scanner/page.tsx handleDeletePreset → useDeleteScannerPreset): keyed by its name.
+    scanner_preset: {
+      what: "a Scanner preset (a scan with what it scans: its presets menu)",
+      list: async () => (await storedPresets()).map((p) => ({ ...p, id: p.name, label: p.name })),
+      del: async (id) => sa<void>(api, "scanner-preset-actions", "deleteScannerPreset", [String(id)]),
+      shown: (x) => ({ name: x.label, tests: Array.isArray(x.conditions) ? x.conditions.length : null, timeframe: x.timeframe ?? null, scans: presetScans(x as Partial<SavedPreset>), saved_at: x.savedAt ?? null }),
+    },
     // Daily Ranks' Remove (pages/DailyRanks.tsx → lib/dailyRanksClient deleteSetup): a DELETE. Its saved days go with it,
     // as the page's question says.
     daily_ranks_list: {
@@ -4199,7 +4327,7 @@ export function siteWriteTools(k: Kit): void {
   };
   tool("delete_saved", {
     title: "Delete something a page saved",
-    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template, a Stock Screener preset, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
+    description: "Delete one thing a page saved, as that page's own delete does, for good: `kind` says what (a ranking template, a Scanner template or preset, a Stock Screener preset, a Daily Ranks list, a Setups log, a snapshot of the Book, a Pair Rank composite, one of your judges from Pair Rank's judge builder), `which` is its id or its exact label. Without `which` the kind's saved ones are listed and nothing changes. Only when the person asked for that one to go: there is no undo. Two of one label are told apart by id.",
     inputSchema: {
       kind: z.enum(Object.keys(SAVED_KINDS) as [string, ...string[]]).describe(Object.entries(SAVED_KINDS).map(([k, v]) => `${k}: ${v.what}`).join("; ")),
       which: z.union([z.number().int().min(1), z.string().min(1).max(120)]).optional().describe("its id, or its exact label (case aside); left out, the kind's saved ones are listed"),

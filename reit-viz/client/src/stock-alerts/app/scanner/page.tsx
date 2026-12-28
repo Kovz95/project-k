@@ -89,6 +89,7 @@ import {
   SCANNER_PRESETS_KEY,
 } from "@/stock-alerts/lib/hooks/useScannerPresets";
 import { saveScannerPreset } from "@/stock-alerts/actions/scanner-preset-actions";
+import { scannerPresetOf } from "@/stock-alerts/lib/scanner-preset";
 import {
   useScannerTemplates,
   useSaveScannerTemplate,
@@ -773,26 +774,12 @@ function ScannerPresetSection() {
   const setSymbolList = useSetAtom(scannerSymbolListAtom);
 
   const handleSavePreset = () => {
-    if (!presetName.trim()) return;
-    const preset: SavedPreset = {
-      name: presetName.trim(),
-      conditions: [...conditions],
-      combinationLogic,
-      timeframe,
-      enableMixedTimeframe,
-      timeframeGroups: [...timeframeGroups],
-      interGroupLogic,
-      filters: { ...filters },
-      portfolioId,
-      lookbackDays,
-      pairMode,
-      pairSource,
-      ratioGroupTickers,
-      universeSource,
-      symbolList,
-      universeKey,
-      savedAt: new Date().toISOString(),
-    };
+    // The page's state as a preset (lib/scanner-preset; the connector's save_scanner_preset sends the same).
+    const preset = scannerPresetOf(presetName, {
+      conditions, combinationLogic, timeframe, enableMixedTimeframe, timeframeGroups, interGroupLogic, filters, portfolioId, lookbackDays,
+      pairMode, pairSource, ratioGroupTickers, universeSource, symbolList, universeKey,
+    }, new Date().toISOString());
+    if (!preset) return;
     savePreset.mutate(preset, {
       onSuccess: () => {
         toast.success(`Preset "${preset.name}" saved.`);

@@ -58,6 +58,8 @@ import { BOOK_PREF, BREADTH_MAS, changeBook, DAILY_JUDGINGS, DAILY_WITHIN, DIREC
 import { DIR_PARTS } from "../client/src/lib/absDirection";
 import { DIR_TFS } from "../client/src/lib/directionRank";
 import { defaultStockDatabaseFilters } from "../client/src/stock-alerts/app/database/stock/_components/types";
+import { SCANNER_OPENS, scannerPresetOf } from "../client/src/stock-alerts/lib/scanner-preset";
+import type { SavedPreset } from "../client/src/stock-alerts/lib/store/scanner";
 import { TIME_ZONE_KEY } from "../shared/timeZonePref";
 import { toWire } from "../shared/stockAlertsWire";
 import { computePeerDelta } from "../client/src/lib/computePeerDelta";
@@ -327,6 +329,7 @@ const site = {
   templates: [{ id: 1, label: "Cheap and growing" }] as { id: number; label: string }[],
   screenerPresets: [{ id: 1, label: "Cheap offices", conditions: JSON.stringify([{ leftMetric: "P/FFO FY2", operator: "<", rightType: "value", rightValue: 15 }]), createdAt: "2026-12-01T00:00:00.000Z" }] as { id: number; label: string; conditions: string; createdAt: string }[],
   excluded: { workbook: ["CCC"], global: [] } as Record<string, string[]>,
+  scanPresets: [] as Record<string, any>[],
   scanTemplates: [{ kind: "template", name: "Washout", conditions: ["rsi(14) < 30"], savedAt: "2026-12-01T00:00:00.000Z" }] as Record<string, any>[],
   /** Charts' saved charts, as the store answers them (the state a string, the columns in snake case). One the person
    *  made by hand: a price with an RSI set the old way and a line drawn on it. */
@@ -1129,6 +1132,9 @@ function mountSite(app: express.Express) {
       "stock-database-actions.countSymbolsByFilters": () => (a.country === "ZZ" ? { count: 0, error: "14 UNAVAILABLE" } : { count: 321 }),
       "stock-database-actions.getSymbolsByFilters": () => ({ symbols: [{ symbol: "AAA.X", name: "Alpha Realty Inc", exchange: "NYSE", country: "US" }, { symbol: "BBB", name: "Beta Office", exchange: "NYSE", country: "US" }, { symbol: "CCC", name: "Gamma", exchange: "NYSE", country: "US" }] }),
       "stock-database-actions.getIndustryFilterOptions": () => ({ economies: ["Finance"], sectors: ["Real Estate"], subsectors: [], industryGroups: [], industries: ["Equity REITs"], subindustries: ["Office REITs", "Retail REITs"] }),
+      "scanner-preset-actions.listScannerPresets": () => site.scanPresets,
+      "scanner-preset-actions.saveScannerPreset": () => { site.scanPresets = [...site.scanPresets.filter((p) => p.name !== a.name), a]; },
+      "scanner-preset-actions.deleteScannerPreset": () => { site.scanPresets = site.scanPresets.filter((p) => p.name !== a); },
       "scanner-template-actions.listScannerTemplates": () => site.scanTemplates,
       "scanner-template-actions.saveScannerTemplate": () => { site.scanTemplates = [...site.scanTemplates.filter((t) => t.name !== a.name), a]; },
       "scanner-template-actions.deleteScannerTemplate": () => { site.scanTemplates = site.scanTemplates.filter((t) => t.name !== a); },
@@ -2839,10 +2845,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "restore_book", "route_inbox", "run_now", "save_chart", "save_daily_ranks_list", "save_list", "save_nightly_scan", "save_pair_composite", "save_pair_judge", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner or ranking template or a Stock Screener preset \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template or a Stock Screener preset \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2852,7 +2858,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_pair_composite", "save_pair_judge", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "merge_lists", "restore_book", "route_inbox", "save_pair_composite", "save_pair_judge", "save_scanner_preset", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3579,6 +3585,64 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual(tmpl, { saved: true, name: "Oversold in an uptrend", tests: 2, logic: "AND", timeframe: "weekly", templates_now: 2 });
   assert.deepEqual((await run("save_scan_setup", { name: "WASHOUT", conditions: ["rsi(14) < 25"], logic: "OR", replace: true })).data, { saved: true, name: "Washout", replaced: true, tests: 1, logic: "OR", timeframe: "daily", templates_now: 2 });
   assert.deepEqual(site.scanTemplates.map((t) => [t.name, t.conditions.length]), [["Oversold in an uptrend", 2], ["Washout", 1]]);
+
+  // save_scanner_preset: the Scanner page's own preset (lib/scanner-preset scannerPresetOf), what it scans as the page
+  // holds it, and delete_saved's scanner_preset.
+  fresh();
+  site.scanPresets = [scannerPresetOf("Old one", { ...SCANNER_OPENS, conditions: ["rsi(14) < 30"] }, "2026-12-01T00:00:00.000Z")!];
+  const rsi30 = ["rsi(14) < 30"];
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: rsi30 })).error!, /say what it scans: tickers, list, pairs_of, list_pairs or filters/);
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: rsi30, tickers: ["AAA"], list: "My Office" })).error!, /give one of tickers, list, pairs_of or list_pairs, not tickers and list/);
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: rsi30, tickers: ["AAA"], filters: { countries: ["US"] } })).error!, /filters narrow a list or the listings/);
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: rsi30, filters: { asset_type: "ETFs", sectors: ["Real Estate"] } })).error!, /with asset_type ETFs the Scanner doesn't read sectors/);
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: rsi30, filters: { exchanges: ["LSE"] } })).error!, /no listing has exchanges "LSE"/);
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: rsi30, list: "Nope" })).error!, /no list "Nope"/);
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: rsi30, list_pairs: "My Office" })).error!, /the list "My Office" has no pairs/);
+  assert.match((await run("save_scanner_preset", { name: "X", conditions: ["boom(1) > 0"], tickers: ["AAA"] })).error!, /unknown indicator boom/);
+  assert.deepEqual((await run("save_scanner_preset", { name: "old ONE", conditions: rsi30, tickers: ["AAA"] })).data.already_there, { name: "Old one", tests: 1, saved_at: "2026-12-01T00:00:00.000Z" });
+  assert.equal(sent("scanner-preset-actions.saveScannerPreset").length, 0, "nothing refused is saved");
+  const lastPreset = () => sent("scanner-preset-actions.saveScannerPreset").at(-1)!.arg as SavedPreset;
+  // A symbol list: the names as alert symbols, the page's "symbols" universe.
+  const ps1 = (await run("save_scanner_preset", { name: " Washouts ", conditions: [" rsi(14) < 30"], tickers: ["aaa", "BBB", "OFF"], timeframe: "weekly", lookback_bars: 2 })).data;
+  const p1 = lastPreset();
+  assert.match(p1.savedAt, /^\d{4}-\d\d-\d\dT/);
+  assert.deepEqual(p1, scannerPresetOf("Washouts", { ...SCANNER_OPENS, conditions: rsi30, timeframe: "1wk", lookbackDays: 2, universeSource: "symbols", symbolList: "AAA.X, BBB" }, p1.savedAt), "app/scanner/page.tsx handleSavePreset's object");
+  assert.deepEqual(ps1, { saved: true, name: "Washouts", tests: 1, logic: "AND", timeframe: "weekly", lookback_bars: 2, scans: { names: 2 }, not_in_alert_database: ["OFF"], presets_now: 2 });
+  // A list (the list picker's id), narrowed by the filters, each a value the listings hold.
+  const ps2 = (await run("save_scanner_preset", { name: "Office in the US", conditions: ["close > sma(200)"], list: "my office", filters: { countries: ["US"], exchanges: ["NYSE"] } })).data;
+  const p2 = lastPreset();
+  assert.deepEqual(p2, scannerPresetOf("Office in the US", { ...SCANNER_OPENS, conditions: ["close > sma(200)"], portfolioId: "b1", filters: { ...defaultStockDatabaseFilters, countries: ["US"], exchanges: ["NYSE"] } }, p2.savedAt));
+  assert.deepEqual(ps2.scans, { list: "My Office", id: "b1", members: 2, with_alert_symbol: 0, filters: { countries: 1, exchanges: 1 }, listings_now: 1 });
+  // Pairs: a ratio group of names, or a list's own pairs.
+  const ps3 = (await run("save_scanner_preset", { name: "Office ratios", conditions: ["rsi(14) > 70"], pairs_of: ["AAA", "BBB", "CCC"], logic: "OR" })).data;
+  const p3 = lastPreset();
+  assert.deepEqual(p3, scannerPresetOf("Office ratios", { ...SCANNER_OPENS, conditions: ["rsi(14) > 70"], combinationLogic: "OR", pairMode: true, pairSource: "group", ratioGroupTickers: "AAA.X, BBB, CCC" }, p3.savedAt));
+  assert.deepEqual(ps3.scans, { pairs_of: 3, pairs: 3 });
+  site.baskets[1].symbols = { members: [{ ticker: "AAA", symbol: "AAA.X" }, { ticker: "CCC", symbol: "CCC" }], pairs: [{ a: { ticker: "AAA", symbol: "AAA.X" }, b: { ticker: "CCC", symbol: "CCC" } }], inAlertApp: 2, of: 2 };
+  const ps4 = (await run("save_scanner_preset", { name: "Scratch pairs", conditions: ["rsi(14) > 70"], list_pairs: "b2" })).data;
+  delete site.baskets[1].symbols;
+  const p4 = lastPreset();
+  assert.deepEqual(p4, scannerPresetOf("Scratch pairs", { ...SCANNER_OPENS, conditions: ["rsi(14) > 70"], pairMode: true, pairSource: "portfolio", portfolioId: "b2" }, p4.savedAt));
+  assert.deepEqual(ps4.scans, { list_pairs: "Scratch", id: "b2", pairs: 1 });
+  // replace: written over under its stored name, as the page's save of that name would.
+  const ps5 = (await run("save_scanner_preset", { name: "OLD ONE", conditions: ["rsi(14) < 20"], filters: { asset_type: "Stocks" }, replace: true })).data;
+  assert.deepEqual([ps5.saved, ps5.name, ps5.replaced, ps5.scans, ps5.presets_now], [true, "Old one", true, { filters: { asset_type: "Stocks" }, listings_now: 0 }, 5]);
+  assert.deepEqual(lastPreset().filters, { ...defaultStockDatabaseFilters, assetType: "Stocks" });
+  // The page's save calls the same function with its state, and its atoms open on the same state.
+  const scannerSrc = fs.readFileSync("client/src/stock-alerts/app/scanner/page.tsx", "utf8").replace(/\r\n/g, "\n");
+  assert.match(scannerSrc, /const handleSavePreset = \(\) => \{\n(?:\s*\/\/.*\n)*\s*const preset = scannerPresetOf\(presetName, \{\n\s*conditions, combinationLogic, timeframe, enableMixedTimeframe, timeframeGroups, interGroupLogic, filters, portfolioId, lookbackDays,\n\s*pairMode, pairSource, ratioGroupTickers, universeSource, symbolList, universeKey,\n\s*\}, new Date\(\)\.toISOString\(\)\);\n\s*if \(!preset\) return;\n\s*savePreset\.mutate\(preset, \{/);
+  const scannerStore = fs.readFileSync("client/src/stock-alerts/lib/store/scanner.ts", "utf8");
+  for (const key of Object.keys(SCANNER_OPENS)) assert.match(scannerStore, new RegExp(`= atom<[^\\n]+>\\(SCANNER_OPENS\\.${key}\\);`), `the Scanner's ${key} opens on SCANNER_OPENS`);
+  // delete_saved's scanner_preset: the Scanner's own delete, by the stored name.
+  fresh();
+  assert.deepEqual((await run("delete_saved", { kind: "scanner_preset" })).data.saved.map((x: { name: string; tests: number; scans: unknown }) => [x.name, x.tests, x.scans]), [
+    ["Washouts", 1, { names: 2 }], ["Office in the US", 1, { list: "b1", filters: ["countries", "exchanges"] }], ["Office ratios", 1, { pairs_of: 3 }],
+    ["Scratch pairs", 1, { pairs_of_list: "b2" }], ["Old one", 1, { filters: ["assetType"] }],
+  ]);
+  const scanGone = (await run("delete_saved", { kind: "scanner_preset", which: "washouts" })).data;
+  assert.deepEqual([scanGone.deleted, scanGone.was.name, scanGone.left], [true, "Washouts", 4]);
+  assert.deepEqual(sent("scanner-preset-actions.deleteScannerPreset").map((c) => c.arg), ["Washouts"], "the stored name, as the Scanner sends it");
+  site.scanPresets = [];
 
   // save_ranking_template: the Ranking page's own body.
   fresh();
