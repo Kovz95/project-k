@@ -8,7 +8,7 @@
 // page's nightly kind (./tryRun.ts). The ids start "research-", so none can be saved as a screen.
 import type { ResearchRun } from "./research";
 import type { ColumnFilterState, FilterColumn } from "@/lib/columnFilters";
-import { rankingAsked, setupsAsked, vrrAsked } from "./pageRuns";
+import { analogsAsked, rankingAsked, setupsAsked, vrrAsked } from "./pageRuns";
 
 const upper = (t: unknown) => String(t ?? "").trim().toUpperCase();
 /** The names asked for, once each, in the site's spelling (none: the page's whole scope). */
@@ -171,8 +171,9 @@ const siScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
 
 // ── Trend Template (/trend-template): the workbook's names in scope (none given = all of them), graded on price; the
 // page's "Alert me" on them (lib/trendTemplate trendTemplateScreenSpec), each name as the page's scope lists it
-// (lib/boundedRun scopeTargets). Reopens on those names typed into the page's scope (none given: every workbook name),
-// with the frame, the thresholds (held to the page's inputs' bounds) and the quick view.
+// (lib/boundedRun scopeTargets), the thresholds held to the page's inputs' bounds. Its state is the page's keys (those
+// names typed into its scope, none given: every workbook name; the frame, thresholds and quick view), which the page,
+// saving its screens with no preset kind, doesn't apply when one is opened.
 const trendTemplateScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   const [T, B, S, W] = await Promise.all([import("@/lib/trendTemplate"), import("@/lib/boundedRun"), import("@/lib/scanScopeDefaults"), import("@/lib/fetchWorkbookTickers")]);
   const frame = String(spec.frame ?? "daily") as import("@/lib/trendTemplate").TrendFrame;
@@ -234,6 +235,35 @@ const setupsScreenScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   };
 };
 
+// ── Analogs (/analogs): one name, or a pair's ratio, and its conditions, read as the page's run reads them
+// (./pageRuns analogsAsked); today's readings on the page's bars (lib/analogsRun loadAnalogBars, loadAnalogExtra,
+// lib/analogEngine readToday, as the page reads them), then the page's "Alert me" (lib/analogsRun analogsScreenSpec):
+// each band fixed where today's readings set it. Reopens on the name, the bars and the conditions.
+const analogsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [C, E, M] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogEngine"), import("@/lib/analogMeasures")]);
+  const { ticker, pairB, freq, conditions } = await analogsAsked(spec);
+  const cfg = { ticker, pairB, freq, asOf: "", bench: "", conditions };
+  const series = await C.loadAnalogBars(cfg);
+  if (series.error) throw new Error(series.error);
+  if (!series.bars.length) throw new Error(`no ${freq} bars for ${pairB ? `${ticker}/${pairB}` : ticker}`);
+  const extra = await C.loadAnalogExtra(conditions, ticker, series.bars.map((b) => String(b.time)));
+  const readings = E.readToday(series.bars, conditions, extra);
+  const alert = C.analogsScreenSpec(cfg, pairB, readings);
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: C.analogsScreenName(cfg, pairB),
+    config: { ticker, ...(pairB ? { pairB } : {}), freq, asOf: "", bench: "", conditions },
+    asked: {
+      subject: pairB ? `${ticker}/${pairB}` : ticker, freq,
+      conditions: conditions.map((c, i) => {
+        const r = readings.find((x) => x.id === c.id) ?? readings[i];
+        return { measure: c.measure, name: M.measureName(M.MEASURE_BY_ID.get(c.measure)!, c.params), mode: c.mode, direction: c.direction, today: r?.today ?? null, band: [r?.lo ?? null, r?.hi ?? null], band_is_percentile: !!r?.inPercentile, ...(r?.error ? { error: r.error } : {}) };
+      }),
+    },
+    names: 1,
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
@@ -242,4 +272,5 @@ export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-short-interest": siScreen,
   "research-screen-trend-template": trendTemplateScreen,
   "research-screen-setups-screener": setupsScreenScreen,
+  "research-screen-analogs": analogsScreen,
 };

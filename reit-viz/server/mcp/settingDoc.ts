@@ -1,8 +1,17 @@
 // A setting as page_runs shows it (a page's run, ./pageTools.ts, or a page's nightly screen, ./pageScreens.ts), read
-// off its schema: never a second copy of a default or a choice.
+// off its schema: never a second copy of a default or a choice. Also the settings both modules take.
 import { z } from "zod";
 
 type Row = Record<string, any>;
+
+/** One of the Analogs page's conditions, as its run (./pageTools.ts) and its nightly screen (./pageScreens.ts) take it. */
+export const ANALOG_CONDITION = z.object({
+  measure: z.string().min(1).max(40).describe("the page's measure id: rsi, madist, macro, metric…; an unknown one is refused with the list and each one's settings"),
+  params: z.record(z.union([z.number(), z.string()])).optional().describe("its settings, e.g. { period: 14 }; tf 'W' or 'M' reads it on weekly or monthly bars"),
+  mode: z.enum(["near", "nearPct", "percentile", "decile", "range", "exact", "state"]).optional().describe("how a past bar matches today's reading (default: the measure's)"),
+  width: z.number().min(0).max(1000).optional().describe("± for near, ±% for nearPct, ± percentile points for percentile"),
+  lo: z.number().optional(), hi: z.number().optional(), direction: z.enum(["any", "rising", "falling"]).optional(),
+}).strict();
 
 /** One of a page's numeric choices: the select's values, its default the page's. */
 export const choiceOf = (vals: readonly (number | { value: number })[], dflt: number) => {

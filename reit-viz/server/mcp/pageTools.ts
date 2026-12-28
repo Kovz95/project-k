@@ -8,7 +8,7 @@
 // its run in the screens' worker (server/alerts/pageRuns.ts PAGE_RUNS) and shapes the answer. The run itself is
 // never written here: it is the page's code, run in the worker through a try, one at a time, nothing stored.
 import { z } from "zod";
-import { choiceOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, choiceOf, settingOf } from "./settingDoc";
 import { PAGE_SCREENS, screenListed, screenShown } from "./pageScreens";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
@@ -154,13 +154,6 @@ function specsOf(k: Kit, xs: string[], max: number, ctx: Ctx) {
 }
 
 // ── Analogs (/analogs): past stretches most like a name's now, and what followed ──
-const CONDITION = z.object({
-  measure: z.string().min(1).max(40).describe("the page's measure id: rsi, madist, macro, metric…; an unknown one is refused with the list and each one's settings"),
-  params: z.record(z.union([z.number(), z.string()])).optional().describe("its settings, e.g. { period: 14 }; tf 'W' or 'M' reads it on weekly or monthly bars"),
-  mode: z.enum(["near", "nearPct", "percentile", "decile", "range", "exact", "state"]).optional().describe("how a past bar matches today's reading (default: the measure's)"),
-  width: z.number().min(0).max(1000).optional().describe("± for near, ±% for nearPct, ± percentile points for percentile"),
-  lo: z.number().optional(), hi: z.number().optional(), direction: z.enum(["any", "rising", "falling"]).optional(),
-}).strict();
 
 /** Every run, in the order page_runs lists them. Exported for the tests. */
 /** Pairs › Compare's legs: a ticker or a list on each side (a list's leg is its series for the leg's metric), and the
@@ -380,7 +373,7 @@ export const PAGE_TOOLS: PageTool[] = [
     ].join(" "),
     settings: {
       ticker: z.string().min(1).max(40), pair_with: z.string().max(40).optional(), frequency: z.enum(["daily", "weekly", "monthly"]).default("daily"),
-      as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), benchmark: z.string().max(40).optional(), conditions: z.array(CONDITION).min(1).max(8).optional(),
+      as_of: z.string().regex(/^\d{4}-\d{2}-\d{2}$/).optional(), benchmark: z.string().max(40).optional(), conditions: z.array(ANALOG_CONDITION).min(1).max(8).optional(),
       regime: z.union([z.literal(false), z.object({ series: z.string().min(1).max(40), mode: z.enum(["direction", "history", "level"]).default("direction"), months: z.number().int().min(1).max(24).default(3), level: z.number().default(0) }).strict()]).optional(),
       outcome: z.string().max(80).optional(), outcome_change: z.enum(["pct", "level"]).optional(),
     },

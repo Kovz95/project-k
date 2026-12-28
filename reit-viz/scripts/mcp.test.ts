@@ -11017,7 +11017,7 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
 
   // page_runs lists them, and each one's settings read off its schema.
   const listed = (await run("page_runs", {})).data;
-  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener"]);
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener", "analogs", "harsi_deciles"]);
   const rk = (await run("page_runs", { screen: "ranking" })).data;
   assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
     ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);
@@ -11108,11 +11108,34 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
   assert.match((await run("page_screen", { screen: "val_rerate", settings: { lookback: "4Y" } })).error!, /val_rerate's settings: lookback/);
   assert.match((await run("page_screen", { screen: "trend_template", settings: { rs_min: 100 } })).error!, /trend_template's settings: rs_min/, "the page's input's bounds");
   assert.match((await run("page_screen", { screen: "setups_screener", settings: { neighbors: 7 } })).error!, /setups_screener's settings: neighbors/, "the page's choices");
+  // Analogs: one name (or a pair), no names list; the page's spec built in the worker.
+  const ab = { ...built, spec: { tickers: ["AAA"], bands: [], setup: "RSI(10)" }, name: "Analogs · AAA/BBB · 1 conditions", config: { ticker: "AAA", pairB: "BBB" } };
+  site.tryData["research-screen-analogs"] = ab;
+  site.tryPosts.length = 0;
+  assert.match((await run("page_screen", { screen: "analogs", tickers: ["AAA"], settings: { ticker: "AAA" } })).error!, /analogs takes no names: it reads one name \(ticker\)/);
+  const an = await run("page_screen", { screen: "analogs", settings: { ticker: "aaa", pair_with: "bbb", frequency: "weekly", conditions: [{ measure: "rsi", params: { period: 10 } }] } });
+  assert.equal(an.error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-screen-analogs", spec: { ticker: "AAA", pairB: "BBB", freq: "weekly", conditions: [{ measure: "rsi", params: { period: 10 } }], tickers: [] }, fresh: false });
+  await run("save_page_screen", { screen: "analogs", settings: { ticker: "AAA", pair_with: "BBB" } });
+  const sa = site.screens.at(-1) as Saved;
+  assert.deepEqual([sa.screenId, sa.route, sa.presetKey, sa.config, sa.name], ["analogs", "/analogs", "reit-viz:analogs:presets", ab.config, ab.name]);
+  delete site.tryData["research-screen-analogs"];
+  // HARSI deciles: the grid cell's spec is the page's module's, built here, then tried on the nightly kind.
+  site.tryPosts.length = 0;
+  const hd = await run("page_screen", { screen: "harsi_deciles", tickers: ["aaa", "BBB"], settings: { mode: "fixed", row: 10, col: 1, axes: "md" } });
+  assert.equal(hd.error, null);
+  assert.deepEqual(site.tryPosts, [{ screenId: "harsi-deciles", spec: { tickers: ["AAA", "BBB"], mode: "fixed", cells: [{ w: 9, d: 0 }], fireOn: "entered", weeklyMode: "completed", axes: "md" }, fresh: false }], "lib/harsiDecilesAlert's spec");
+  assert.equal(hd.data.name, "HARSI deciles · RSI levels · M×D 90–100 × 0–10 · entered");
+  await run("save_page_screen", { screen: "harsi_deciles", tickers: ["AAA", "BBB"], settings: { row: 3, col: 3, weekly_mode: "live" } });
+  const sh = site.screens.at(-1) as Saved;
+  assert.deepEqual([sh.screenId, sh.route, sh.presetKey, (sh.config as Record<string, unknown>).weeklyMode, (sh.config as Record<string, unknown>).axes, (sh.spec as Record<string, unknown>).weeklyMode], ["harsi-deciles", "/harsi-optimizer", null, "live", "wd", "live"]);
+  assert.match((await run("page_screen", { screen: "harsi_deciles", tickers: ["AAA"], settings: { row: 11, col: 1 } })).error!, /harsi_deciles's settings: row/);
+  assert.match((await run("page_screen", { screen: "harsi_deciles", settings: { row: 1, col: 1 } })).error!, /harsi_deciles runs on names: give tickers or a saved list/);
   site.tryGate = new Promise<void>((r) => { open = r; });
   site.tryData["research-screen-ranking"] = { ...built, name: "Ranking · slow" };
   const pending = run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"], avg_days: 5 } });
   const waiting = (await pending).data;
-  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 8]);
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 10]);
   open(); site.tryGate = null;
   await tryRuns.busy();
   site.screens = site.screens.slice(0, before);

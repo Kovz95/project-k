@@ -1373,6 +1373,47 @@ test("research-screen-setups-screener: the page's \"Alert me\" on its settings a
   assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ enabled, algo, bars, horizon, consensus, presets, exclusion, algoParams \} = await setupsAsked\(spec\);/, "the table's run reads its settings the same way");
 });
 
+test("research-screen-analogs: the page's \"Alert me\" on today's readings (the page's bars, its extra readings, readToday), a pair, the refusals, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-analogs"] as typeof run;
+  const [C, E] = await Promise.all([import("@/lib/analogsRun"), import("@/lib/analogEngine")]);
+  const { analogsAsked } = await import("../server/alerts/pageRuns");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const conds = [{ measure: "rsi", params: { period: 10 }, mode: "percentile", width: 15 }, { measure: "madist", direction: "rising" }];
+  const out = await S({ ticker: "up1", freq: "weekly", conditions: conds });
+  // The page's own: its bars, its readings, its builder, on the same conditions.
+  const { conditions } = await analogsAsked({ ticker: "UP1", freq: "weekly", conditions: conds });
+  const cfg = { ticker: "UP1", pairB: "", freq: "weekly" as const, asOf: "", bench: "", conditions };
+  const series = await C.loadAnalogBars(cfg);
+  const readings = E.readToday(series.bars, conditions, await C.loadAnalogExtra(conditions, "UP1", series.bars.map((b) => String(b.time))));
+  const page = C.analogsScreenSpec(cfg, "", readings);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Analogs · UP1 · 2 conditions"], "the page's builder on its readings");
+  assert.equal(out.spec.freq, "weekly");
+  assert.deepEqual(out.spec.bands.map((b: any) => [b.measure, b.kind, b.direction]), [["rsi", "percentile", "any"], ["madist", "value", "rising"]]);
+  const noId = (x: unknown) => JSON.parse(JSON.stringify(x, (k, v) => (k === "id" ? undefined : v)));
+  assert.deepEqual(noId(out.config), noId({ ticker: "UP1", freq: "weekly", asOf: "", bench: "", conditions }), "the page's restore keys: the name, the bars, the conditions");
+  assert.deepEqual(out.asked.conditions.map((c: any) => [c.measure, c.band]), readings.map((r, i) => [conditions[i].measure, [r.lo, r.hi]]), "each band as today's reading set it");
+  assert.equal(out.names, 1);
+  // A pair: the ratio, and a workbook metric is refused as the page refuses it.
+  const pair = await S({ ticker: "UP1", pairB: "DN1" });
+  assert.deepEqual([pair.spec.pairB, pair.spec.tickers, pair.name, "freq" in pair.spec], ["DN1", ["UP1"], "Analogs · UP1/DN1 · 2 conditions", false]);
+  assert.deepEqual(await S({ ticker: "UP1", pairB: "DN1", conditions: [{ measure: "metric", params: { metric: "P/FFO FY2" } }] }), { refused: "Workbook-metric conditions don't apply to a pair. Remove them first." });
+  // The run's refusals are the screen's.
+  await assert.rejects(S({ ticker: "UP1", conditions: [{ measure: "nope" }] }), /no measure "nope"/);
+  await assert.rejects(S({ ticker: "NOPE" }), /No prices for NOPE\./);
+  await assert.rejects(S({}), /give a ticker/);
+  // The nightly kind reads the spec: today is inside every band it set, so a fresh screen fires.
+  const hits = await ADAPTERS.analogs(out.spec as never);
+  assert.ok(hits.every((h) => h.subject === "UP1"));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/Analogs.tsx", "utf8");
+  for (const s of ["defaultName={analogsScreenName(cfg, pairB)}", "getSpec={() => analogsScreenSpec(cfg, pairB, readings)}"]) assert.ok(src.includes(s), s);
+  assert.doesNotMatch(src, /bandsFrom\(/, "moved out of the page");
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ ticker, pairB, freq, conditions \} = await analogsAsked\(spec\);/, "the page's run reads its subject and conditions the same way");
+  assert.ok(fs.readFileSync("client/src/components/harsi/HarsiDecilesView.tsx", "utf8").includes("const alertCfg = harsiCellAlertCfg("), "the HARSI grid's cell alert is the module's");
+});
+
 test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {
   const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-ranking"] as typeof run;
   const [V, VD] = await Promise.all([import("@/lib/rankingValidateRun"), import("@/lib/rankingValidateDefaults")]);

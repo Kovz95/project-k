@@ -143,7 +143,7 @@ With `viz:write`:
 | `delete_alerts` | `alert-actions.getAlert`, `bulkDeleteAlerts` | deletes alerts by id (50 a call) and names what it deleted |
 | `save_nightly_scan` | `/api/alerts` (POST), `alert-scan-actions.scanTickers` | the Scanner's nightly scan alert over a list of names or pairs |
 | `save_research_screen` | `POST /api/alerts/try` (the screen runs once first), `/api/alerts` (GET, POST) | one configuration of a Research page saved as its nightly screen, as the page's "Alert me" saves it (every page `research_screen` runs) |
-| `save_page_screen` | `POST /api/alerts/try` (`research-screen-<kind>` builds the spec, then the screen runs once), `/api/alerts` (GET, POST), `GET /api/fundamentals/periods` | a page's own nightly screen outside Research saved as its "Alert me" saves it (Ranking, Fundamental prints, Heatmap conviction, Re-rate and Residence, Ratings, Short Interest, Trend Template, Setups Screener) |
+| `save_page_screen` | `POST /api/alerts/try` (`research-screen-<kind>` builds the spec, then the screen runs once), `/api/alerts` (GET, POST), `GET /api/fundamentals/periods` | a page's own nightly screen outside Research saved as its "Alert me" saves it (Ranking, Fundamental prints, Heatmap conviction, Re-rate and Residence, Ratings, Short Interest, Trend Template, Setups Screener, Analogs, HARSI deciles) |
 | `set_nightly_scan` | `/api/alerts/:id/update` | a Nightly Screen off or on (the site's pause), or renamed |
 | `delete_nightly_scan` | `/api/alerts/:id/delete` | deletes a Nightly Screen with its history |
 | `edit_list` | `/api/prefs/reit-viz:book`, `/api/baskets`, `portfolio-actions.addStocksToPortfolio` / `removeStocksFromPortfolio` | adds or removes names in the Book or a saved list (or a portfolio not imported yet) |
@@ -1158,9 +1158,12 @@ With `viz:write`:
   (`universePin`), the others on the page's own scope. Ratings' and Short Interest's column filters are asked for by a
   column's key or label and set as the boxes set them (`withFilter`, stamped in today's display units); a filter the
   column can't read, or a column the page lacks, is refused with the page's list. Trend Template
-  (`trendTemplateScreenSpec`, its thresholds held to the page's inputs' bounds, `TREND_PARAM_BOUNDS`) reopens on the
-  names typed into its scope; the Setups Screener (`setupsScreenSpec`, its settings read by the table run's
-  `setupsAsked`, its column filters or its top 10) reopens pinned to the names asked.
+  (`trendTemplateScreenSpec`, its thresholds held to the page's inputs' bounds, `TREND_PARAM_BOUNDS`) is saved with
+  the page's keys, which the page doesn't apply (its screens have no preset kind); the Setups Screener (`setupsScreenSpec`, its settings read by the table run's
+  `setupsAsked`, its column filters or its top 10) reopens pinned to the names asked. Analogs reads one name or a
+  pair's ratio (`analogsAsked`, the run's own), takes today's readings on the page's bars (`readToday`) and fixes each
+  band there (`analogsScreenSpec`). HARSI deciles is the grid cell's alert (`harsiCellAlertCfg`,
+  `buildHarsiDecilesAlertSpec`), built in the tool: one cell, entered, on the axes and weekly value given.
 - **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,

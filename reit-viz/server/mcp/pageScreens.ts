@@ -13,7 +13,7 @@
 import { z } from "zod";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { choiceOf, settingOf } from "./settingDoc";
+import { ANALOG_CONDITION, choiceOf, settingOf } from "./settingDoc";
 import { FUNDAMENTAL_PRINTS_NAME, fundamentalPrintsScreen } from "@/lib/fundamentalPrintScreen";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import { LOOKBACKS as VRR_LOOKBACKS, VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES } from "@/lib/vrrDefaults";
@@ -21,6 +21,8 @@ import { MA_TYPES } from "@/lib/maEngine";
 import { TREND_PARAM_BOUNDS as TT_BOUNDS, TREND_TEMPLATE_DEFAULTS as TT } from "@/lib/trendTemplate";
 import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } from "@/lib/setupsScreenDefaults";
 import { algoKeys, defaultFeatures as SS_FEATURES, featurePresets } from "@/lib/similarSetupsAlgorithms";
+import { buildHarsiDecilesAlertSpec, harsiCellAlertCfg, harsiDecilesAlertLabel, normalizeHarsiDecilesAlert } from "@/lib/harsiDecilesAlert";
+import { normalizeDecilesCfg } from "@/lib/harsiDecilesCfg";
 
 type Row = Record<string, any>;
 type TryRun = ReturnType<typeof tryKit>["tryRun"];
@@ -203,7 +205,7 @@ export const PAGE_SCREENS: PageScreen[] = [
       "Graded on price, as alerts are. The thresholds are the page's inputs, held to their bounds. The names are tickers or a saved list on the workbook; none = the whole workbook.",
     ].join(" "),
     names: "optional", presetKey: null,
-    reopens: "its Inbox cards open the Trend Template on these names typed into its scope (every workbook name when none were), with this frame, these thresholds and this quick view",
+    reopens: "its Inbox cards open the Trend Template as it stands: the page's own screens carry its state (these names typed into its scope, the frame, thresholds and quick view) but no preset kind, so nothing is applied",
     settings: {
       frame: z.enum(["daily", "weekly", "monthly"]).default("daily").describe("the bars graded (monthly is the page's experimental frame)"),
       quick: z.enum(["any", "all", "near", "six"]).default("any").describe("the page's quick view: any or all report all 8 passed; near or six at least 7 of 8"),
@@ -242,6 +244,57 @@ export const PAGE_SCREENS: PageScreen[] = [
       features: s.features, algo: s.algorithm, n: s.neighbors, exclusion: s.exclude_last, dtwWindow: s.dtw_window, kernelH: s.kernel_h, regimeK: s.regime_k,
       bars: s.bars, horizon: s.horizon, consensus: s.consensus, presets: s.presets, filters: s.filters,
     }))(s, x),
+  }),
+  // ── Analogs (/analogs). ──
+  screen({
+    screen: "analogs", kind: "analogs", page: "Analogs", at: "/analogs",
+    does: "a name (or a pair's ratio) back inside today's bands on every condition together",
+    about: [
+      "The page's \"Alert me\": today's reading on each condition sets its band (near today's, a percentile, a range…), fixed from then on,",
+      "and every night the name is a hit when its readings are back inside all the bands together, on the same bars. A try answers whether it is inside them now.",
+      "Conditions as run_page analogs takes them (default: RSI(14) and the % distance from the 200-bar moving average, each near today's). Workbook metrics don't apply to a pair.",
+    ].join(" "),
+    names: { none: "it reads one name (ticker), or a pair's ratio (ticker ÷ pair_with)" }, presetKey: "reit-viz:analogs:presets",
+    reopens: "its Inbox cards open Analogs on this name, these bars and these conditions",
+    settings: {
+      ticker: z.string().min(1).max(40), pair_with: z.string().max(40).optional().describe("the page's pair: ticker ÷ this"),
+      frequency: z.enum(["daily", "weekly", "monthly"]).default("daily"), conditions: z.array(ANALOG_CONDITION).min(1).max(8).optional(),
+    },
+    build: async (s, x) => {
+      for (const t of [s.ticker, s.pair_with]) if (t && !x.k.okTicker(t)) throw new Error(`not a ticker: ${t}`);
+      return onPage("analogs", () => ({ ticker: x.k.upper(s.ticker), pairB: s.pair_with ? x.k.upper(s.pair_with) : undefined, freq: s.frequency, conditions: s.conditions }))(s, x);
+    },
+  }),
+  // ── HARSI Optimizer › MTF Deciles (/harsi-optimizer): its grid cell's "Alert me". ──
+  screen({
+    screen: "harsi_deciles", kind: "harsi-deciles", page: "HARSI Optimizer › MTF Deciles", at: "/harsi-optimizer",
+    does: "a name entering one cell of the HARSI decile grid (weekly × daily, or monthly)",
+    about: [
+      "The grid cell's \"Alert me\": every night each name's HARSI RSI on the two timeframes is placed in a decile of each (own = its own history, fixed = RSI 0–10 … 90–100),",
+      "and a name whose cell becomes this one (it wasn't the bar before) is a hit. A try answers the names entering it on the newest bar.",
+      "row and col are the deciles 1–10 (own D1–D10, fixed 1 = RSI 0–10 … 10 = 90–100) on axes wd (weekly rows × daily columns), md (monthly × daily) or mw (monthly × weekly).",
+      "weekly_mode live reads the week in progress (wd only); metric runs the HARSI on a workbook metric. The names are tickers or a saved list.",
+    ].join(" "),
+    names: "required", presetKey: null,
+    reopens: "its Inbox cards open the HARSI Optimizer as it stands: the page's own screens carry the study's settings but no preset kind, so nothing is applied",
+    settings: {
+      mode: z.enum(["own", "fixed"]).default("own").describe("deciles of the name's own history, or fixed RSI levels"),
+      row: z.number().int().min(1).max(10).describe("the row's decile (weekly on wd, monthly on md and mw)"),
+      col: z.number().int().min(1).max(10).describe("the column's decile (daily on wd and md, weekly on mw)"),
+      axes: z.enum(["wd", "md", "mw"]).default("wd"), weekly_mode: z.enum(["completed", "live"]).default("completed"),
+      metric: z.string().min(1).max(80).optional().describe("a workbook metric the HARSI reads instead of price"),
+    },
+    async build(s, { names }) {
+      const alertCfg = harsiCellAlertCfg(names, { mode: s.mode, w: s.row - 1, d: s.col - 1 }, s.weekly_mode, s.axes, s.metric ?? "");
+      const n = normalizeHarsiDecilesAlert(alertCfg), b = buildHarsiDecilesAlertSpec(alertCfg);
+      if ("error" in b) throw new Error(`the page wouldn't save this screen: ${b.error}`);
+      return {
+        spec: b.spec as unknown as Row, summary: b.summary, name: "error" in n ? "HARSI deciles alert" : harsiDecilesAlertLabel(n),
+        config: normalizeDecilesCfg({ weeklyMode: s.weekly_mode, axes: s.axes, ...(s.metric ? { signalMetric: s.metric } : {}) }) as unknown as Row,
+        asked: { mode: s.mode, cell: b.spec.cells.map((c) => `${c.w + 1} × ${c.d + 1}`)[0], axes: s.axes, weekly_mode: b.spec.weeklyMode, ...(b.spec.metric ? { metric: b.spec.metric } : {}) },
+        names: b.spec.tickers.length,
+      };
+    },
   }),
 ];
 
