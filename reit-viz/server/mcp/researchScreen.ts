@@ -378,7 +378,7 @@ export const SCREENS: ScreenPage[] = [
       });
     },
     asked: (s) => ({ rsi_period: s.rsi_period, oversold: s.oversold, overbought: s.overbought, signal: s.signal, ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
+    notOffered: "hourly bars, H and D/H (no nightly screen runs them, so the page's Alert me refuses them: research_optimize takes them), a weighted or rebalanced basket, weekly or monthly bars on pairs and another price series (the open, a high) as the input: the page itself runs those",
   },
   {
     key: "oscillators", kind: "oscillators-signal",

@@ -261,7 +261,7 @@
     {"research": "rsi"},
     {"nightly": "rsi-regime-signal"},
     {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
-    {"what": "Hourly bars, and the daily RSI carried onto hourly bars (D/H)", "is": "todo", "step": "B5"}
+    {"what": "Hourly bars, H and the daily RSI carried onto them (D/H), a single name's on the price, on Optimize, on every hourly bar the store holds as the page's hourly run reads them (it applies no date range); not on the Screen or the saved screen (no nightly screen runs them), nor on Evaluate (the page's Evaluate reads daily bars there)", "is": "tool", "tools": ["research_optimize"]}
   ] },
   { "group": "Research", "page": "Oscillators", "at": ["/oscillators"], "does": [
     {"research": "oscillators"},

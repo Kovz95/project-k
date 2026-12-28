@@ -24,17 +24,25 @@ export const metricAsked = (s: Row): Row => (metricOf(s) ? { metric: metricOf(s)
  *  weeks or months, carried onto the days. A page's entry lists them once its runs take them. */
 export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"] as const;
 
-/** Hourly bars, the pages' Frequency value "hourly" (lib/hourlyBars isHourlyFrequency). Oscillators, ROC, Slow
- *  Stochastic and HARSI offer them for single names on the price, 60 at most, and never as a nightly screen (each
- *  page's Alert me refuses an hourly run). The page loads a name's 60-minute bars from the price store, adjusted by
- *  each session's dividend factor and labelled by their New York time, skips a name with under 700 of them, and
- *  counts a horizon at 7 bars a session (HOURLY_BARS_PER_DAY). */
+/** Hourly bars, the pages' Frequency value "hourly" (lib/hourlyBars isHourlyFrequency). RSI Regime, Oscillators,
+ *  ROC, Slow Stochastic and HARSI offer them for single names on the price, 60 at most, and never as a nightly screen
+ *  (each page's Alert me refuses an hourly run). The page loads a name's 60-minute bars from the price store,
+ *  adjusted by each session's dividend factor, skips a name with under 700 of them, and counts a horizon at 7 bars a
+ *  session (HOURLY_BARS_PER_DAY). Four label a bar by its New York time (lib/hourlyBars); RSI Regime by its session
+ *  day (lib/hourlyRsiData), and reads every hourly bar the store holds, whatever the date range says. */
 export const HOURLY = "hourly";
+/** RSI Regime's D/H: the daily RSI carried onto hourly bars (lib/rsiRegimeEngine). */
+export const DAILY_ON_HOURLY = "daily_on_hourly";
+export const HOURLY_FREQUENCIES = [HOURLY, DAILY_ON_HOURLY] as const;
+/** Hourly bars asked for, plain or D/H. */
+export const isHourlyAsk = (frequency: string | null | undefined): boolean => frequency === HOURLY || frequency === DAILY_ON_HOURLY;
 export const HOURLY_NOTE = "60-minute bars from the price store, adjusted by each session's dividend factor and labelled YYYY-MM-DD HH:MM in New York time; a horizon counts 7 bars a session (1W is 35 bars), and a name with under 700 bars is skipped";
 export const HOURLY_SKIPPED = "no name asked for has 700 hourly bars (about 100 sessions) in the period";
+/** The same where the page reads every hourly bar the store holds. */
+export const HOURLY_SKIPPED_ALL = "no name asked for has 700 hourly bars (about 100 sessions)";
 /** What hourly bars don't go with, by the pages' rule: a pair, the names as one basket, a metric. */
 export const hourlyRefusal = (frequency: string, kind: "names" | "pairs" | "basket", s: Row): string | undefined => {
-  if (frequency !== HOURLY) return undefined;
+  if (!isHourlyAsk(frequency)) return undefined;
   if (kind !== "names") return `hourly bars are a single name's: the page offers them for names alone (asked for ${kind === "pairs" ? "pairs" : "the names as one basket"}, which run on daily bars)`;
   if (metricOf(s)) return `hourly bars are the price's: a metric has no hourly series, and the page offers hourly bars on the price alone (asked for "${metricOf(s)}")`;
   return undefined;

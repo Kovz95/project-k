@@ -9822,7 +9822,7 @@ test("research tools, Z-Score and Momentum widened: the projected bars on every 
         [{ page, pairs: ["AAA/BBB"], frequency: "weekly" }, new RegExp(`${page}: pairs run on daily bars: the page offers no other frequency for them \\(asked for weekly\\)`)],
         [{ page, pairs: ["AAA/BBB"], frequency: "weekly_on_daily" }, new RegExp(`${page}: pairs run on daily bars`)],
       ];
-      for (const [args, why] of [...pairBars, [{ page, tickers: ["AAA"], frequency: "hourly" }, new RegExp(`^${page} takes no hourly bars here: hourly bars run on oscillators, roc, slowstoch, harsi$`)]] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args));
+      for (const [args, why] of [...pairBars, [{ page, tickers: ["AAA"], frequency: "hourly" }, new RegExp(`^${page} takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi$`)]] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args));
       assert.equal(site.tryPosts.length, tries, `${page}: refused before anything runs`);
 
       // ── research_screen: the projected bars; the page's Screen takes names alone.
@@ -9942,7 +9942,7 @@ test("research tools, Combo widened: the projected bars on every run, pairs and 
       [{ page, pairs: ["AAA/BBB"], frequency: "weekly_on_daily", settings: { trigger } }, /combo: pairs run on daily bars/],
     ];
     for (const [args, why] of pairBars) assert.match((await run("research_optimize", { ...args, settings: {} })).error ?? "", why, JSON.stringify(args));
-    assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", /^combo takes no hourly bars here: hourly bars run on oscillators, roc, slowstoch, harsi$/);
+    assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", /^combo takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi$/);
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
     // ── research_screen: the projected bars; the page's Screen takes names alone.
@@ -10165,8 +10165,75 @@ test("research tools, hourly bars on Oscillators, ROC, Slow Stochastic and HARSI
   assert.match((await run("research_optimize", { page: "roc", tickers: ["AAA"], frequency: "hourly", settings: { basis: "relative" } })).error ?? "",
     /roc: hourly runs read each name's own returns: the peers' median is daily, and the page runs hourly bars absolute whatever its basis says/);
   // A page whose run takes no hourly bars says which do.
-  for (const page of ["rsi", "tva", "z", "momentum"]) assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on oscillators, roc, slowstoch, harsi$`), page);
-  for (const page of ["rsi", "z", "tva"]) assert.match((await run("research_evaluate", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on slowstoch, oscillators, roc, harsi$`), page);
+  for (const page of ["tva", "z", "momentum"]) assert.match((await run("research_optimize", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on rsi, oscillators, roc, slowstoch, harsi$`), page);
+  for (const page of ["z", "tva"]) assert.match((await run("research_evaluate", { page, tickers: ["AAA"], frequency: "hourly" })).error ?? "", new RegExp(`^${page} takes no hourly bars here: hourly bars run on slowstoch, oscillators, roc, harsi$`), page);
+  await c.close();
+});
+
+test("research tools, hourly bars on RSI Regime: H and D/H on Optimize, on every hourly bar the store holds; its Evaluate reads daily bars there, so takes neither", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const last = () => site.tryPosts.at(-1) as { screenId: string; spec: Record<string, any> };
+  const ALL = "none: the page's hourly run reads every hourly bar the store holds (up to five years), whatever its date range says";
+  // lib/hourlyRsiData labels a bar by its session day.
+  const optRow = { ticker: "AAA", swept: 48, bestScore: 50, bestCategory: "Oversold", bars: 2100, from: "2026-03-02", to: "2026-12-24", now: { config: "x", signal: "None", rsi: 50 }, configs: [] };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  try {
+    // research_pages: H and D/H on Optimize, with no period; neither on the Screen nor on Evaluate.
+    const info = (await run("research_pages", { page: "rsi" })).data;
+    assert.deepEqual([info.optimize.every_run.frequencies, info.optimize.every_run.period_on_hourly_bars, info.evaluate.every_run.frequencies.some((f: string) => /hourly/.test(f)), info.screen.every_run.frequencies.some((f: string) => /hourly/.test(f))],
+      [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly", "daily_on_hourly"], ALL, false, false]);
+    assert.match(info.optimize.not_offered, /^a weighted or rebalanced basket, /);
+    assert.match(info.screen.not_offered, /^hourly bars, H and D\/H \(no nightly screen runs them, so the page's Alert me refuses them: research_optimize takes them\), /);
+    assert.match(info.evaluate.not_offered, /^hourly bars, H and D\/H \(on them the page's Evaluate reads the daily RSI on daily bars: research_optimize takes them\), /);
+    // ── research_optimize: the page's frequency as it is, its resample daily as the page's, and no period.
+    site.tryData["research-rsi-regime"] = { asked: 2, rows: [optRow, { ticker: "GLOB", none: true }] };
+    for (const [frequency, note] of [
+      ["hourly", /^60-minute bars from the price store, adjusted by each session's dividend factor and labelled by their session day \(a day's 7 bars share it\); a horizon counts 7 bars a session \(1W is 35 bars\), and a name with under 700 bars is skipped$/],
+      ["daily_on_hourly", /^the daily RSI, on the name's whole daily history, read on each hourly bar from the session's last bar on \(a day's earlier bars carry the day before's\); 60-minute bars from the price store/],
+    ] as [string, RegExp][]) {
+      const o = (await run("research_optimize", { page: "rsi", tickers: ["AAA", "GLOB"], frequency })).data;
+      assert.deepEqual([last().screenId, last().spec.settings.frequency, last().spec.settings.resampleMode, o.asked.frequency, o.asked.period, o.too_little_history, o.rows[0].from],
+        ["research-rsi-regime", frequency, "daily", frequency, ALL, ["GLOB"], "2026-03-02"], frequency);
+      assert.match(o.hourly, note, frequency);
+    }
+    site.tryData["research-rsi-regime"] = { asked: 1, rows: [{ ticker: "GLOB", none: true }] };
+    assert.equal((await run("research_optimize", { page: "rsi", tickers: ["GLOB"], frequency: "hourly" })).data.note_on_names, "no name asked for has 700 hourly bars (about 100 sessions)");
+    const daily = (await run("research_optimize", { page: "rsi", tickers: ["GLOB"], fresh: true })).data;
+    assert.deepEqual(["hourly" in daily, daily.asked.period, last().spec.settings.frequency], [false, RSI_REGIME_DEFAULTS.datePreset, "daily"], "daily bars by default, on the page's date range");
+    // ── Refused before anything runs.
+    const tries = site.tryPosts.length;
+    for (const [tool, args, why] of [
+      ["research_optimize", { page: "rsi", tickers: ["AAA"], frequency: "hourly", period: "5y" }, /^rsi takes no period on hourly bars: the page's hourly run reads every hourly bar the store holds \(up to five years\), whatever its date range says$/],
+      ["research_optimize", { page: "rsi", tickers: ["AAA"], frequency: "daily_on_hourly", period: "1y" }, /^rsi takes no period on hourly bars: /],
+      ["research_optimize", { page: "rsi", pairs: ["AAA/BBB"], frequency: "daily_on_hourly" }, /^rsi: hourly bars are a single name's: the page offers them for names alone \(asked for pairs, which run on daily bars\)$/],
+      ["research_optimize", { page: "rsi", tickers: ["AAA", "BBB"], as_basket: true, frequency: "hourly" }, /^rsi: hourly bars are a single name's: .*asked for the names as one basket/],
+      ["research_optimize", { page: "rsi", tickers: ["AAA"], frequency: "daily_on_hourly", settings: { metric: "Dividend Yield" } }, /^rsi: hourly bars are the price's: a metric has no hourly series/],
+      ["research_evaluate", { page: "rsi", tickers: ["AAA"], frequency: "hourly" }, /^rsi's Evaluate takes no hourly bars: on its hourly frequencies the page's Evaluate reads the daily RSI on daily bars \(it has no hourly run\): research_optimize runs H and D\/H$/],
+      ["research_evaluate", { page: "rsi", tickers: ["AAA"], frequency: "daily_on_hourly" }, /^rsi's Evaluate takes no daily_on_hourly: on its hourly frequencies /],
+      ["research_optimize", { page: "oscillators", tickers: ["AAA"], frequency: "daily_on_hourly" }, /^oscillators has no daily_on_hourly frequency: the daily RSI carried onto hourly bars is rsi's$/],
+      ["research_evaluate", { page: "slowstoch", tickers: ["AAA"], frequency: "daily_on_hourly" }, /^slowstoch has no daily_on_hourly frequency: the daily RSI carried onto hourly bars is RSI Regime's, on research_optimize$/],
+      ["research_screen", { page: "rsi", tickers: ["AAA"], frequency: "daily_on_hourly" }, /frequency/],
+      ["save_research_screen", { page: "rsi", tickers: ["AAA"], frequency: "hourly", name: "x" }, /frequency/],
+    ] as [string, Record<string, unknown>, RegExp][]) assert.match((await run(tool, args)).error ?? "", why, `${tool} ${JSON.stringify(args)}`);
+    assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+    // The page's own hourly run, as the tool says it is (lib/rsiRegimeEngine runRsiRegimeItem, lib/hourlyRsiData).
+    const engine = fs.readFileSync("client/src/lib/rsiRegimeEngine.ts", "utf8"), load = fs.readFileSync("client/src/lib/hourlyRsiData.ts", "utf8");
+    for (const line of ['if (frequency === "hourly" || frequency === "daily_on_hourly") {', "const h = await loadHourlyAdjusted(ticker.ticker);", "if (!h || h.closes.length < 700) return null;",
+      "const expanded = proj ? ({ prices: h.dailyCloses, weekIndex: h.dayIndex } as any) : null;", "barsPerDay: HOURLY_BARS_PER_DAY,"]) assert.ok(engine.includes(line), line);
+    for (const line of ["export async function loadHourlyAdjusted(ticker: string): Promise<HourlyAdjusted | null> {", "times.push(b.time); dates.push(d); closes.push(b.close * f);"]) assert.ok(load.includes(line), line);
+    // Its Evaluate has no hourly run (lib/rsiRegimeEvaluate): the frequency is read for weeks, months and W/D, M/D alone.
+    const evaluate = fs.readFileSync("client/src/lib/rsiRegimeEvaluate.ts", "utf8");
+    assert.ok(evaluate.includes('const evalFreq = runMode === "pair" ? "daily" : (frequency as string);') && !/hourly/i.test(evaluate), "the page's Evaluate reads no hourly bars");
+  } finally {
+    delete site.tryData["research-rsi-regime"];
+  }
   await c.close();
 });
 
@@ -10754,7 +10821,7 @@ test("research tools, RSI Regime widened: a metric as the input, projected bars,
       [{ page: "rsi", pairs: ["AAA/BBB"], frequency: "weekly" }, /rsi: pairs run on daily bars: the page offers no other frequency for them \(asked for weekly\)/],
       [{ page: "rsi", pairs: ["AAA/BBB"], settings: { metric: "Dividend Yield" } }, /rsi: pairs run on the price: no metric with them \(the page ignores one there\)/],
       [{ page: "rsi", tickers: ["AAA", "BBB"], as_basket: true, settings: { metric: "Dividend Yield" } }, /rsi: a basket runs on the price: no metric with it/],
-      [{ page: "rsi", tickers: ["AAA"], frequency: "hourly" }, /^rsi takes no hourly bars here: hourly bars run on oscillators, roc, slowstoch, harsi$/], [{ page: "rsi", tickers: ["AAA"], settings: { metric: "" } }, /metric/],
+      [{ page: "rsi", pairs: ["AAA/BBB"], frequency: "hourly" }, /rsi: hourly bars are a single name's/], [{ page: "rsi", tickers: ["AAA"], settings: { metric: "" } }, /metric/],
     ] as [Record<string, unknown>, RegExp][]) assert.match((await run("research_optimize", args)).error ?? "", why, JSON.stringify(args));
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
 
@@ -10826,13 +10893,14 @@ test("research tools, RSI Regime widened: a metric as the input, projected bars,
 
   // research_pages: the setting, the bars and what else each run takes.
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "rsi" } })) as { content: { text: string }[] }).content[0].text);
-  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["signals", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], "close"]);
+  assert.deepEqual([Object.keys(pg.optimize.settings), pg.optimize.settings.metric.default, pg.optimize.every_run.frequencies, pg.screen.settings.metric.default], [["signals", "metric"], "close", ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly", "daily_on_hourly"], "close"]);
   for (const verb of ["optimize", "screen", "evaluate"]) {
     assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], verb);
     assert.match(pg[verb].also_takes.pairs, /; daily bars only, on the price \(no metric\)$/);
     assert.match(pg[verb].also_takes.as_basket, /; any of the page's bars, on the price \(no metric\)$/);
     assert.ok(!/metric as the input|a combined basket|(^|, )pairs,|W\/D/.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
-    assert.match(pg[verb].not_offered, /^hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs/);
+    // Hourly bars, H and D/H: Optimize runs them; the Screen and Evaluate say why they don't.
+    assert.match(pg[verb].not_offered, verb === "optimize" ? /^a weighted or rebalanced basket, weekly or monthly bars on pairs/ : /^hourly bars, H and D\/H \(.*\), a weighted or rebalanced basket, weekly or monthly bars on pairs/);
   }
   await c.close();
 });

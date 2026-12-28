@@ -393,6 +393,13 @@ With `viz:write`:
       median is daily). The Screen and the saved screen take none: no nightly screen runs hourly bars, and each
       page's Alert me refuses an hourly run. A page whose tools take none says which do. Z-Score and Momentum have
       no hourly bars (the coverage list had said they did); RSI Regime (H and D/H) and MA Slope have them, still to do.
+    - **RSI Regime's hourly bars, H and D/H** (2026-12-28): research_optimize takes `frequency: hourly` (the RSI on
+      hourly bars) and `daily_on_hourly` (the daily RSI, on the whole daily history, read on each hourly bar from the
+      session's last bar on), which the page's own run (`runRsiRegimeItem`) reads as it does. Its hourly load
+      (`lib/hourlyRsiData`) labels a bar by its session day and takes no date range: the answer says both (`hourly`,
+      and `period` "none: …"), and a period asked with them is refused. Its Evaluate has no hourly run (on H or D/H the
+      page's Evaluate reads the daily RSI on daily bars), so research_evaluate refuses them, saying so; the Screen takes
+      neither. The same single names on the price as the other four.
     - **Finished weeks and months on the projected bars** (the page changed, 2026-12-28). The page's own week
       resampler kept the week (month) still forming, so a cross made mid-week sat on the newest bar, moved a bar
       forward each day and could vanish, and a nightly screen saved on those bars posted it again each night (its

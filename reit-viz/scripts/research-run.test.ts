@@ -5720,7 +5720,8 @@ test("RSI Regime on a metric, on projected bars, on pairs and on the names as on
   const page = fs.readFileSync("client/src/pages/RSIRegimeOptimizer.tsx", "utf8");
   assert.ok(page.includes(': runMode === "basket" ? ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]'));
   assert.ok(page.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"]') && page.includes(': runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined") ? "Pairs and combined baskets run on price"'));
-  assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
+  // Optimize also lists the page's hourly pilot, H and D/H (single names on the price); the Screen doesn't.
+  assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly", "daily_on_hourly"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
 });
 
 // ── ROC widened (the plan's B5): a metric as the input, the projected bars, pairs and the names as one basket ──
@@ -7538,4 +7539,43 @@ test("hourly bars on Oscillators, ROC, Slow Stochastic and HARSI: the worker's O
     const daily = (await (RESEARCH[e.kind] as (x: any) => Promise<any>)({ list: list.slice(0, 1), datePreset: "10y", settings: { ...settings, hourlyRun: false } })).rows[0];
     assert.ok(daily.bars > 2500 && /^\d{4}-\d{2}-\d{2}$/.test(daily.from), `${key} evaluate: without it, the daily bars (${daily.bars})`);
   }
+});
+
+import { runRsiRegimeItem as RSI_PAGE_ITEM } from "@/lib/rsiRegimeEngine";
+import { runRsiRegimeSweep as RSI_PAGE_SWEEP } from "@/lib/rsiRegimeSweep";
+import { loadHourlyAdjusted as RSI_HOURLY_LOAD } from "@/lib/hourlyRsiData";
+
+test("hourly bars on RSI Regime, H and D/H: the worker's Optimize runs the page's own item on every hourly bar the store holds, each labelled by its session day", async () => {
+  const plain = (x: unknown) => JSON.parse(JSON.stringify(x));
+  const o = OPT.find((x) => x.key === "rsi")!;
+  const list = [{ ticker: "AAA", name: "AAA" }, { ticker: "NEW", name: "NEW" }, { ticker: "GONE", name: "GONE" }];
+  const days = intraday.AAA.days;
+  const topScores = (xs: number[]) => xs.filter((v) => Number.isFinite(v)).sort((a, b) => b - a).slice(0, 10).map((v) => +v.toFixed(9));
+  const run = async (frequency: string, datePreset: string) => {
+    const spec = plain(o.spec({ frequency, period: datePreset, target_return_pct: 5 } as never, o.settings.parse({}) as never, { kind: "names" }));
+    assert.deepEqual([spec.settings.frequency, spec.settings.resampleMode], [frequency, "daily"], `${frequency}: the page's frequency, its resample daily as the page's`);
+    const rows = (await (RESEARCH["research-rsi-regime"] as (x: any) => Promise<any>)({ ...spec, list, datePreset, top: 50 })).rows as any[];
+    assert.deepEqual(rows.map((r) => [r.ticker, !!r.none]), [["AAA", false], ["NEW", true], ["GONE", true]], `${frequency}: under 700 hourly bars, or none, is skipped`);
+    return { spec, row: rows[0] };
+  };
+  for (const frequency of ["hourly", "daily_on_hourly"]) {
+    const { spec, row } = await run(frequency, "10y");
+    // Every hourly bar, labelled by its session day (a day's 7 bars share it).
+    assert.deepEqual([row.bars, row.from, row.to], [2100, days[0], days.at(-1)], `${frequency}: the hourly bars by their session days`);
+    const page = (await RSI_PAGE_ITEM({ ticker: "AAA", name: "AAA" }, { ...spec.settings, dateRange: createDateRangeFromPreset("10y"), inputSelection: PRICE_INPUT } as any, null, { dates: axis, combinedBasket: null, sweep: async (p) => RSI_PAGE_SWEEP(p) }))!.slot;
+    assert.deepEqual([row.bestScore, row.bestCategory, row.now.signal, topScores(row.configs.map((x: any) => x.score))],
+      [page.bestScore, page.bestCategory, page.currentSignal, topScores(page.configs.map((x: any) => x.bestScore))], `${frequency}: the page's own item`);
+    // The page's hourly run applies no date range: a year asks for the same bars and gives the same row.
+    const { row: year } = await run(frequency, "1y");
+    assert.deepEqual([year.bars, year.from, year.bestScore, year.now], [row.bars, row.from, row.bestScore, row.now], `${frequency}: the period isn't applied`);
+  }
+  const [{ spec: hSpec, row: h }, dh] = [await run("hourly", "10y"), (await run("daily_on_hourly", "10y")).row];
+  assert.notDeepEqual(topScores(h.configs.map((x: any) => x.score)), topScores(dh.configs.map((x: any) => x.score)), "D/H reads the daily RSI, H the hourly one");
+  // The page's sweep counts a horizon at 7 bars a session on hourly bars.
+  const a = (await RSI_HOURLY_LOAD("AAA"))!;
+  const { returnMode, bandMin, bandMax, targetReturn, runSignalMode } = hSpec.settings;
+  const payload = { prices: a.closes, computePrices: a.closes, weeklyExpanded: null, weekly: null, freqForCalc: "hourly", freqForResample: "daily", signalMode: runSignalMode, returnMode, bandMin, bandMax, targetReturn } as any;
+  const [inHours, inDays] = [(await RSI_PAGE_SWEEP({ ...payload, barsPerDay: HOURLY_BARS_PER_DAY }))!, (await RSI_PAGE_SWEEP(payload))!];
+  assert.deepEqual(topScores(inHours.configs.map((x: any) => x.bestScore)), topScores(h.configs.map((x: any) => x.score)), "the worker's H is the page's sweep at 7 bars a session");
+  assert.notDeepEqual(topScores(inHours.configs.map((x: any) => x.bestScore)), topScores(inDays.configs.map((x: any) => x.bestScore)), "the horizons are counted in hours");
 });

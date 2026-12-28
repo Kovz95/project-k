@@ -529,8 +529,9 @@ of "twelve pages with projected bars" counted pages whose code names them but wh
   (its nightly kind takes `metric`), Dual MA, Momentum and Combo (done); Z-Score already takes its own metric.
 - **Hourly bars**: RSI Regime (and D/H, its daily RSI on hourly bars), Oscillators, ROC, Slow Stochastic, HARSI and
   MA Slope, for single names on the price; Oscillators, ROC, Slow Stochastic and HARSI are done on Optimize and
-  Evaluate (2026-12-28; no Screen: no nightly screen runs hourly bars). Z-Score and Momentum offer none (the
-  coverage list's todo for them was wrong, and is gone).
+  Evaluate (2026-12-28; no Screen: no nightly screen runs hourly bars), and RSI Regime's H and D/H on Optimize
+  (its Evaluate reads daily bars on them, its hourly run every hourly bar, whatever the date range: both said).
+  Z-Score and Momentum offer none (the coverage list's todo for them was wrong, and is gone).
 - **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC, Oscillators,
   Slow Stochastic, HARSI, Z-Score, Momentum, Combo, TVA and Dual MA are done (Oscillators' Evaluate has no combined
   basket on the page, so none there; Dual MA's has no pair; the Z-Score, Momentum, Combo and Dual MA Screens take
@@ -540,8 +541,10 @@ Next: Range (its pair and basket loads move out of the page first), then a metri
 Momentum and Combo took a metric on their four tools (2026-12-28): the page's Input Series, read by the momentum
 and by every Combo leg, what followed read on the price; no page code changed.
 Oscillators, ROC, Slow Stochastic and HARSI took hourly bars on Optimize and Evaluate (2026-12-28), through each
-page's own hourly load and its 7 bars a session; no page code changed. Next: RSI Regime's and MA Slope's hourly
-bars, ROC's Grid Search, MA Slope's shootout, the other price series of Dual MA and TVA, Range, and PCA's run.
+page's own hourly load and its 7 bars a session; no page code changed.
+RSI Regime took H and D/H on Optimize (2026-12-28), through the page's own run; its Evaluate and Screen take neither,
+and say why. Next: MA Slope's hourly bars, ROC's Grid Search, MA Slope's shootout, the other price series of Dual MA
+and TVA, Range, and PCA's run.
 Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
 that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
 the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
@@ -1010,7 +1013,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 295: 267 covered, 0 partly, 7 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 295: 268 covered, 0 partly, 6 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1252,7 +1255,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`rsi-regime-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
-|  | Hourly bars, and the daily RSI carried onto hourly bars (D/H) | ☐ B5 |
+|  | Hourly bars, H and the daily RSI carried onto them (D/H), a single name's on the price, on Optimize, on every hourly bar the store holds as the page's hourly run reads them (it applies no date range); not on the Screen or the saved screen (no nightly screen runs them), nor on Evaluate (the page's Evaluate reads daily bars there) | ✅ `research_optimize` |
 | **Oscillators** `/oscillators` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |

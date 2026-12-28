@@ -31,7 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyRefusal, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -48,7 +48,9 @@ const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
 /** The bars a call can ask for: the three every page reads, and the two projected ones and hourly bars, which a page
  *  lists when its run takes them. */
 const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
-const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED, HOURLY] as const;
+/** RSI Regime's hourly bars (lib/hourlyRsiData): labelled by their session day, not their hour. */
+const RSI_HOURLY_BARS = "60-minute bars from the price store, adjusted by each session's dividend factor and labelled by their session day (a day's 7 bars share it); a horizon counts 7 bars a session (1W is 35 bars), and a name with under 700 bars is skipped";
+const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED, HOURLY, DAILY_ON_HOURLY] as const;
 
 const RESEARCH_CAUTION = "the best of many configurations on one name's own past: a score on few signals is an anecdote";
 
@@ -91,6 +93,10 @@ interface OptimizePage {
   allSkipped?(s: Row): string | undefined;
   /** A setting the page offers on hourly bars but doesn't read there: a reason, or nothing. */
   refuseHourly?(s: Row): string | undefined;
+  /** What hourly bars are on this page, by frequency, where it isn't HOURLY_NOTE. */
+  hourlyNote?: Partial<Record<string, string>>;
+  /** The page's hourly run applies no date range: why. A period is refused there, and the answer says none. */
+  hourlyNoPeriod?: string;
   /** What the page does that a run here doesn't, where it isn't the usual list. */
   notOffered?: string;
   /** What a run says of itself as a whole (a scan's pairs), added beside the rows. */
@@ -182,8 +188,16 @@ export const OPTIMIZE: OptimizePage[] = [
     settings: z.object({ signals: z.enum(RSI_SIGNAL_MODES).default(RSI_REGIME_DEFAULTS.signalMode as "zone"), ...METRIC_SHAPE }).strict(),
     doc: { signals: "zone (the RSI entering each of five zones) or transition (crossing the oversold or overbought level, in and out)", ...METRIC_DOC },
     classified: true,
-    // The page's Frequency buttons for a list of names: its three, and the RSI on weeks or months carried onto the days.
-    frequencies: WITH_PROJECTED,
+    // The page's Frequency buttons for a list of names: its three, the RSI on weeks or months carried onto the days,
+    // and its hourly pilot: H (the RSI on hourly bars) and D/H (the daily RSI carried onto them).
+    frequencies: [...WITH_PROJECTED, HOURLY, DAILY_ON_HOURLY],
+    // lib/rsiRegimeEngine runRsiRegimeItem: its hourly run loads lib/hourlyRsiData loadHourlyAdjusted, which labels a
+    // bar by its session day and takes no date range.
+    hourlyNote: {
+      [HOURLY]: RSI_HOURLY_BARS,
+      [DAILY_ON_HOURLY]: `the daily RSI, on the name's whole daily history, read on each hourly bar from the session's last bar on (a day's earlier bars carry the day before's); ${RSI_HOURLY_BARS}`,
+    },
+    hourlyNoPeriod: "the page's hourly run reads every hourly bar the store holds (up to five years), whatever its date range says",
     subjects: optimizerSubjects(),
     allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and a year of it (list_metrics has the names)` : "no name asked for has a year of prices"),
     // pages/RSIRegimeOptimizer.tsx handleRunOptimizer: the page's state, here its defaults (lib/rsiRegimeDefaults) with what was asked.
@@ -195,7 +209,7 @@ export const OPTIMIZE: OptimizePage[] = [
       }, ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) };
     },
     asked: (s) => ({ signals: s.signals, ...metricAsked(s) }),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target and a custom date range: the page itself has those",
+    notOffered: "a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input, a return band in place of a target and a custom date range: the page itself has those",
     row: (r, side) => ({
       now: { configuration: r.now?.config ?? null, rsi: four(r.now?.rsi), reading: r.now?.signal ?? null },
       // A side with no signal in the window says nothing: left out, the rest in the page's order.
@@ -996,6 +1010,7 @@ export function researchTools(k: Kit): void {
         every_run: {
           ...commonOf(p), frequencies: p.frequencies ?? FREQUENCIES,
           ...(p.defaults.datePreset ? { periods: RESEARCH_PERIODS } : { period: `none: ${p.noPeriod}` }),
+          ...(p.hourlyNoPeriod ? { period_on_hourly_bars: `none: ${p.hourlyNoPeriod}` } : {}),
           ...(p.defaults.targetReturn != null ? {} : { target_return_pct: `none: ${p.noTarget}` }),
         },
         ...subjectsOffered(p.subjects),
@@ -1036,17 +1051,19 @@ export function researchTools(k: Kit): void {
     // What the page doesn't have isn't taken and quietly dropped. Hourly bars are a page's own run: taken where its
     // entry lists them.
     if (a.frequency === HOURLY && !p.frequencies?.includes(HOURLY)) throw new Error(`${a.page} takes no hourly bars here: hourly bars run on ${OPTIMIZE.filter((x) => x.frequencies?.includes(HOURLY)).map((x) => x.key).join(", ")}`);
+    if (a.frequency === DAILY_ON_HOURLY && !p.frequencies?.includes(DAILY_ON_HOURLY)) throw new Error(`${a.page} has no daily_on_hourly frequency: the daily RSI carried onto hourly bars is ${OPTIMIZE.filter((x) => x.frequencies?.includes(DAILY_ON_HOURLY)).map((x) => x.key).join(", ")}'s`);
     // The projected bars are a page's own run: taken where its entry lists them.
     if (a.frequency && !(p.frequencies ?? FREQUENCIES).includes(a.frequency) && (PROJECTED as readonly string[]).includes(a.frequency)) throw new Error(`${a.page} doesn't take ${a.frequency} here: ${(p.frequencies ?? FREQUENCIES).join(", ")} (the projected bars run on ${OPTIMIZE.filter((x) => x.frequencies?.includes(a.frequency!)).map((x) => x.key).join(", ")})`);
     if (a.frequency && p.frequencies && !p.frequencies.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${p.frequencies.join(" and ")}`);
     if (a.period && !p.defaults.datePreset) throw new Error(`${a.page} takes no period: ${p.noPeriod}`);
+    if (a.period && isHourlyAsk(a.frequency) && p.hourlyNoPeriod) throw new Error(`${a.page} takes no period on hourly bars: ${p.hourlyNoPeriod}`);
     if (a.target_return_pct != null && p.defaults.targetReturn == null) throw new Error(`${a.page} takes no target return: ${p.noTarget}`);
     const D = commonOf(p);
     const c: Common = { frequency: a.frequency ?? D.frequency, ...(D.period ? { period: a.period ?? D.period } : {}), ...(D.target_return_pct != null ? { target_return_pct: a.target_return_pct ?? D.target_return_pct } : {}) };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 40, ctx);
     // Hourly bars: single names on the price (./researchInput), and what the page offers there but doesn't read.
-    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? (c.frequency === HOURLY ? p.refuseHourly?.(s) : undefined);
+    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? (isHourlyAsk(c.frequency) ? p.refuseHourly?.(s) : undefined);
     if (noHourly) throw new Error(`${a.page}: ${noHourly}`);
     const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
@@ -1058,13 +1075,15 @@ export function researchTools(k: Kit): void {
     // a pair by its label with its legs, a basket as one row.
     const metas: Meta[] = subjectMetas(subject) ?? names.map((t) => (p.classified ? (book.get(t) as Meta | undefined) ?? { ticker: t, name: t } : { ticker: t, name: book.get(t)?.name ?? t }));
     const t = await tryRun(p.kind, { ...p.spec(c, s, subject), list: metas, ...(c.period ? { datePreset: c.period } : {}), top: a.top }, a.fresh, ctx);
-    const asked = { page: p.key, ...subjectAsked(subject, names), ...c, ...subjectPeriod(p.subjects, subject), ...p.asked(s) };
+    // A page whose hourly run applies no date range reads none there, whatever the spec carries.
+    const hourlyAll = isHourlyAsk(c.frequency) && !!p.hourlyNoPeriod;
+    const asked = { page: p.key, ...subjectAsked(subject, names), ...c, ...subjectPeriod(p.subjects, subject), ...(hourlyAll ? { period: `none: ${p.hourlyNoPeriod}` } : {}), ...p.asked(s) };
     if (t.status === "running") return { asked, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_optimize again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
     const done = rows.filter((r) => !r.none);
     const side = (x: Row) => sideOut(x, a.horizons);
     return {
-      asked, ...subjectNote(subject), ...(c.frequency === HOURLY ? { hourly: HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
+      asked, ...subjectNote(subject), ...(isHourlyAsk(c.frequency) ? { hourly: p.hourlyNote?.[c.frequency] ?? HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => ({ ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, ...(r.swept != null ? { configurations_swept: r.swept } : {}), ...p.row(r, side, { horizons: a.horizons }) })),
       // A name the page skips: with the page's reason where it gives one, else too little history or no prices.
       ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),
@@ -1074,7 +1093,7 @@ export function researchTools(k: Kit): void {
       ...(p.summary && (t.data as { summary?: Row })?.summary ? p.summary((t.data as { summary: Row }).summary, s) : {}),
       ...(rows.length && !done.length && subject.kind === "pairs" ? { note_on_names: "no pair asked for has a year of days on which both legs have a price" }
         : rows.length && !done.length && subject.kind === "basket" ? { note_on_names: "the basket has under a year of bars" }
-        : rows.length && !done.length && c.frequency === HOURLY ? { note_on_names: HOURLY_SKIPPED }
+        : rows.length && !done.length && isHourlyAsk(c.frequency) ? { note_on_names: hourlyAll ? HOURLY_SKIPPED_ALL : HOURLY_SKIPPED }
         : rows.length && !done.length && p.allSkipped?.(s) ? { note_on_names: p.allSkipped(s) } : {}),
       caution: p.caution ?? RESEARCH_CAUTION,
     };

@@ -23,7 +23,7 @@ import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/moment
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
-import { HOURLY, HOURLY_NOTE, hourlyRefusal, metricOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
@@ -32,7 +32,7 @@ type Ctx = NonNullable<Parameters<Kit["tickersOf"]>[2]>;
 const FREQUENCIES = ["daily", "weekly", "monthly"] as const;
 /** The bars a call can ask for: the three every page reads, and the two projected ones a page's Screen entry lists when its runs take them. */
 const PROJECTED = ["weekly_on_daily", "monthly_on_daily"] as const;
-const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED, HOURLY] as const;
+const ASK_FREQUENCIES = [...FREQUENCIES, ...PROJECTED, HOURLY, DAILY_ON_HOURLY] as const;
 const PERIODS = MA_CROSS_PRESETS;
 /** Every date range a page offers: the optimizers' own, and the scanner pages' (a page's Screen entry says which). */
 const ALL_PERIODS = [...new Set<string>([...PERIODS, ...SCREENS.flatMap((x) => [...(x.periods ?? [])])])] as [string, ...string[]];
@@ -53,6 +53,8 @@ export interface EvaluatePage {
   settings(c: EvaluateAsk, s: Row): Row;
   /** The page's Evaluate runs hourly bars (./researchInput HOURLY), which its Screen doesn't: single names, on the price. */
   hourly?: true;
+  /** Why the page's Evaluate takes no hourly bars, where its Optimize does. */
+  noHourly?: string;
   /** Pairs, or the names as one basket, where the page's Evaluate takes them (./researchSubject): each with what it
    *  doesn't go with. The run gets a pair as its row (pairA, pairB) and a basket as `combinedBasket`. */
   subjects?: SubjectsTaken<EvaluateAsk>;
@@ -120,7 +122,9 @@ export const EVALUATE: EvaluatePage[] = [
     settings: (c, s) => ({ frequency: c.frequency, evalSignalMode: s.signal, evalRsiPeriod: s.rsi_period, evalOsLevel: s.oversold, evalObLevel: s.overbought, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold,
       inputMetric: metricOf(s) }),
     subjects: optimizerSubjects(),
-    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "hourly bars, H and D/H (on them the page's Evaluate reads the daily RSI on daily bars: research_optimize takes them), a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    // lib/rsiRegimeEvaluate rsiEvaluateRun has no hourly run: on H or D/H it reads the daily RSI on daily bars.
+    noHourly: "on its hourly frequencies the page's Evaluate reads the daily RSI on daily bars (it has no hourly run): research_optimize runs H and D/H",
   },
   {
     key: "slowstoch", kind: "research-slow-stoch-evaluate",
@@ -649,7 +653,11 @@ export function researchEvaluateTool(k: Kit): void {
     const no = sc.refuse?.(s);
     if (no) throw new Error(`${a.page}'s settings: ${no}`);
     const offered = offeredOf(p);
-    if (a.frequency === HOURLY && !offered.includes(HOURLY)) throw new Error(`${a.page} takes no hourly bars here: hourly bars run on ${EVALUATE.filter((x) => x.hourly).map((x) => x.key).join(", ")}`);
+    if (isHourlyAsk(a.frequency) && !offered.includes(a.frequency!)) {
+      throw new Error(p.noHourly ? `${a.page}'s Evaluate takes no ${a.frequency === HOURLY ? "hourly bars" : "daily_on_hourly"}: ${p.noHourly}`
+        : a.frequency === HOURLY ? `${a.page} takes no hourly bars here: hourly bars run on ${EVALUATE.filter((x) => x.hourly).map((x) => x.key).join(", ")}`
+        : `${a.page} has no daily_on_hourly frequency: the daily RSI carried onto hourly bars is RSI Regime's, on research_optimize`);
+    }
     if (a.frequency && !offered.includes(a.frequency) && (PROJECTED as readonly string[]).includes(a.frequency)) throw new Error(`${a.page} doesn't take ${a.frequency} here: ${offered.join(", ")} (the projected bars run on ${EVALUATE.filter((x) => offeredOf(x).includes(a.frequency!)).map((x) => x.key).join(", ")})`);
     if (a.frequency && !offered.includes(a.frequency)) throw new Error(`${a.page} has no ${a.frequency} frequency: the page offers ${offered.join(" and ")}`);
     const D = p.defaults;
