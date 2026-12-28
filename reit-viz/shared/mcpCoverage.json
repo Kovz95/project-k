@@ -152,7 +152,7 @@
   ] },
   { "group": "Pairs", "page": "Pair Screener", "at": ["/pair-screener"], "does": [
     {"what": "Every pair of a group: stretch, correlation, cointegration, half-life", "is": "tool", "tools": ["pairs_screen"]},
-    {"what": "Save a pair screen preset", "is": "todo", "step": "A2"},
+    {"what": "Save a pair screen preset", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
     {"nightly": "pair-screener"}
   ] },
   { "group": "Pairs", "page": "Correlation", "at": ["/correlation"], "does": [
@@ -164,7 +164,7 @@
     {"nightly": "corr-dislocation"},
     {"what": "Save a matrix list (its series, by name), or update or delete one", "is": "tool", "tools": ["save_matrix_list", "delete_saved"]},
     {"what": "Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one", "is": "tool", "tools": ["save_pair_template", "delete_saved"]},
-    {"what": "Save a scan preset", "is": "todo", "step": "A2"}
+    {"what": "Save a scan preset", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Pairs", "page": "Liquidity and Capacity", "at": ["/liquidity-capacity"], "does": [
     {"what": "Dollar volume a name trades", "is": "tool", "tools": ["liquidity"]},
@@ -373,7 +373,7 @@
   { "group": "Setups", "page": "MTF Setups", "at": ["/mtf-setups"], "does": [
     {"what": "Names meeting a set of tests on several timeframes", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "mtf-setups"},
-    {"what": "Save an MTF setup on its Templates bar", "is": "todo", "step": "A2"},
+    {"what": "Save an MTF setup on its Templates bar", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
     {"what": "Bookmark a name", "is": "off", "why": "kept in the browser alone (localStorage), so nothing on the server can read or write it"}
   ] },
   { "group": "Setups", "page": "Analogs", "at": ["/analogs"], "does": [

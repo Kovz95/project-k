@@ -7,6 +7,7 @@ import { Search, FileText, CornerDownLeft, TrendingUp, Bookmark, Radar, Layers, 
 import { setThemePref, useThemePref, type ThemePref } from "@/lib/theme";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { loadServerPref } from "@/lib/serverPrefs";
+import { DISLOC_PRESETS_KEY } from "@/lib/dislocPresets";
 
 export interface CommandPalettePage {
   path: string;
@@ -22,7 +23,6 @@ interface CommandPaletteProps {
 // Saved-entity stores surfaced as palette actions. Keys mirror the owning
 // pages (UniversalScreener / Correlation); the palette only needs names.
 const SCREENS_KEY = "reit-viz:universal-screener:saved-screens";
-const DISLOC_PRESETS_KEY = "reit-viz:disloc-scan-presets";
 const PAIR_TEMPLATES_KEY = "reit-viz:corr-pair-templates";
 // sessionStorage hand-offs the target pages consume once on load.
 export const PENDING_SCREEN_KEY = "reit-viz:pending-screen";

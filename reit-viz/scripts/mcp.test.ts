@@ -6601,6 +6601,75 @@ test("mtf_setups: MTF Setups' Run scan through a try, the page's settings as its
   await c.close();
 });
 
+test("save_page_template on a page screen's state: MTF Setups' and the Pair Screener's Templates bars, Correlation's scan presets; delete_saved", async () => {
+  const { tokens } = await connect(await login(), "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const { SCREEN_TEMPLATE_PAGES } = await import("../server/mcp/pageTemplateKeys");
+  const { PAGE_SCREENS } = await import("../server/mcp/pageScreens");
+  const { dislocPresetOf, dislocPresetsWithSaved } = await import("../client/src/lib/dislocPresets");
+  const stash = Object.fromEntries(Object.values(SCREEN_TEMPLATE_PAGES).map((T) => [T.key, site.prefs.get(T.key)]));
+  for (const T of Object.values(SCREEN_TEMPLATE_PAGES)) site.prefs.delete(T.key);
+  const tries = site.tryPosts.length;
+  // MTF Setups: the state its "Alert me" reopens (the page's serialize, which its bar captures), no names on a typed
+  // scope; on the Universe scope, that scope's names.
+  const mtfCfg = { ticker: "AAA", scope: "single", settings: { baseTf: "W" } };
+  site.tryData["research-screen-mtf-setups"] = { spec: { targets: [{ kind: "ticker", ticker: "AAA" }], settings: {} }, summary: "s", name: "MTF Setups · Single · AAA", config: mtfCfg, asked: {} };
+  const m1 = (await run("save_page_template", { page: "mtf", name: " Weekly AAA ", tickers: ["aaa"], settings: { base: "weekly" } })).data;
+  const mtfKey = SCREEN_TEMPLATE_PAGES.mtf.key;
+  const mStored = site.prefs.get(mtfKey) as PagePreset[];
+  assert.deepEqual(mStored, presetsWithSaved([], "Weekly AAA", mtfCfg, "bloomberg", undefined, Number(mStored[0].id.slice(3))), "the bar's own list, no names on a typed scope");
+  assert.deepEqual([m1.saved, m1.page, m1.name, m1.id, m1.names_kept, m1.templates_now], [true, "MTF Setups", "Weekly AAA", `mtf:${mStored[0].id}`, 0, 1]);
+  assert.equal((site.tryPosts.at(-1) as { spec: { settings: { baseTf: string } } }).spec.settings.baseTf, "W", "the screen's settings, read as page_screen reads them");
+  site.tryData["research-screen-mtf-setups"] = { spec: { targets: [{ kind: "ticker", ticker: "AAA" }, { kind: "ticker", ticker: "BBB" }], settings: {} }, summary: "s", name: "MTF Setups · Universe", config: { scope: "universe" }, asked: {} };
+  await run("save_page_template", { page: "mtf", name: "Everything" });
+  assert.deepEqual((site.prefs.get(mtfKey) as PagePreset[])[1].universe!.tickers, ["AAA", "BBB"], "the Universe scope's names, as its bar keeps them");
+  assert.deepEqual((await run("save_page_template", { page: "mtf", name: "Weekly AAA", tickers: ["AAA"] })).data.saved, false, "a twin is kept unless replace");
+  assert.match((await run("save_page_template", { page: "mtf", name: "X", frequency: "weekly" })).error!, /takes no frequency or period/);
+  assert.match((await run("save_page_template", { page: "mtf", name: "X", settings: { base: "weekly", horizon: "5d" } })).error!, /horizon on a weekly base/);
+  // The Pair Screener: its "Alert me"'s state (built on the main thread), the names with it.
+  const ps = (await run("save_page_template", { page: "pairscreener", name: "Two", tickers: ["aaa", "BBB"], settings: { model: "ratio" } })).data;
+  const pStored = site.prefs.get(SCREEN_TEMPLATE_PAGES.pairscreener.key) as PagePreset[];
+  assert.deepEqual([ps.saved, pStored.length, pStored[0].config.model, "universePin" in pStored[0].config, pStored[0].universe!.tickers], [true, 1, "ratio", false, ["AAA", "BBB"]], "the pin is page state, as the bar's own save drops it");
+  // Correlation's scan presets: the page's own list (lib/dislocPresets), the names the scan ran on.
+  const dCfg = { mode: "breakdown", scope: "universe", manual: ["AAA", "BBB"], colFilters: {}, idioColFilters: {} };
+  site.tryData["research-screen-corr-dislocation"] = { spec: { tickers: ["AAA", "BBB"] }, summary: "s", name: "Dislocations", config: dCfg, asked: {} };
+  const d1 = (await run("save_page_template", { page: "disloc", name: "Breaks", tickers: ["AAA", "BBB"] })).data;
+  const dKey = SCREEN_TEMPLATE_PAGES.disloc.key;
+  const dStored = site.prefs.get(dKey) as { id: string; name: string; universe: { tickers: string[]; savedAt: string } }[];
+  assert.deepEqual(dStored, dislocPresetsWithSaved([], dislocPresetOf("Breaks", dCfg, { tickers: ["AAA", "BBB"], savedAt: dStored[0].universe.savedAt }, Number(dStored[0].id.slice(3)))), "the page's savePreset list");
+  assert.deepEqual([d1.saved, d1.id, d1.page, "data_source" in d1], [true, `disloc:${dStored[0].id}`, "Correlation › Dislocations (scan presets)", false]);
+  await run("save_page_template", { page: "disloc", name: "Breaks", tickers: ["AAA", "BBB"], replace: true });
+  assert.equal((site.prefs.get(dKey) as unknown[]).length, 1, "a preset of the name is replaced, as the page's save does");
+  // delete_saved lists and deletes them with the Research pages'.
+  const listed = (await run("delete_saved", { kind: "page_template" })).data;
+  assert.deepEqual(listed.saved.filter((x: { page: string }) => /MTF|Pair Screener|Correlation/.test(x.page)).map((x: { name: string }) => x.name).sort(), ["Breaks", "Everything", "Two", "Weekly AAA"]);
+  await run("delete_saved", { kind: "page_template", which: `disloc:${(site.prefs.get(dKey) as { id: string }[])[0].id}` });
+  assert.deepEqual(site.prefs.get(dKey), []);
+  // Each bar's own capture is the page's "Alert me" state, and its pref the screen's preset key; Correlation's save is the module's.
+  const src = (f: string) => fs.readFileSync(path.join(import.meta.dirname, "..", "client/src", f), "utf8").replace(/\r\n/g, "\n");
+  assert.match(src("pages/MTFSetups.tsx"), /<PagePresets\s+storageKey="reit-viz:mtf-setups:presets"\s+capture=\{serialize\}[\s\S]{0,200}?universe=\{\(\) => \(scope === "universe" \? universeTickers : null\)\}/);
+  assert.match(src("pages/MTFSetups.tsx"), /getConfig=\{serialize\}/);
+  const psSrc = src("components/screener/PairsCointegrationScreener.tsx");
+  const cap = "() => { const { allResults: _r, ...cfg } = getWorkspaceState() as any; return cfg; }";
+  assert.ok(psSrc.includes(`capture={${cap}}`) && psSrc.includes(`getConfig={${cap}}`) && psSrc.includes("universe={() => tickerList}"));
+  assert.ok(src("pages/Correlation.tsx").includes("dislocPresetOf(name, { ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters }, makeTemplateUniverse(scopeTickersRef.current), Date.now());"));
+  assert.ok(src("pages/Correlation.tsx").includes("getConfig={() => ({ ...currentConfig(), colFilters: pairCf.filters, idioColFilters: idioCf.filters })}"), "the state its \"Alert me\" reopens");
+  for (const [k, T] of Object.entries(SCREEN_TEMPLATE_PAGES)) {
+    const p = PAGE_SCREENS.find((x) => x.screen === T.screen)!;
+    assert.ok(p, k);
+    if (!T.format) assert.equal(p.presetKey, T.key, `${k}: the bar's pref is its screen's preset key`);
+  }
+  assert.ok(site.tryPosts.length > tries);
+  for (const id of ["research-screen-mtf-setups", "research-screen-corr-dislocation"]) delete site.tryData[id];
+  for (const [key, v] of Object.entries(stash)) if (v === undefined) site.prefs.delete(key); else site.prefs.set(key, v);
+  await c.close();
+});
+
 test("chart_patterns: Charts' Patterns panel through a try, the panel as it opens; its refusals", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });

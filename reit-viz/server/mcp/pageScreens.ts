@@ -571,7 +571,7 @@ interface ScreenCall { screen: string; tickers?: string[]; list?: string; settin
 const NAMES_IN = { tickers: z.array(z.string()).max(3000).optional(), list: z.string().max(120).optional() };
 
 /** What the try and the save share: one reading of a call, and the answer's head. */
-function screenKit(k: Kit) {
+export function pageScreenKit(k: Kit) {
   const { tryRun } = tryKit(k);
   const byId = new Map(PAGE_SCREENS.map((p) => [p.screen, p]));
 
@@ -606,7 +606,7 @@ function screenKit(k: Kit) {
 
 export function pageScreenTool(k: Kit): void {
   const { tool, READ_ONLY } = k;
-  const { tryRun, readCall, running, headOf } = screenKit(k);
+  const { tryRun, readCall, running, headOf } = pageScreenKit(k);
 
   tool("page_screen", {
     title: "A page's nightly screen, tried",
@@ -644,7 +644,7 @@ export function pageScreenTool(k: Kit): void {
 /** The same screen saved to run every night: registered only for a connection allowed to make changes (tools.ts). */
 export function pageScreenSaveTool(k: Kit): void {
   const { tool } = k;
-  const { tryRun, readCall, running, headOf } = screenKit(k);
+  const { tryRun, readCall, running, headOf } = pageScreenKit(k);
   const CHANGES = { readOnlyHint: false, destructiveHint: false, idempotentHint: true, openWorldHint: false } as const;
   const same = (x: unknown, y: string) => String(x ?? "").trim().toLowerCase() === y.trim().toLowerCase();
 
