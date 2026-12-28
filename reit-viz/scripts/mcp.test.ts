@@ -405,7 +405,7 @@ const tryRuns = new TryRuns<unknown>(async (job) => {
   if (site.tryGate) await site.tryGate;
   // A chart's state is built by the worker's own run (server/alerts/research.ts), as on the site.
   const j = job as { screenId?: string; spec?: unknown };
-  if (j.screenId === "research-chart-state") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
+  if (j.screenId === "research-chart-state" || j.screenId === "research-wall-indicators") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
   if (j.screenId && site.tryData[j.screenId] !== undefined) return { ok: true, ms: 2000, data: site.tryData[j.screenId] };
   return site.tryOutcome;
 });
@@ -1436,6 +1436,8 @@ before(async () => {
         if (/^nope\(/.test(expression)) throw new Error("unknown function nope");
         // A line's closes standing in (the Alert indicator's "candles" lack): what reads highs, lows or volume is refused.
         if (lack === "candles" && /^(atr|supertrend|vwap|mfi)\(/.test(expression)) throw new Error("it reads highs, lows, opens or volume, and this line has only closes");
+        // A value the engine can't give on one line and can on another: a z-score of a line that never moves.
+        if (/^zscore\(/.test(expression) && bars.close.every((c) => c === bars.close[0])) throw new Error("a line that never moves has no z-score");
         if (/volume/.test(expression) && !bars.volume) throw new Error("these bars have no volume");
         const k = Number(/\((\d+)/.exec(expression)?.[1] ?? 0);
         return bars.close.map((c) => c + k);
@@ -2959,10 +2961,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "arrange_wall", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "arrange_wall", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column", "set_wall_indicators"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list or a group \(or its settings changed, its tiles arranged by hand, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list or a group \(or its settings changed, its tiles arranged by hand, the indicators its tiles draw set, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2972,7 +2974,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["arrange_wall", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "edit_wall", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["arrange_wall", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "edit_wall", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column", "set_wall_indicators"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -4209,8 +4211,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     put(office, towers);
     let open!: () => void;
     site.tryGate = new Promise<void>((r) => { open = r; });
+    const jobsBefore = site.tryJobs.length;
     const pending = run("arrange_wall", { wall: "w-a", moves: [{ ticker: "T09", page: 1, slot: 1 }] });
-    await new Promise((r) => setTimeout(r, 50));
+    // Held at its first run, after it read the wall: a fixed wait loses that race on a busy machine.
+    while (site.tryJobs.length === jobsBefore) await new Promise((r) => setTimeout(r, 5));
     put({ ...office, name: "Office (renamed)", updatedAt: 2 }, towers);
     open();
     site.tryGate = null;
@@ -4244,6 +4248,108 @@ test("the tools that change something: only with the box ticked, each as the sit
       "const pages = wall ? wallPageCount(wall, tickers) : 1;",
       "const sortMetric = wallSortMetricOf(wall);",
     ]) assert.ok(lib.includes(line), line);
+  }
+
+  // set_wall_indicators: the wall page's Indicators panel. On every tile it is the panel's apply to all
+  // (lib/wallCardEdits wallIndicatorsForAll); on tiles, an edit on one (lib/walls applyTileEdit, the wall's own while
+  // Sync is on). The calls become indicators as a saved chart's do, in the worker's own run, and each is checked on the
+  // tiles' lines, a tile's first series as closes, told it lacks candles.
+  fresh();
+  {
+    const [{ applyHandoffIndicators }, { conditionIndicators }, { wallIndicatorsForAll }, { applyTileEdit, effectiveTileTemplate }] = await Promise.all([
+      import("../client/src/lib/handoffApply"), import("../client/src/stock-alerts/viz/condition-indicators"), import("../client/src/lib/wallCardEdits"),
+      import("../client/src/lib/walls"),
+    ]);
+    const ind = (exprs: string[], base = {}) => applyHandoffIndicators(base, conditionIndicators(exprs).indicators);
+    const had = site.prefs.get(wallsKey);
+    const desk = {
+      id: "w-d", name: "Desk", source: { kind: "list", tickers: ["AAA", "BBB", "CCC", "OFFX"] }, layout: "2x2",
+      template: { metrics: ["P/FFO FY2"], sync: true, indicators: ind(["sma(50)"]).ind },
+      tileOverrides: { BBB: { metrics: ["P/FFO FY2"], indicators: ind(["rsi(14)"]).ind }, CCC: { indicators: ind(["ema(9)"]).ind } },
+      createdAt: 1, updatedAt: 1,
+    };
+    const put = (...w: Record<string, unknown>[]) => site.prefs.set(wallsKey, { walls: structuredClone(w) });
+    const stored = () => (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const bare = (w: Record<string, unknown>) => ({ ...w, createdAt: 0, updatedAt: 0, dataMode: undefined });
+    site.tryData["research-wall-order"] = { tickers: ["AAA", "BBB", "CCC", "OFFX"] };
+    put(desk);
+    for (const [args, why] of [
+      [{ wall: "desk" }, /give `indicators`, or `replace: true` with none/],
+      [{ wall: "nope", indicators: ["sma(5)"] }, /no wall is called "nope"/],
+      [{ wall: "desk", indicators: ["sma(20) > 3"] }, /"sma\(20\) > 3" is a test, not an indicator/],
+      [{ wall: "desk", indicators: ["sma(4)_weekly"] }, /a tile's indicators are on the tile's own bars \(its C \/ W \/ M chip sets them\)/],
+      [{ wall: "desk", indicators: ["valuation(key='p_ffo_fy1')"] }, /a valuation is a series, not an indicator on a tile/],
+      [{ wall: "desk", indicators: ["sma(5)", "cci(20)"] }, /Charts draws "cci\(20\)" on candles only, and a wall's tiles are lines/],
+      [{ wall: "desk", indicators: ["atr(14)"] }, /the engine can't compute "atr\(14\)" on the wall's tiles, lines of one value a bar \(no highs, lows, opens or volume\): it reads highs/],
+      [{ wall: "desk", indicators: ["sma(5)"], tiles: ["ZZZ"] }, /ZZZ is no tile of this wall$/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("set_wall_indicators", args)).error!, why);
+    assert.deepEqual(bare(stored()[0]), bare(desk), "no refusal wrote anything");
+
+    // Every tile: added beside the wall's own, the tiles' own indicators dropped, a tile's series kept.
+    seriesCalls.length = 0;
+    const all = (await run("set_wall_indicators", { wall: "DESK", indicators: ["sma(20)", " zscore(20) ", "sma(20)"] })).data;
+    const want = ind(["sma(20)", "zscore(20)"], desk.template.indicators);
+    assert.deepEqual(bare(stored()[0]), bare(wallIndicatorsForAll(desk as any, want.ind) as any));
+    assert.deepEqual(stored()[0].tileOverrides, { BBB: { metrics: ["P/FFO FY2"] } }, "BBB keeps its own series");
+    assert.deepEqual(seriesCalls.map((c) => [c.expression, c.n, c.lack]), [["sma(20)", 40, "candles"], ["sma(20)", 40, "candles"], ["sma(20)", 40, "candles"], ["zscore(20)", 40, "candles"], ["zscore(20)", 40, "candles"], ["zscore(20)", 40, "candles"]], "each call on AAA's, BBB's and CCC's lines; OFFX has none");
+    assert.deepEqual(seriesCalls[0].close, Array.from({ length: 40 }, (_, i) => 20 + ((10 - 20) * i) / 39), "AAA's P/FFO FY2");
+    assert.deepEqual([all.changed, all.on, all.indicators, all.tiles_reset, all.unchecked_tiles, all.not_drawn_on], [true, "every tile", want.labels, ["BBB", "CCC"], 1, { "zscore(20)": { CCC: "a line that never moves has no z-score" } }]);
+    const again = (await run("set_wall_indicators", { wall: "desk", indicators: ["sma(20)"] })).data;
+    assert.deepEqual(again, { changed: false, id: "w-d", note: "the tiles draw these already: nothing written" });
+
+    // A tile: an edit on that tile, `replace` making its indicators exactly these.
+    put(desk);
+    seriesCalls.length = 0;
+    const one = (await run("set_wall_indicators", { wall: "desk", tiles: [" aaa "], indicators: ["rsi(14)"], replace: true })).data;
+    assert.deepEqual(bare(stored()[0]), bare(applyTileEdit(desk as any, "AAA", { indicators: ind(["rsi(14)"]).ind }) as any));
+    assert.deepEqual([one.on, one.tiles_reset, seriesCalls.map((c) => c.expression)], [["AAA"], undefined, ["rsi(14)"]], "checked on AAA's line alone");
+    assert.deepEqual(effectiveTileTemplate(stored()[0] as any, "BBB").indicators, desk.tileOverrides.BBB.indicators, "the other tiles untouched");
+    // Added to what the tile draws now (its own, else the wall's).
+    put(desk);
+    await run("set_wall_indicators", { wall: "desk", tiles: ["BBB"], indicators: ["sma(10)"] });
+    assert.deepEqual(stored()[0].tileOverrides.BBB, { metrics: ["P/FFO FY2"], indicators: ind(["sma(10)"], desk.tileOverrides.BBB.indicators).ind });
+
+    // Sync on: an edit on a tile is the wall's own, so every tile on every page follows it.
+    const synced = { ...desk, template: { ...desk.template, syncEdits: true } };
+    put(synced);
+    assert.match((await run("set_wall_indicators", { wall: "desk", tiles: ["AAA", "BBB"], indicators: ["sma(5)"] })).error!, /the wall's Sync is on, so an edit on any tile is every tile's: give one tile, or no `tiles`/);
+    const viaSync = (await run("set_wall_indicators", { wall: "desk", tiles: ["AAA"], indicators: ["sma(5)"] })).data;
+    assert.deepEqual(bare(stored()[0]), bare(applyTileEdit(synced as any, "AAA", { indicators: ind(["sma(5)"], desk.template.indicators).ind }) as any));
+    assert.deepEqual([viaSync.sync, viaSync.tiles_reset], ["the wall's Sync is on: the edit is the wall's own, so every tile on every page draws it", ["BBB", "CCC"]]);
+
+    // None, replacing: no indicators on any tile, nothing for the engine to check.
+    put(desk);
+    seriesCalls.length = 0;
+    const cleared = (await run("set_wall_indicators", { wall: "desk", replace: true })).data;
+    assert.deepEqual([cleared.indicators, stored()[0].template.indicators, stored()[0].tileOverrides, seriesCalls.length], ["none", {}, { BBB: { metrics: ["P/FFO FY2"] } }, 0]);
+
+    // The wall changed on the site while its tiles were read: nothing written.
+    put(desk);
+    let open!: () => void;
+    site.tryGate = new Promise<void>((r) => { open = r; });
+    const jobsBefore = site.tryJobs.length;
+    const pending = run("set_wall_indicators", { wall: "desk", indicators: ["sma(5)"] });
+    // Held at its first run, after it read the wall: a fixed wait loses that race on a busy machine.
+    while (site.tryJobs.length === jobsBefore) await new Promise((r) => setTimeout(r, 5));
+    put({ ...desk, name: "Desk (renamed)", updatedAt: 2 });
+    open();
+    site.tryGate = null;
+    assert.match((await pending).error!, /the wall changed on the site while its tiles were read: call again/);
+    assert.deepEqual(stored()[0].template.indicators, { ...desk.template.indicators }, "the renamed wall as the site wrote it");
+    delete site.tryData["research-wall-order"];
+    if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+
+    // The page's own: its panel's apply to all and an edit on a tile, and tiles drawn as lines (no candles, no name's).
+    const page = fs.readFileSync("client/src/pages/WallPage.tsx", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "upsertWall(wallIndicatorsForAll(wall, ind));",
+      "upsertWall(applyTileEdit(wall, tk, { indicators: ind }));",
+      "onApplyToAllPanes={applyIndicatorsToAll}",
+      "onChangeIndicators={(paneId, ind) => setTileIndicators(paneId, ind)}",
+      "pageTickers.forEach((tk, i) => { if (tk) m[i + 1] = effectiveTileTemplate(wall, tk).indicators; });",
+      "ohlcData={null}\n                  activeTicker={null}",
+    ]) assert.ok(page.includes(line), line);
+    assert.ok(fs.readFileSync("client/src/components/IndicatorsPanel.tsx", "utf8").includes("export { cloneIndicators };"), "the panel's clone is the module's");
   }
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.

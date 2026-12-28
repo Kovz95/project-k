@@ -144,7 +144,18 @@ What a person would otherwise click together, left saved for them to open.
   `research-wall-order`, with the page's baskets and a metric sort's latest values) laid out by `wallPageTickers`.
   Its `reset` is the grid's "Reset to automatic". The slot functions moved into `lib/wallCardEdits` as they stood,
   the hook's ordering into `orderedWallTickers`. A wall that changed on the site while its order was read is
-  refused. Destructive (a reset drops the arrangement). A wall's tiles given indicators are still the page's.
+  refused. Destructive (a reset drops the arrangement).
+- **A wall's indicators** (2026-12-28, `set_wall_indicators`): the wall page's Indicators panel. With no tiles it is
+  the panel's apply to all (`wallIndicatorsForAll`, moved out of `WallPage` into `lib/wallCardEdits` as it stood, with
+  `cloneIndicators`, out of `IndicatorsPanel` into `lib/indicatorClone`): the calls join the wall's own and every
+  tile's own indicators are dropped (named in the answer). With tiles it is an edit on each (`applyTileEdit`), which
+  is the wall's own while its Sync is on, so more than one tile is then refused. The calls become indicators as a saved
+  chart's do (Open in Charts' rule, the hand-off's apply), in the screens' worker (`research-wall-indicators`); they
+  are added beside what the tiles draw, unless `replace`. A tile is a line (its ChartPane has no candles and no name),
+  so each call is checked on the tiles' own lines (a tile's first series, a pair's on its first leg's) as the Alert
+  indicator computes one there: what reads highs, lows, opens or volume, or what Charts draws on candles only, is
+  refused; one the engine computes on some tiles and not others is saved and those tiles named, as the page shows its
+  note under them. A call on weekly or monthly bars is refused (a tile's C / W / M chip sets its bars). Destructive.
 - **A pair's chart** (2026-12-27): `save_chart` takes a pair as `A/B`, Charts' pair target, read by the page's own
   rule (`parsePairTicker`, moved out of `Dashboard` into `lib/pairSymbol.ts` as it stood; run against the old on two
   seeds, 20,004 strings each: the same; 6 of 9 changes caught, the other 3 unobservable). Its price pane is the legs'
@@ -172,7 +183,7 @@ What a person would otherwise click together, left saved for them to open.
   Refused too: one Charts draws on candles only (a registry indicator that neither `worksOnCloseOnly` nor takes
   `ownCandles`: ChartPane draws nothing for it on a line, CCI for one), a valuation (a pane of its own), a test, a
   pane not in `panes`, the price pane, and a pair (the hand-off puts nothing on a pair's panes).
-- **Still to build under A1** (§8): a wall's tiles given indicators. And a link that opens a saved chart
+- **Still to build under A1** (§8): a scan's own view on Charts saved to open, and a link that opens a saved chart
   directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
@@ -937,7 +948,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 282: 231 covered, 18 partly, 12 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 282: 232 covered, 18 partly, 11 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1279,7 +1290,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | A group's pairs wall: every A/B pair of a group's largest names, as its editor picks them | ✅ `save_wall` |
 |  | A tile's own settings cleared (the tile overrides row's ×) | ✅ `edit_wall` |
 |  | A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic | ✅ `arrange_wall` |
-|  | A wall's tiles given indicators of their own | ☐ A1 |
+|  | A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all) | ✅ `set_wall_indicators` |
 |  | Scan a wall's names for a condition | ☐ B4 |
 |  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Arrange windows, sync tiles, pick a bar | view only |
