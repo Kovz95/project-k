@@ -96,9 +96,108 @@ What a person would otherwise click together, left saved for them to open.
   it will be drawn on. What Charts would refuse under the indicator's row is refused first, and nothing is saved.
 - **Never over what is there**: a chart of that name is kept unless `replace` is passed, and `delete_chart`
   deletes one chart by id or exact name, when asked.
-- **Still to build under A1** (§8): a pair's chart, two names compared, indicators on a metric pane, renaming a
-  chart; a view template; a wall saved from a list; the session saved as a named workspace. And a link that opens
-  a saved chart directly (`?chart=<id>`), which needs a change to the page that has to be checked in a browser.
+- **Renamed** (2026-12-27): `rename_chart` is Charts' rename box on a saved chart: the trimmed name posted to its
+  rename route, which changes nothing else. A name another saved chart has is refused, so that each can still be
+  found by name (the page itself doesn't refuse one).
+- **A view** (2026-12-27): `save_chart_view` is the view menu's "Save view": a name and the series it lays out
+  (`lib/chartViews.ts` `chartViewToSave`, the page's handler moved out as it stood, with the built-in views'
+  tables, so a name a built-in view has is refused: the saved one would stand in for it in the menu's lookup). Each
+  series is checked to be one a workbook name stores. `replace` saves the new one, then deletes the old;
+  `delete_saved` (kind `chart_view`) deletes one.
+- **Saved workspaces** (2026-12-27): `list_workspaces` is the Workspaces menu's list (no state), and
+  `edit_workspace` its rename, move into a folder, folder rename and folder delete (its workspaces unfiled), each
+  the manager's own post; `delete_saved` (kind `workspace`) its delete. The app's autosave row (`__autosave__`,
+  which the app finds its last session by at start-up) is never listed or touched, and no workspace is given its
+  name. Saving the session as it stands, writing over a workspace, and opening one stay off: a workspace is every
+  page's state in the browser's tab, which the server never sees, and opening one reloads the app there.
+- **A wall** (2026-12-27): `save_wall` makes a wall from a list of names (frozen) or a saved basket (live), as the
+  pages' "wall" buttons do: the wall `createWallFromTickers` makes and the list `upsertWall` leaves, moved out of
+  `lib/walls` as they stood into `lib/wallDefs.ts` (with the first-run seed, which a first wall is saved beside, as
+  the page would have saved it), into the `walls:v1` pref. It opens at its overview. `delete_saved` (kind `wall`)
+  deletes one. **A pairs wall** (2026-12-28): with `pairs: true` the tiles are every A/B pair of the names, as the
+  Book's pairs wall is made (no names of its own, the legs in order), or of a basket's members, live, as the Walls
+  page's "pairs of a basket" source; each tile plots A's series over B's. Up to 40 names (780 pairs). **A group wall**
+  (2026-12-28): with `group` the wall's source is the Walls page's Group source, the group as its editor stores it
+  (`{ source, filters, nations, exchanges, limit, manual? }`, the filters as `useGroupScope` serializes them), live as
+  the page keeps it. The group is read the page's way in the screens' worker (`research-wall-tiles`: the pieces of
+  `useWallTickers` it calls, moved out of the hook as they stood, and `resolveWallTickers`), which answers the names and
+  what the group's pool holds at each level asked, so each word is held to it: another spelling of a value is read as
+  the pool spells it, a value it lacks is refused with the ones close to it, and a group with no names is refused.
+  **A group's pairs wall** (2026-12-28): `group` with `pairs: true` is the page's "pairs of a group" source, the group
+  as its editor stores it and the legs its editor publishes: the group control's members (its pool joins the Global
+  Universe's geography to the workbook too, and reads no hidden names), the largest by market cap first, the first 90
+  (`MAX_PAIR_LEGS`, 4,005 pairs), with the editor's note on how many it pairs. The run reads them as the editor does;
+  the legs' rule moved out of the editor into `lib/walls` (`wallGroupPairLegs`) as it stood, run against the old on
+  4,000 random groups (8,000 checks: the same; 6 of 6 changes caught, a seventh does nothing). The page puts the legs in
+  again when the group changes while it shows the wall. **A wall's settings** (2026-12-28): `edit_wall` changes
+  what its card on the Walls page holds (its name, the tiles' series, + close, axis sync, crosshair, layout, tiles a
+  page, sort, a metric sort's own series, and a tile's own series as the card's tile overrides row sets it) through
+  the card's own edits, moved out of the card as they stood (`lib/wallCardEdits`, with `setTileOverride` and
+  `wallPageSize` from `lib/walls`; the grids into `lib/gridLayouts`, which GridLayoutPicker re-exports). A layout, tiles a page or
+  sort re-flows every page and so clears an arrangement made by hand, which the card asks about first: the tool
+  refuses until `clear_arrangement` is given. `clear_tiles` (2026-12-28) gives tiles back the wall's own settings, as
+  the tile overrides row's × does (`setTileOverride` with none): a tile's series, + close, indicators and view go, and
+  the answer says what each had, by the row's own label (`summarizeIndicators`, moved into `lib/wallCardEdits` as it
+  stood so the server reads it without React). So `edit_wall` is marked destructive. `arrange_wall` (2026-12-28) is the
+  card's Arrange grid: each move is its drag of a tile onto a slot (`swapSlots`: the two swap, an empty slot takes it),
+  on the pages the grid shows: the page's order (`useWallTickers`' steps, read in the screens' worker as
+  `research-wall-order`, with the page's baskets and a metric sort's latest values) laid out by `wallPageTickers`.
+  Its `reset` is the grid's "Reset to automatic". The slot functions moved into `lib/wallCardEdits` as they stood,
+  the hook's ordering into `orderedWallTickers`. A wall that changed on the site while its order was read is
+  refused. Destructive (a reset drops the arrangement).
+- **A wall's indicators** (2026-12-28, `set_wall_indicators`): the wall page's Indicators panel. With no tiles it is
+  the panel's apply to all (`wallIndicatorsForAll`, moved out of `WallPage` into `lib/wallCardEdits` as it stood, with
+  `cloneIndicators`, out of `IndicatorsPanel` into `lib/indicatorClone`): the calls join the wall's own and every
+  tile's own indicators are dropped (named in the answer). With tiles it is an edit on each (`applyTileEdit`), which
+  is the wall's own while its Sync is on, so more than one tile is then refused. The calls become indicators as a saved
+  chart's do (Open in Charts' rule, the hand-off's apply), in the screens' worker (`research-wall-indicators`); they
+  are added beside what the tiles draw, unless `replace`. A tile is a line (its ChartPane has no candles and no name),
+  so each call is checked on the tiles' own lines (a tile's first series, a pair's on its first leg's) as the Alert
+  indicator computes one there: what reads highs, lows, opens or volume, or what Charts draws on candles only, is
+  refused; one the engine computes on some tiles and not others is saved and those tiles named, as the page shows its
+  note under them. A call on weekly or monthly bars is refused (a tile's C / W / M chip sets its bars). Destructive.
+- **A pair's chart** (2026-12-27): `save_chart` takes a pair as `A/B`, Charts' pair target, read by the page's own
+  rule (`parsePairTicker`, moved out of `Dashboard` into `lib/pairSymbol.ts` as it stood; run against the old on two
+  seeds, 20,004 strings each: the same; 6 of 9 changes caught, the other 3 unobservable). Its price pane is the legs'
+  ratio candles and every other series A's over B's (a rate or a yield A − B), as Charts plots a pair, so a pane's
+  series must be both legs'. Each indicator is checked on the candles Charts' indicators read on a pair
+  (`lib/ratioCandles` `ratioCandlesAt`: each field over B's on the days both legs have, weekly and monthly from each
+  leg's own periods, the one still forming left out), from each leg's own bars. Refused: a basket leg, a name over
+  itself, hourly bars (Charts builds a pair from daily ones) and VWAP (a ratio has no volume). Charts fetches both legs
+  when the chart is opened, as it does for a pair saved there.
+- **Names compared** (2026-12-27): `save_chart`'s `compare` adds names as Charts' "+ Add stock" does, after the rest:
+  `below`, a price pane of its own at the price pane's frequency and scale (with the price pane's indicators,
+  copied, when `copy_indicators`), or `overlay` on the price pane, which turns to Compare %. The layout is the
+  page's (`lib/comparedLayout.ts`: the pieces of `Dashboard` addComparedStock, moved out as they stood, which the
+  page calls; run against the old on two seeds, about 16,100 checks each: the same; 15 of 15 changes caught), with
+  the ids the page hands out (the next pane, a series id no other series has). A name's label is the page's: with
+  its workbook name, else the ticker (the page also knows names searched on that device). Each name needs prices at
+  the chart's bar size; one below that copies the indicators has each checked on its own bars. Refused: the chart's
+  own name, a name twice, a pair, and `copy_indicators` on an overlay (the page offers it only below).
+- **Indicators on a metric pane** (2026-12-28, `pane_indicators`): calls drawn on one of the chart's metric panes,
+  where Charts' hand-off puts a research run's indicators when the run was on that metric. The pane is found by the
+  hand-off's own rule (`handoffTargetPane`, with `seriesByPaneOf`: ChartArea's, moved into `lib/handoffApply.ts`
+  as they stood, which ChartArea calls) and the indicators go on by its apply, beside none on the price. A metric's
+  pane is a line, one value a bar, so each call is checked on that line as the Alert indicator computes one there
+  (the engine told it lacks candles): what reads highs, lows, opens or volume is refused with the engine's reason.
+  Refused too: one Charts draws on candles only (a registry indicator that neither `worksOnCloseOnly` nor takes
+  `ownCandles`: ChartPane draws nothing for it on a line, CCI for one), a valuation (a pane of its own), a test, a
+  pane not in `panes`, the price pane, and a pair (the hand-off puts nothing on a pair's panes).
+- **Links that open Charts** (2026-12-28, `client/src/lib/chartLinks.ts`, pure). Charts reads two parameters of the
+  address's query when it mounts (`pages/Dashboard.tsx`), as it reads `?ticker=`, and takes both out once read, so a
+  reload opens Charts as usual:
+  - `?chart=<id>` opens a saved chart by the My Charts menu's own loader (`handleLoadCustomChart`). The first name's
+    auto-load waits for it; a workspace restore that lands within 15 s of it (the start-up load) is applied and the
+    chart opened again over it; a chart that isn't there says so and Charts opens as usual. `save_chart` and
+    `list_charts` answer each chart's link (`open_it`).
+  - `?scanview=<…>` is a scan's own view (`viz/scan-charts`), the one the Scanner's chart icon opens on a result,
+    carried whole in the link (base64url JSON, at most 6,000 characters for nginx's 8 KB request line), so nothing is
+    stored and the link keeps. Charts opens it over its layout as it opens the icon's hand-off, which it wins over. A
+    link is typed, so each chart in it is checked too (`scanViewFromSearch`; the hand-off's check is
+    `isScanChartSpec`). `scan_view_link` builds it with the page's own `scanChartSpec` from a scan (a name or a pair,
+    `conditions` on a timeframe or `groups` of timeframes, the look-back, the matched bar, a label), reads each chart
+    once as the view does (`scanner-actions.getIndicatorSeries`) and refuses what the view would fail on.
+- **A1 is built** (§8).
 
 **A2. Saves that were left on their pages** (`mcp-tools-sweep-plan.md` §5): a Stock Screener preset, a Scanner
 preset (its list and filters), a multi-timeframe setup. Each needs the page's builder as a pure module first, the
@@ -148,6 +247,44 @@ of A1 above, one pull request a page, after A4's judge builder.
    saves are its Templates bar (still to do: the page has no Screen entry yet) and its bookmarks, kept in the
    browser alone. The moved code was run against the old on two seeds (24,000 checks each: the same; 17 of 17
    changes caught).
+5. **Correlation's matrix lists** (2026-12-27): `save_matrix_list` saves a named list of series under the Matrix
+   tab's Saved lists, as its Save does (`lib/matrixLists`, the tab's Save, ↻ and × moved out of the page as they
+   stood), so one click there loads them. It takes `series` as `run_page`'s `correlation_matrix` does, or a saved
+   `list` with a `metric`, and keeps them in the series picker's own spelling (`TICKER:close` for a bare ticker, a
+   basket by its id), each once. A macro series must be in the catalog and a basket saved. A list of the same name
+   in any case is replaced only with `replace` (keeping its id and name, as the Save does); `delete_saved` takes
+   `matrix_list`. The tab's two other saves wait: a pair template is the Pairwise tab's charts and indicators as
+   they stand (its layout and its indicators' state would have to come out of the page first), and a scan preset
+   is what the Dislocations panel's nightly screen reopens with, which A3 builds (`corr-dislocation`). The moved
+   code was run against the old on two seeds (47,066 and 47,149 checks: the same; 20 of 20 changes caught).
+6. **The other Templates bars** (2026-12-27): `save_page_template` takes seven more pages, each the bar of a page
+   whose saved screens reopen through it (its Screen entry's preset key is the bar's pref): Fibonacci Analysis, Gap
+   Fill (Open gaps), Levels & Trendlines, MA Slope Inflections, Macro Sensitivity, the Pattern Screener and the
+   Stock Screener. Each keeps the names where its bar keeps them once the template's state is applied; MA Slope's
+   bar keeps none on a typed list, which is what a reopened screen is. The Valuation Screener's two tabs stay out:
+   their reopen state can't hold names (their scope is a class filter) while their bars keep the names the scope
+   gives. The pages whose Templates bar no saved screen reopens through (Pair Rank, Similar Setups, the Setups
+   Screener, PCA, Event Lab's tabs and the rest) need the page's own state built first, page by page.
+7. **Correlation's pair templates** (2026-12-27): `save_pair_template` saves a template on the Pairwise tab, as its
+   Templates Save does: what the template keeps, how the Save makes one of the tab's state and the list a save or a
+   delete leaves (`lib/corrPairTemplates`, moved out of the page as they stood, with the tab's opening chart
+   choices, which the page's own state now starts from). It takes the legs and settings `run_page`'s
+   `pair_correlation` takes, and a transform per leg; of a stock leg only the metric is kept (it must be a stored
+   series or a bar's price), a macro leg whole, a basket leg not at all (applying it leaves the open pair's leg).
+   The tab's charts, panes, layout and time range are as it opens, with no indicators, and each leg's sensitivity
+   measure is its metric's default. A template of the same name (exactly, the tab's rule) is replaced only with
+   `replace`; `delete_saved` takes `pair_template`. The scan preset still waits for A3's `corr-dislocation`. The moved
+   code was run against the old on two seeds (15,003 checks each: the same; 20 of 20 changes caught).
+8. **The Universal Hit-Rate screener's saved screens** (2026-12-27): `save_universal_screen` saves a screen in the
+   page's Saved screens, as its "Save screen" does: the snapshot it makes of the page's state and the list a save or
+   a delete leaves (`lib/universalSavedScreens`, moved out of the page as they stood, with the level its scopes open
+   on). It reads what `research_screen` reads for the page, and the sweep's settings are the ones its Run builds
+   from them (its Screen entry's library spec); nothing runs. The names are typed on the page's Global scope from
+   blank, the page's only scope of typed names, and kept as the exact list, so both of the page's choices on
+   applying it give them. `signals` isn't taken: the screener's signal ids are checked only by a run, and their
+   catalog loads the indicator code. A screen of the same name (exactly, the page's rule) is replaced only with
+   `replace`; `delete_saved` takes `universal_screen`. The moved code was run against the old on two seeds (10,002
+   checks each: the same; 15 of 16 changes caught, the last a name trimmed again, which both callers trim first).
 
 **A3. A nightly screen from any Research page.** `save_nightly_scan` saves the Scanner's kind only. Each Research
 page's "Alert me" builds a spec inside its component; as phase B moves those builders out, the same tool saves
@@ -246,6 +383,16 @@ Items 1 to 11 and 13 are live (2026-12-27, #286 to #299); 12, the judge builder,
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
    takes 50 ids a call from `list_alerts`' filters, so that line needs nothing.
+14. **Daily Ranks' Build a group** (2026-12-28): `save_daily_ranks_list` takes `built_group`, the editor's "Build a
+   group" (levels, countries, exchanges, Top N, names typed in; from the workbook, as the editor's group control opens,
+   or the Global Universe), each word held to what the group's pool holds as `save_wall`'s group is (`groupWordsRead`,
+   now shared). Every list it saves is held to the editor's counts first: the group's members read with the nightly
+   job's own resolver (`research-daily-group`, `lib/dailyGroup` `resolveDailyGroup`, read fresh), at least three (in
+   "within" groups of three), at most the judging's limit, and the answer says how many names and pairs, with the
+   editor's note on names off the workbook. Before, a list of two names or of 1,500 was saved and failed at night. The
+   editor's build, the group's name, the basket names and the counts moved as they stood into `lib/dailySetupChecks.ts`,
+   run against the old code on 4,000 random cases (20,000 checks: the same; 7 of 7 changes caught). The group's name is now the editor's
+   ("Long/Short Book · Longs", not the tool's own "Long/Short Book: longs").
 
 ### B. Run what the pages compute (in progress)
 
@@ -814,9 +961,9 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 261: 207 covered, 18 partly, 16 to build, 7 off, 13 need none |
-| Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
-| Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
+| Things a person does on viz's pages | 283: 233 covered, 18 partly, 11 to build, 8 off, 13 need none |
+| Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
+| Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
 
 Steps: **A1** a chart, a view, a wall or a workspace saved to open; **A2** presets that hold a page's own state
@@ -837,9 +984,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Create an alert from what is on the chart | ✅ `create_alerts` |
 |  | Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open | ✅ `save_chart` |
 |  | The saved charts; delete one | ✅ `list_charts`, `delete_chart` |
-|  | A saved chart of a pair, of two names compared, or with indicators on a metric pane; rename one | ☐ A1 |
-|  | A view template (label and metric panes) | ☐ A1 |
-|  | The session as it stands saved as a named workspace; the saved workspaces | ☐ A1 |
+|  | A link that opens a saved chart (?chart=<id>), as the My Charts menu opens one | ✅ `save_chart`, `list_charts` |
+|  | A saved chart of a pair (A ÷ B: its candles, its indicators and its series) | ✅ `save_chart` |
+|  | A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %) | ✅ `save_chart` |
+|  | A saved chart with indicators on a metric pane | ✅ `save_chart` |
+|  | Rename a saved chart | ✅ `rename_chart` |
+|  | A view template (label and metric panes), saved or deleted | ✅ `save_chart_view`, `delete_saved` |
+|  | The session as it stands saved as a named workspace, written over one, or opened | ✕ off: a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there |
+|  | The saved workspaces listed, renamed, filed in folders (a folder renamed or cleared) or deleted | ✅ `list_workspaces`, `edit_workspace`, `delete_saved` |
 |  | Live quote and the session so far | ✅ `price_bars` |
 |  | The Similar Setups panel: the past bars most like today, and what followed | ✅ `run_page`, `page_runs` |
 |  | The Patterns panel: the chart patterns found, and the most relevant | ✅ `run_page`, `page_runs` |
@@ -887,6 +1039,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The list's Track record and Over time tabs | ✅ `daily_ranks` |
 |  | Sizes from the ranks | ✅ `daily_ranks` |
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
+|  | Build a list's group (levels, countries, exchanges, Top N, names typed in), held to the editor's counts | ✅ `save_daily_ranks_list` |
 |  | Delete a Daily Ranks list | ✅ `delete_saved` |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
 |  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |
@@ -960,7 +1113,9 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Drivers: which macro series or lists move with a name or a list's close | ✅ `run_page`, `page_runs` |
 |  | Dislocation scan: pairs that have come apart | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`corr-dislocation`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
-|  | Save a matrix list, a pair template, a scan preset | ☐ A2 |
+|  | Save a matrix list (its series, by name), or update or delete one | ✅ `save_matrix_list`, `delete_saved` |
+|  | Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one | ✅ `save_pair_template`, `delete_saved` |
+|  | Save a scan preset | ☐ A2 |
 | **Liquidity and Capacity** `/liquidity-capacity` | Dollar volume a name trades | ✅ `liquidity` |
 |  | Largest position and days to exit for a fund size; the same for a pair | ✅ `liquidity` |
 
@@ -1001,6 +1156,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Refresh the rates data now | ✕ off: no page starts it: the rates build runs every night (for 40 minutes or more), and the connector starts no job a person can't |
 | **Macro Sensitivity** `/macro-sensitivity` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`macro-sensitivity`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Market Hours** `/market-hours` | Each exchange's hours and whether it is open | ✅ `listings`, `alert_monitoring` |
 |  | Market holidays | ✅ `api_get` |
 
@@ -1035,6 +1191,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`ma-slope`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 |  | Shootout between configurations | ☐ B5 |
 | **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
 |  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
@@ -1095,9 +1252,11 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Pair Optimizer** `/pair-optimizer` | Optimize | ✅ `research_optimize` |
 | **Pattern Screener** `/pattern-screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`pattern-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Levels and Trendlines** `/levels` | Evaluate | ✅ `research_screen` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`levels-breakouts`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Fractal Trendline backtest** `/auto-trendline-backtest` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_optimize` |
 |  | Screen | ✅ `research_screen` |
@@ -1105,17 +1264,20 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Fibonacci** `/fib-analysis` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`fib-levels`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Gap Analysis** `/gap-analysis` `/gap-fill` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`gap-fill`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | Save a template on Open gaps' Templates bar (/gap-fill), or delete one | ✅ `save_page_template`, `delete_saved` |
 | **Universal Hit-Rate** `/universal-screener` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`universal-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Live signal rank | ✅ `run_page`, `page_runs` |
-|  | Save a screen | ☐ A2 |
+|  | Save a screen (its Saved screens: the settings and names, applied in one click), or delete one | ✅ `save_universal_screen`, `delete_saved` |
 | **Stock Screener** `/screener` | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`stock-screener`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Save a screener preset, or delete one | ✅ `save_screener_preset`, `delete_saved` |
+|  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 
 ### Setups
 
@@ -1135,7 +1297,14 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 
 | Page | What a person does there | Through the connector |
 |---|---|---|
-| **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list and save it to open | ☐ A1 |
+| **Walls** `/walls` `/wall/:wallId/overview` `/wall/:wallId/:page` | Make a wall of charts from a list or a basket and save it to open, or delete one | ✅ `save_wall`, `delete_saved` |
+|  | A pairs wall: every A/B pair of a set of names, or of a basket's members | ✅ `save_wall` |
+|  | A group wall: a classification group (levels, countries, exchanges, the largest N, names typed in), live | ✅ `save_wall` |
+|  | A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort, a tile's own series | ✅ `edit_wall` |
+|  | A group's pairs wall: every A/B pair of a group's largest names, as its editor picks them | ✅ `save_wall` |
+|  | A tile's own settings cleared (the tile overrides row's ×) | ✅ `edit_wall` |
+|  | A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic | ✅ `arrange_wall` |
+|  | A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all) | ✅ `set_wall_indicators` |
 |  | Scan a wall's names for a condition | ☐ B4 |
 |  | Its nightly screen (`wall-scan`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
 |  | Arrange windows, sync tiles, pick a bar | view only |
@@ -1191,7 +1360,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Alerts from a scan; a nightly scan alert | ✅ `create_alerts`, `save_nightly_scan` |
 |  | Save a Scanner template, or delete one you saved | ✅ `save_scan_setup`, `delete_saved` |
 |  | Save a preset with its list and filters, or delete one | ✅ `save_scanner_preset`, `delete_saved` |
-|  | A scan's own view on Charts, saved to open | ☐ A1 |
+|  | A scan's own view on Charts, as a link that opens it (the chart icon's view, carried whole in the link) | ✅ `scan_view_link` |
 |  | Its nightly screen (`alert-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_nightly_scan` |
 | **Breadth** `/stock-alerts/breadth` | Share of each group above its averages, and what followed | ✅ `breadth` |
 | **Direction Ranks** `/stock-alerts/direction` | Which way every stock and pair of a group points | ✅ `direction_ranks` |
@@ -1212,12 +1381,6 @@ Every route and action is in the file with its line; these are the ones a step s
 
 Routes:
 
-- **A1** (15): `GET /api/chart-view-templates`, `POST /api/chart-view-templates`, `DELETE
-  /api/chart-view-templates/:id`, `POST /api/chart-view-templates/:id/delete`, `POST
-  /api/custom-charts/:id/rename`, `POST /api/workspace-folders/delete`, `POST /api/workspace-folders/rename`, `GET
-  /api/workspaces`, `POST /api/workspaces`, `DELETE /api/workspaces/:id`, `GET /api/workspaces/:id`, `PUT
-  /api/workspaces/:id`, `POST /api/workspaces/:id/delete`, `POST /api/workspaces/:id/move`, `POST
-  /api/workspaces/:id/update`
 
 Actions:
 
@@ -1228,5 +1391,6 @@ can't (5); a phone's own sign-up for notifications (5); starts or stops the aler
 (4); the connector's own grants (2); the price-source switch (1); replaces every override in one press (1); clears
 every override (1); the data-mode switch (1); clears every hidden name in one press (1); data set-up: which
 reported line is which concept (1); ran once on 2026-12-25; nothing is left to import (1); the workbook-price
-decisions (1); deletes the record (1); reads Discord's set-up (1); sends a message (1); data upkeep, run by the
-scheduler (1).
+decisions (1); a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces
+menu saves it, and opening one reloads the app there (1); deletes the record (1); reads Discord's set-up (1); sends
+a message (1); data upkeep, run by the scheduler (1).

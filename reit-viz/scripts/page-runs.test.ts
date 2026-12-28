@@ -274,6 +274,8 @@ g.fetch = async (u: any, init?: RequestInit) => {
   }
   if (p === "/api/quotes/live") return json({ quotes: (JSON.parse(String(init?.body ?? "{}")).symbols as string[]).map(quoteOf).filter(Boolean), fetchedAt: "2026-12-24T21:05:00Z" });
   if (p === "/api/baskets") return json({ baskets: [{ id: "b-scratch", name: "Scratch", tickers: ["UP1", "MID", "DN1"] }] });
+  // A metric's latest value per name (lib/wallData fetchLatestValues, a wall sorted by a metric): DN1 has none.
+  if (decodeURIComponent(p) === "/api/metric/P/FFO FY2/latest") return json([{ ticker: "UP1", value: 1 }, { ticker: "mid", value: 3 }, { ticker: "DN1", value: null }, { ticker: "UP2", value: 2 }]);
   if (p === "/api/basket/ohlc") {
     const legs = (JSON.parse(String(init?.body ?? "{}")).basket?.tickers ?? []).map((x: string) => series[x]).filter(Boolean);
     return json(axis.map((date, i) => { const c = legs.reduce((a: number, l: number[]) => a + l[i], 0) / legs.length; return { date, open: c, high: c * 1.01, low: c * 0.99, close: c, volume: 3e6 }; }));
@@ -2830,6 +2832,119 @@ test("research-si-verdict: one name's short-interest states and what followed ea
   assert.match(modal, /loadSiVerdictData\(ticker, metric\)/);
   assert.match(modal, /return siVerdictBacktest\(data, params, barMode\);/);
   assert.doesNotMatch(modal, /const MONTHLY_SI_BT|runSIVerdictBacktest|getMetricSeries|downsampleSeries/);
+});
+
+test("research-wall-tiles: a wall's names as the Walls page reads them (lib/walls useWallTickers' pieces), and what its group can be", async () => {
+  const run = async (spec: unknown) => (await import("../server/alerts/research")).RESEARCH["research-wall-tiles"](spec as any) as Promise<any>;
+  const [W, WD, DS, CO, GU] = await Promise.all([import("@/lib/walls"), import("@/lib/wallDefs"), import("@/lib/dataService"), import("@/lib/classOverrideApply"), import("@/lib/globalUniverse")]);
+  const scope = (source: "global" | "workbook", filters: Record<string, string[]>, more: Record<string, unknown> = {}) => ({ source, filters, nations: [], exchanges: [], limit: null, ...more });
+  const wallOf = (sc: unknown) => WD.wallFromTickers("G", [], { metric: "close", source: { kind: "class", scope: sc as never } }, 0, "w1");
+  hiddenWb = ["FLAT"];
+  try {
+    const g = wallOf(scope("global", { sector: ["REIT"] }));
+    const r = await run({ wall: g, levels: ["sector", "subsector", "subindustry"], geo: true });
+    // The hook's pieces as it holds them: the workbook with the reclassifications, the Global rows still listed, the
+    // names hidden on the workbook and the Global Universe.
+    const raw = (await DS.getTickersRaw()) as any[];
+    const recs = (await GU.loadGlobalRecords()).filter((x) => !GU.isDelistedGlobal(x));
+    const page = W.resolveWallTickers(g, [], CO.applyClassOverrides(raw, {}) as any, new Set(["FLAT"]), CO.effectiveGlobalRows(recs as any[], raw, {}) as any);
+    assert.deepEqual(r.tickers, page);
+    assert.deepEqual(r.tickers, ["OFF1", "OFF3", "UP1", "UP2", "MID", "DN1", "DN2", "SHORT"], "the Global rows first, then the workbook's; OFF2 no longer listed, FLAT hidden");
+    assert.deepEqual(r.priceOnly, ["OFF1", "OFF3"], "off the workbook: prices only");
+    assert.deepEqual(r.levels.map((l: { key: string }) => l.key), ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"]);
+    assert.deepEqual(r.values, { sector: ["REIT"], subsector: ["Alone", "Office", "Retail"], subindustry: ["Office"] }, "what the pool holds at each level asked");
+    assert.deepEqual([r.nations, r.exchanges], [[], []]);
+    // A workbook group reads the workbook alone, and asked no geography it answers none.
+    const w = await run({ wall: wallOf(scope("workbook", { subsector: ["Office"] })), levels: ["subsector"] });
+    assert.deepEqual([w.tickers, w.priceOnly, "nations" in w], [["UP1", "MID", "DN1", "SHORT"], [], false]);
+    assert.deepEqual((await run({ wall: wallOf(scope("workbook", { subsector: ["Alone"] })) })).tickers, [], "a hidden name stays off");
+    assert.deepEqual((await run({ wall: wallOf(scope("global", {}, { manual: ["OFF1", "ZZZ"] })) })).tickers, ["OFF1", "ZZZ"], "typed names alone are the group");
+    assert.deepEqual((await run({ wall: wallOf(scope("global", {})) })).tickers, [], "a blank group has no names");
+    const list = await run({ wall: WD.wallFromTickers("L", ["up1", "DN1"], {}, 0, "w2") });
+    assert.deepEqual([list.tickers, "levels" in list], [["UP1", "DN1"], false], "a list wall's names as listed");
+    // A group pairs wall, as its group editor reads it (pages/Walls WallGroupEditor): useGroupScope's pool on the page's
+    // getTickers and the Global rows still listed (no names hidden: the editor has none), from blank, then the legs.
+    const GS = await import("@/lib/groupScope"), CF = await import("@/lib/classFilterCore"), SR = await import("@/lib/scopeResolve");
+    const pairsOf = (sc: unknown) => WD.wallFromTickers("P", [], { metric: "close", source: { kind: "pairs", legs: [], scope: sc as never } }, 0, "w3");
+    const sc = scope("global", { sector: ["REIT"] });
+    const p = await run({ wall: pairsOf(sc), levels: ["sector"], geo: true });
+    const pool = GS.mergeScopePool("global", (await DS.getTickers()) as any[], recs as any[]);
+    const members = GS.applyScope(pool, { filters: CF.deserializeClassFilters(sc.filters) as any, nations: new Set(), exchanges: new Set(), manual: new Set(), limit: null, start: "blank" });
+    const byHand = [...members].sort((a, b) => (Number(b.marketCapMM) || 0) - (Number(a.marketCapMM) || 0)).map((r) => (SR.scopeSymbolOf(r) ?? "").toUpperCase());
+    assert.deepEqual(p.legs, byHand, "the editor's legs");
+    assert.deepEqual([p.legs, p.total, p.priceOnly], [["OFF1", "OFF3", "UP1", "UP2", "MID", "DN1", "DN2", "FLAT", "SHORT"], 9, ["OFF1", "OFF3"]],
+      "FLAT, hidden on the workbook, is a leg: the group editor reads no hidden names");
+    assert.deepEqual([p.tickers.length, p.tickers.slice(0, 2), p.values], [36, ["OFF1/OFF3", "OFF1/UP1"], { sector: ["REIT"] }], "every unordered A/B pair of the legs");
+    const wp = await run({ wall: pairsOf(scope("workbook", { subsector: ["Office"] }, { nations: ["United States"] })), levels: ["subsector"], geo: true });
+    assert.deepEqual([wp.legs, wp.nations], [[], []], "a workbook group's countries come from the Global rows joined to it (none here)");
+  } finally { hiddenWb = []; }
+});
+
+test("research-wall-order: a wall's tiles in the Walls page's order (lib/walls useWallTickers), which its Arrange grid lays on pages", async () => {
+  const run = async (spec: unknown) => (await import("../server/alerts/research")).RESEARCH["research-wall-order"](spec as any) as Promise<any>;
+  const [W, WD, WC, DS, CO] = await Promise.all([import("@/lib/walls"), import("@/lib/wallDefs"), import("@/lib/wallCardEdits"), import("@/lib/dataService"), import("@/lib/classOverrideApply")]);
+  const wallOf = (source: unknown, sort?: string) => {
+    const w = WD.wallFromTickers("A", [], { metric: "P/FFO FY2", source: source as never }, 0, "w1");
+    return sort ? WC.wallSorted(w, sort) : w;
+  };
+  hiddenWb = ["FLAT"];
+  try {
+    const raw = (await DS.getTickersRaw()) as any[];
+    const metas = CO.applyClassOverrides(raw, {}) as any;
+    const saved = [{ id: "b-scratch", name: "Scratch", tickers: ["UP1", "MID", "DN1"] }] as any;
+    const latest = new Map<string, number | null>([["UP1", 1], ["MID", 3], ["DN1", null], ["UP2", 2]]);
+    // The hook's steps by hand: resolve with the page's baskets and hidden names, then order (a metric sort on the
+    // latest values).
+    const byHand = (w: any, map?: Map<string, number | null>) => W.orderedWallTickers(w, W.resolveWallTickers(w, saved, metas, new Set(["FLAT"]), []), saved, map);
+    const list = wallOf({ kind: "list", tickers: ["mid", "UP1", "DN1", "UP2"] }, "ticker");
+    assert.deepEqual((await run({ wall: list })).tickers, byHand(list));
+    assert.deepEqual((await run({ wall: list })).tickers, ["DN1", "MID", "UP1", "UP2"]);
+    const asListed = wallOf({ kind: "list", tickers: ["mid", "UP1", "DN1", "UP2"] });
+    assert.deepEqual((await run({ wall: asListed })).tickers, ["MID", "UP1", "DN1", "UP2"], "the source's own order");
+    // A basket's wall, sorted by the metric: the highest first, a name without a value last.
+    const basket = wallOf({ kind: "basket", id: "b-scratch" }, "metric:desc");
+    assert.deepEqual((await run({ wall: basket })).tickers, byHand(basket, latest));
+    assert.deepEqual((await run({ wall: basket })).tickers, ["MID", "UP1", "DN1"]);
+    // A basket's pairs, sorted by the metric: a pair's from its legs'.
+    const pairs = wallOf({ kind: "pairs", legs: [], basketId: "b-scratch" }, "metric:asc");
+    const pr = (await run({ wall: pairs })).tickers;
+    assert.deepEqual(pr, byHand(pairs, latest));
+    assert.deepEqual([...pr].sort(), ["MID/DN1", "UP1/DN1", "UP1/MID"].sort());
+    // Hand-picked pairs sorted by the metric: each pair by A's value ÷ B's (1/3, 1/2, 3/2), the highest first.
+    const picked = wallOf({ kind: "pairs", legs: ["UP1", "MID", "UP2"] }, "metric:desc");
+    assert.deepEqual((await run({ wall: picked })).tickers, byHand(picked, latest));
+    assert.deepEqual((await run({ wall: picked })).tickers, ["MID/UP2", "UP1/UP2", "UP1/MID"]);
+    // The workbook's names on a universe wall: those that hold the series, the hidden one left out.
+    const uni = wallOf({ kind: "universe" });
+    const u = (await run({ wall: uni })).tickers;
+    assert.deepEqual(u, byHand(uni));
+    assert.equal(u.includes("FLAT"), false);
+    // The grid's pages from the order (WallCard): wallPageCount and wallPageTickers on the same tiles.
+    assert.deepEqual(WC.wallPageCount({ ...list, layout: "2x1" } as any, ["DN1", "MID", "UP1", "UP2"]), 2);
+  } finally { hiddenWb = []; }
+});
+
+test("research-daily-group: a Daily Ranks group's members by the nightly job's own resolver (lib/dailyGroup), and what a built group can be", async () => {
+  const run = async (spec: unknown) => (await import("../server/alerts/research")).RESEARCH["research-daily-group"](spec as any) as Promise<any>;
+  const DG = await import("@/lib/dailyGroup");
+  const built = (source: "global" | "workbook", filters: Record<string, string[]>, more: Record<string, unknown> = {}) => ({ kind: "filter", source, filters, nations: [], exchanges: [], manual: [], limit: null, ...more });
+  hiddenWb = ["FLAT"];
+  try {
+    const g = built("global", { sector: ["REIT"] });
+    const r = await run({ group: g, levels: ["sector", "subsector", "subindustry"], geo: true });
+    assert.deepEqual(r.members, await DG.resolveDailyGroup(g as never, true), "the nightly job's own members");
+    assert.deepEqual(r.members.map((m: any) => [m.t, m.inWorkbook]), [["OFF1", false], ["OFF3", false], ["UP1", true], ["UP2", true], ["MID", true], ["DN1", true], ["DN2", true], ["SHORT", true]],
+      "the Global rows first, then the workbook's; OFF2 no longer listed, FLAT hidden");
+    assert.deepEqual(r.levels.map((l: { key: string }) => l.key), ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"]);
+    assert.deepEqual(r.values, { sector: ["REIT"], subsector: ["Office", "Retail"], subindustry: ["Office"] }, "what the pool holds at each level asked (the hidden name's level is not in it)");
+    assert.deepEqual([r.nations, r.exchanges], [[], []]);
+    const w = await run({ group: { kind: "workbook" } });
+    assert.deepEqual([w.members.map((m: { t: string }) => m.t), "levels" in w], [["UP1", "UP2", "MID", "DN1", "DN2", "SHORT"], false], "the whole workbook, less the hidden name; no pool for a group that isn't built");
+    const ws = await run({ group: built("workbook", { subsector: ["Office"] }), levels: ["subsector"] });
+    assert.deepEqual([ws.members.map((m: { t: string }) => m.t), "nations" in ws, ws.values], [["UP1", "MID", "DN1", "SHORT"], false, { subsector: ["Office", "Retail"] }], "a workbook group reads the workbook alone");
+    assert.deepEqual((await run({ group: built("global", {}, { manual: ["OFF1", "ZZZ"] }) })).members.map((m: any) => [m.t, m.inWorkbook]), [["OFF1", false], ["ZZZ", false]], "typed names alone are the group");
+    assert.deepEqual((await run({ group: built("workbook", { sector: ["REIT"] }, { limit: 2 }) })).members.map((m: { t: string }) => m.t), ["UP1", "UP2"], "Top N");
+  } finally { hiddenWb = []; }
 });
 
 test("global_universe: Universe › Global's rows with their report columns, its filters, sort and group headers, by the page's own code", async () => {
