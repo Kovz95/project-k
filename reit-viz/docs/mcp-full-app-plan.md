@@ -297,7 +297,7 @@ keeps B5 and PCA.
 Under way (2026-12-28): `page_screen` tries a page's own nightly screen and `save_page_screen` saves it, one entry a
 page in `server/mcp/pageScreens.ts`; the spec is the page's own builder, run in the screens' worker where it reads
 what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking, Fundamental prints, Heatmap conviction,
-Re-rate and Residence, Ratings and Short Interest.
+Re-rate and Residence, Ratings, Short Interest, Trend Template and the Setups Screener.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -986,7 +986,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 244 covered, 12 partly, 16 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 246 covered, 10 partly, 16 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1221,7 +1221,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Save a template on its Templates bar, or delete one | ✅ `save_page_template`, `delete_saved` |
 |  | Shootout between configurations | ☐ B5 |
 | **Trend Template** `/trend-template` | Screen | ✅ `run_screen` |
-|  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`trend-template`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **RSI Regime** `/rsi-regime` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
@@ -1319,7 +1319,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | Page | What a person does there | Through the connector |
 |---|---|---|
 | **Setups Screener** `/setups` `/setups-screener` | Names whose setup today looks like a chosen one | ✅ `run_page`, `page_runs` |
-|  | Its nightly screen (`setups-screener`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |
+|  | Its nightly screen (`setups-screener`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ✅ `run_page`, `page_runs` |
 | **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: ☐ A3 |

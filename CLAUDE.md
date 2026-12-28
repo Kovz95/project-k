@@ -817,14 +817,16 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   settings as a strict object, and how its spec is built. The spec is the page's own: its "Alert me" builder moves into
   a pure module the page calls (`lib/rankingTable.ts` `rankingScreenSpec`, `lib/fundamentalPrintScreen.ts`,
   `lib/heatmapEngine.ts` `heatmapScreenSpec`, `lib/vrrDefaults.ts` `vrrScreenSpec`, `lib/ratingsEngine.ts`
-  `ratingsScreenSpec`, `lib/shortInterestEngine.ts` `siScreenSpec`), and where
+  `ratingsScreenSpec`, `lib/shortInterestEngine.ts` `siScreenSpec`, `lib/trendTemplate.ts` `trendTemplateScreenSpec`,
+  `lib/setupsScreenDefaults.ts` `setupsScreenSpec`), and where
   the page builds it from what it has loaded, the spec is built in the screens' worker by the page's own code
   (`server/alerts/pageScreenSpecs.ts` `SCREEN_SPECS`, ids `research-screen-<kind>`), which answers it with the
   page's name, reopen state, and the names it left out; a page's refusal comes back as `{ refused }`. No names = the
   workbook without its hidden names, as the page runs read it; a page that keeps a pin reopens on exactly the names
   asked (`universePin`). A page's column filters are asked for by a column's key or label and set as its boxes set them
-  (`lib/columnFilters.ts` `withFilter`, the units stamp included; `activeFiltersOf` is the table's `active`). A screen
-  that hasn't run once is never saved. Tests: `page-runs` and `mcp.test.ts`.
+  (`lib/columnFilters.ts` `withFilter`, the units stamp included; `activeFiltersOf` is the table's `active`). A page
+  whose run already reads its settings reads them the same way for its screen (`pageRuns.ts` `vrrAsked`, `setupsAsked`).
+  A screen that hasn't run once is never saved. Tests: `page-runs` and `mcp.test.ts`.
 - **An optimizer's forward returns** (`client/src/lib/forwardReturns.ts`, `computeForwardProfile`) are read on the
   name's daily bars, also for weekly and monthly signals. On "Relative to peers" the return to a horizon's end is
   less the peers' return over the same bars (Evaluate's rule, `lib/signalUtils`); the path inside it stays the

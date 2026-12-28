@@ -8,7 +8,7 @@
 // page's nightly kind (./tryRun.ts). The ids start "research-", so none can be saved as a screen.
 import type { ResearchRun } from "./research";
 import type { ColumnFilterState, FilterColumn } from "@/lib/columnFilters";
-import { rankingAsked, vrrAsked } from "./pageRuns";
+import { rankingAsked, setupsAsked, vrrAsked } from "./pageRuns";
 
 const upper = (t: unknown) => String(t ?? "").trim().toUpperCase();
 /** The names asked for, once each, in the site's spelling (none: the page's whole scope). */
@@ -169,10 +169,77 @@ const siScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
   };
 };
 
+// ── Trend Template (/trend-template): the workbook's names in scope (none given = all of them), graded on price; the
+// page's "Alert me" on them (lib/trendTemplate trendTemplateScreenSpec), each name as the page's scope lists it
+// (lib/boundedRun scopeTargets). Reopens on those names typed into the page's scope (none given: every workbook name),
+// with the frame, the thresholds (held to the page's inputs' bounds) and the quick view.
+const trendTemplateScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [T, B, S, W] = await Promise.all([import("@/lib/trendTemplate"), import("@/lib/boundedRun"), import("@/lib/scanScopeDefaults"), import("@/lib/fetchWorkbookTickers")]);
+  const frame = String(spec.frame ?? "daily") as import("@/lib/trendTemplate").TrendFrame;
+  if (!(frame in T.TREND_FRAMES)) throw new Error("frame is daily, weekly or monthly");
+  const quick = String(spec.quick ?? "any") as import("@/lib/trendTemplate").TrendQuick;
+  if (!["any", "all", "near", "six"].includes(quick)) throw new Error("quick is any, all, near or six");
+  const params = { ...T.TREND_TEMPLATE_DEFAULTS };
+  for (const k of Object.keys(params) as (keyof typeof params)[]) {
+    const v = spec.params?.[k];
+    if (v === undefined || v === null) continue;
+    if (!Number.isFinite(Number(v))) throw new Error(`params.${k} is a number`);
+    const [min, max] = T.TREND_PARAM_BOUNDS[k];
+    params[k] = Math.min(max, Math.max(min, Number(v)));
+  }
+  const { asked, inScope } = await scopeOf(spec);
+  const rows = (await W.fetchWorkbookTickers()).map((t) => ({ ...t, inWorkbook: true })) as unknown as import("@/lib/groupScope").ScopeRow[];
+  const targets = B.scopeTargets(rows, { inScope, manual: new Set() });
+  const alert = T.trendTemplateScreenSpec(targets, frame, params, quick, null);
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: T.trendTemplateScreenName(frame, quick),
+    config: { groupScope: asked.length ? S.typedNamesScope(targets.map((t) => t.ticker)) : S.wholeWorkbookScope(), frame, params, quick },
+    asked: { frame, quick, passing: alert.spec.mode === "near" ? "at least 7 of 8" : "all 8", params },
+    names: targets.length, ...leftOut(asked, targets.map((t) => t.ticker)),
+  };
+};
+
+// ── Setups Screener (/setups-screener): the workbook's names in scope (none given = all of them) and the page's settings,
+// read as its table's run reads them (./pageRuns setupsAsked); the page's "Alert me" on them
+// (lib/setupsScreenDefaults setupsScreenSpec), with its column filters if any is set, else its top 10. Reopens on
+// those settings and filters, pinned to the names asked (none given: the whole workbook, no filter picked).
+const setupsScreenScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [SD, E, W] = await Promise.all([import("@/lib/setupsScreenDefaults"), import("@/lib/setupsScreenEngine"), import("@/lib/fetchWorkbookTickers")]);
+  const s = await setupsAsked(spec);
+  const fl = spec.filters && Object.keys(spec.filters).length
+    ? await filtersAsked(E.setupsColumns(s.horizon as import("@/lib/setupsScreenEngine").Horizon, s.consensus), spec.filters)
+    : { state: {} as ColumnFilterState, labels: [] as string[], active: 0 };
+  const { asked, inScope } = await scopeOf(spec);
+  const names = (await W.fetchWorkbookTickers()).map((t) => String(t.ticker)).filter(inScope);
+  const alert = SD.setupsScreenSpec({
+    asOf: "", universeTickers: names, consensusMode: s.consensus, consensusPresets: s.presets, algo: s.algo, exclusion: s.exclusion, selectedHorizon: s.horizon,
+    setupsBars: s.bars, enabledFeatures: s.enabled, nNeighbors: s.algoParams.n, dtwWindow: s.algoParams.dtwWindow, kernelH: s.algoParams.kernelH, regimeK: s.algoParams.regimeK,
+    active: fl.active, filters: fl.state,
+  });
+  if ("error" in alert) return { refused: alert.error };
+  return {
+    spec: alert.spec, summary: alert.summary, name: SD.setupsScreenName(s.consensus, s.algo, s.horizon, fl.active),
+    config: {
+      universeMode: "all", algo: s.algo, dtwWindow: s.algoParams.dtwWindow, kernelH: s.algoParams.kernelH, regimeK: s.algoParams.regimeK, nNeighbors: s.algoParams.n,
+      exclusion: s.exclusion, ...(s.bars === "weekly" ? { setupsBars: "weekly" } : {}), enabledFeatures: [...s.enabled], selectedHorizon: s.horizon, consensusMode: s.consensus,
+      consensusPresets: [...s.presets], asOf: "", classFilters: {}, classSearch: "", manualTickers: [], geoNations: [], geoExchanges: [], colFilters: fl.state,
+      universePin: asked.length ? pinOf(names) : null,
+    },
+    asked: {
+      algorithm: s.algo, ...s.algoParams, exclusion: s.exclusion, bars: s.bars, horizon: s.horizon,
+      ...(s.consensus ? { consensus: true, presets: [...s.presets] } : { features: [...s.enabled] }), ...(fl.active ? { filters: fl.labels } : { top: 10 }),
+    },
+    names: names.length, ...leftOut(asked, names),
+  };
+};
+
 export const SCREEN_SPECS: Record<string, ResearchRun> = {
   "research-screen-ranking": rankingScreen,
   "research-screen-heatmap-conviction": heatmapScreen,
   "research-screen-val-rerate": vrrScreen,
   "research-screen-ratings": ratingsScreen,
   "research-screen-short-interest": siScreen,
+  "research-screen-trend-template": trendTemplateScreen,
+  "research-screen-setups-screener": setupsScreenScreen,
 };

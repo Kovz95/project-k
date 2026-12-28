@@ -1293,6 +1293,86 @@ test("research-screen-ratings and -short-interest: the pages' \"Alert me\" throu
   }
 });
 
+test("research-screen-trend-template: the page's \"Alert me\" on the workbook's names in scope, its thresholds held to the inputs' bounds, the reopen scope, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-trend-template"] as typeof run;
+  const [T, SC] = await Promise.all([import("@/lib/trendTemplate"), import("@/lib/scanScopeDefaults")]);
+  const { fetchWorkbookTickers } = await import("@/lib/fetchWorkbookTickers");
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const book = await fetchWorkbookTickers();
+  const out = await S({ frame: "weekly", quick: "six", params: { aboveLowPct: 500, rsMin: 0.5, slopeMonths: 3 }, tickers: ["dn1", "UP1", "MID", "NOPE"] });
+  const params = { aboveLowPct: 300, withinHighPct: 25, rsMin: 1, slopeMonths: 3 };
+  // The page's targets: the scope's rows in its order, each named as its scope lists it.
+  const targets = book.filter((t) => ["DN1", "UP1", "MID"].includes(t.ticker)).map((t) => ({ ticker: t.ticker, name: t.name || t.ticker }));
+  const page = T.trendTemplateScreenSpec(targets, "weekly", params, "six", null);
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name], [page.spec, page.summary, "Trend Template · Weekly · 7+ of 8"], "the page's builder on its scope");
+  assert.equal(out.spec.mode, "near");
+  assert.deepEqual(out.config, { groupScope: SC.typedNamesScope(targets.map((t) => t.ticker)), frame: "weekly", params, quick: "six" }, "hydrateState's keys: the names typed into the scope");
+  assert.deepEqual([out.asked, out.names, out.left_out], [{ frame: "weekly", quick: "six", passing: "at least 7 of 8", params }, 3, ["NOPE"]]);
+  // None asked: every workbook name but the hidden, reopened on the whole workbook.
+  hiddenWb = ["FLAT"];
+  try {
+    const all = await S({});
+    assert.deepEqual([all.spec.targets.some((t: any) => t.ticker === "FLAT"), all.names, all.config.groupScope, all.spec.mode, all.name], [false, book.length - 1, SC.wholeWorkbookScope(), "all", "Trend Template · Daily · all 8"]);
+  } finally { hiddenWb = []; }
+  assert.deepEqual(await S({ tickers: ["NOPE"] }), { refused: "Nothing in scope: pick a group, add names or choose a basket." });
+  await assert.rejects(S({ frame: "hourly" }), /frame is daily, weekly or monthly/);
+  await assert.rejects(S({ quick: "most" }), /quick is any, all, near or six/);
+  // The nightly kind grades the spec's names.
+  const hits = await ADAPTERS["trend-template"](out.spec as never);
+  assert.ok(hits.every((h) => ["DN1", "UP1", "MID"].includes(h.subject) && h.direction === 1));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/TrendTemplate.tsx", "utf8");
+  for (const f of ["defaultName={trendTemplateScreenName(frame, quick)}", "getSpec={() => trendTemplateScreenSpec(targets, frame, params, quick, metricSel)}", "[min, max] = TREND_PARAM_BOUNDS[k]", "type Quick = TrendQuick;"]) assert.ok(src.includes(f), f);
+});
+
+test("research-screen-setups-screener: the page's \"Alert me\" on its settings as the table's run reads them, its column filters or its top 10, the reopen state, and the nightly kind reads it", async () => {
+  const S = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-setups-screener"] as typeof run;
+  const [SD, E, CF] = await Promise.all([import("@/lib/setupsScreenDefaults"), import("@/lib/setupsScreenEngine"), import("@/lib/columnFilters")]);
+  const { ADAPTERS } = await import("../server/alerts/adapters");
+  writes.length = 0;
+  const names = ["UP1", "MID", "DN1", "DN2"];
+  const out = await S({ tickers: [...names, "NOPE"], algo: "regime", regimeK: 3, horizon: "1M" });
+  const page = SD.setupsScreenSpec({
+    asOf: "", universeTickers: names, consensusMode: false, consensusPresets: SD.defaultSetupsConsensusPresets(), algo: "regime", exclusion: 252, selectedHorizon: "1M", setupsBars: "daily",
+    enabledFeatures: SD.defaultSetupsFeatures(), nNeighbors: 20, dtwWindow: 60, kernelH: 0, regimeK: 3, active: 0, filters: {},
+  });
+  assert.ok("spec" in page);
+  assert.deepEqual([out.spec, out.summary, out.name, out.spec.colFilters, out.spec.topN], [page.spec, page.summary, "Setups · regime · 1M · top 10", null, 10], "the page's builder, its top 10");
+  assert.deepEqual(out.config, {
+    universeMode: "all", algo: "regime", dtwWindow: 60, kernelH: 0, regimeK: 3, nNeighbors: 20, exclusion: 252, enabledFeatures: [...SD.defaultSetupsFeatures()], selectedHorizon: "1M",
+    consensusMode: false, consensusPresets: [...SD.defaultSetupsConsensusPresets()], asOf: "", classFilters: {}, classSearch: "", manualTickers: [], geoNations: [], geoExchanges: [], colFilters: {},
+    universePin: { name: "Nightly screen", tickers: names, savedAt: "", mode: "exact" },
+  }, "restoreWorkspace's keys, pinned to the names asked");
+  assert.deepEqual([out.names, out.left_out, out.asked.top, out.asked.features], [4, ["NOPE"], 10, [...SD.defaultSetupsFeatures()]]);
+  // Filters: by key or label as the boxes set them, on the columns the page shows for the horizon and mode.
+  const cols = E.setupsColumns("3M", true), med = cols.find((c) => c.key === "median")!.label!;
+  const f = await S({ tickers: names, consensus: true, presets: ["Trend", "Momentum"], filters: { [med.toLowerCase()]: ">0", verdict: ["Strong", "Moderate"] } });
+  let state = {};
+  for (const [k, v] of [["median", ">0"], ["verdict", ["Strong", "Moderate"]]] as const) state = CF.withFilter(state, k, v as never);
+  assert.deepEqual([f.spec.colFilters, f.spec.consensusMode, Object.keys(f.spec.presets), f.config.colFilters, f.name, f.asked.filters], [state, true, ["Trend", "Momentum"], state, "Setups · consensus · 3M · filtered", [med, cols.find((c) => c.key === "verdict")!.label]]);
+  assert.match(f.summary, /newly pass all 2 column filters/);
+  await assert.rejects(S({ filters: { mean: ">0" }, consensus: true }), /no column "mean"/, "the consensus table has no mean");
+  // None asked: the whole workbook, no pin.
+  hiddenWb = ["FLAT"];
+  try {
+    const all = await S({});
+    assert.deepEqual([all.spec.tickers.includes("FLAT"), all.config.universePin, "left_out" in all], [false, null, false]);
+  } finally { hiddenWb = []; }
+  // The table run's refusals are the screen's.
+  await assert.rejects(S({ algo: "nope" }), /no algorithm "nope"/);
+  await assert.rejects(S({ n: 7 }), /n is one of 10, 20, 30, 50, 100/);
+  assert.deepEqual(await S({ tickers: ["NOPE"] }), { refused: "Universe is empty" });
+  // The nightly kind reads the spec: the page's run on each name, its top 10 by composite.
+  const hits = await ADAPTERS["setups-screener"](out.spec as never);
+  assert.ok(hits.length > 0 && hits.every((h) => names.includes(h.subject) && h.key.endsWith("|top10")));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/SetupsScreener.tsx", "utf8");
+  for (const s of ["defaultName={setupsScreenName(consensusMode, algo, selectedHorizon, cf.active.length)}", "getSpec={() => setupsScreenSpec({ asOf, universeTickers, consensusMode, consensusPresets, algo, exclusion, selectedHorizon, setupsBars, enabledFeatures, nNeighbors, dtwWindow, kernelH, regimeK, active: cf.active.length, filters: cf.filters })}"]) assert.ok(src.includes(s), s);
+  assert.match(fs.readFileSync("server/alerts/pageRuns.ts", "utf8"), /const \{ enabled, algo, bars, horizon, consensus, presets, exclusion, algoParams \} = await setupsAsked\(spec\);/, "the table's run reads its settings the same way");
+});
+
 test("research-ranking: Validate on the tab's own run, its fitted weights, the tab's settings, and its refusals", async () => {
   const R = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-ranking"] as typeof run;
   const [V, VD] = await Promise.all([import("@/lib/rankingValidateRun"), import("@/lib/rankingValidateDefaults")]);

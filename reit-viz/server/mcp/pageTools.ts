@@ -8,7 +8,7 @@
 // its run in the screens' worker (server/alerts/pageRuns.ts PAGE_RUNS) and shapes the answer. The run itself is
 // never written here: it is the page's code, run in the worker through a try, one at a time, nothing stored.
 import { z } from "zod";
-import { settingOf } from "./settingDoc";
+import { choiceOf, settingOf } from "./settingDoc";
 import { PAGE_SCREENS, screenListed, screenShown } from "./pageScreens";
 import { JUDGE_PRESETS } from "@/lib/pairRankPresets";
 import { CORR_MODES, CORR_SAMPLES, DISLOC_DEFAULTS, DISLOC_MODES, MATRIX_DEFAULTS, PAIRWISE_DEFAULTS } from "@/lib/correlationRuns";
@@ -79,12 +79,6 @@ export interface PageTool {
 function page<S extends z.ZodRawShape>(t: Omit<PageTool, "settings" | "go"> & { settings: S; go(a: z.infer<z.ZodObject<S>>, x: Go): Promise<Row> }): PageTool {
   return { ...t, settings: z.object(t.settings).strict(), go: t.go as PageTool["go"] };
 }
-
-/** One of a page's numeric choices: the select's values, its default the page's. */
-const choiceOf = (vals: readonly (number | { value: number })[], dflt: number) => {
-  const lits = vals.map((v) => z.literal(typeof v === "number" ? v : v.value));
-  return z.union(lits as unknown as [z.ZodLiteral<number>, z.ZodLiteral<number>, ...z.ZodLiteral<number>[]]).default(dflt);
-};
 
 const running = (t: Row) => ({ running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call run_page again with the same arguments to read it (or start_job, which waits)" });
 

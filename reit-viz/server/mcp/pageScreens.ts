@@ -13,11 +13,14 @@
 import { z } from "zod";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { settingOf } from "./settingDoc";
+import { choiceOf, settingOf } from "./settingDoc";
 import { FUNDAMENTAL_PRINTS_NAME, fundamentalPrintsScreen } from "@/lib/fundamentalPrintScreen";
 import { CLASSIFICATION_KEYS } from "@/lib/classificationKeys";
 import { LOOKBACKS as VRR_LOOKBACKS, VRR_DEFAULTS as VRR, VRR_BASES, VRR_IND_BASES, VRR_LEVEL_MODES } from "@/lib/vrrDefaults";
 import { MA_TYPES } from "@/lib/maEngine";
+import { TREND_PARAM_BOUNDS as TT_BOUNDS, TREND_TEMPLATE_DEFAULTS as TT } from "@/lib/trendTemplate";
+import { SETUPS_SCREEN_CHOICES as ST_CHOICES, SETUPS_SCREEN_DEFAULTS as ST } from "@/lib/setupsScreenDefaults";
+import { algoKeys, defaultFeatures as SS_FEATURES, featurePresets } from "@/lib/similarSetupsAlgorithms";
 
 type Row = Record<string, any>;
 type TryRun = ReturnType<typeof tryKit>["tryRun"];
@@ -189,6 +192,56 @@ export const PAGE_SCREENS: PageScreen[] = [
       source: z.enum(["workbook", "finra"]).default("workbook").describe("the workbook's short interest, or FINRA's consolidated figures"),
     },
     build: (s, x) => onPage("short-interest", () => ({ filters: s.filters, source: s.source }))(s, x),
+  }),
+  // ── Trend Template (/trend-template). ──
+  screen({
+    screen: "trend_template", kind: "trend-template", page: "Trend Template", at: "/trend-template",
+    does: "a name newly passing the eight Trend Template criteria (or seven of them)",
+    about: [
+      "The page's \"Alert me\": every night each name is graded on the eight criteria (price above its rising averages, near its high, well off its low, RS from the site's nightly table) on frame bars,",
+      "and a name that newly passes all 8 (quick any or all) or at least 7 (quick near or six, the page's 7 of 8 and 6+ views) is a hit. A try answers every name passing now.",
+      "Graded on price, as alerts are. The thresholds are the page's inputs, held to their bounds. The names are tickers or a saved list on the workbook; none = the whole workbook.",
+    ].join(" "),
+    names: "optional", presetKey: null,
+    reopens: "its Inbox cards open the Trend Template on these names typed into its scope (every workbook name when none were), with this frame, these thresholds and this quick view",
+    settings: {
+      frame: z.enum(["daily", "weekly", "monthly"]).default("daily").describe("the bars graded (monthly is the page's experimental frame)"),
+      quick: z.enum(["any", "all", "near", "six"]).default("any").describe("the page's quick view: any or all report all 8 passed; near or six at least 7 of 8"),
+      above_low_pct: z.number().min(TT_BOUNDS.aboveLowPct[0]).max(TT_BOUNDS.aboveLowPct[1]).default(TT.aboveLowPct).describe("C6: at least this % above the 52-week low"),
+      within_high_pct: z.number().min(TT_BOUNDS.withinHighPct[0]).max(TT_BOUNDS.withinHighPct[1]).default(TT.withinHighPct).describe("C7: at most this % below the 52-week high"),
+      rs_min: z.number().int().min(TT_BOUNDS.rsMin[0]).max(TT_BOUNDS.rsMin[1]).default(TT.rsMin).describe("C8: the least RS rating"),
+      slope_months: z.number().int().min(TT_BOUNDS.slopeMonths[0]).max(TT_BOUNDS.slopeMonths[1]).default(TT.slopeMonths).describe("C3: months the slow average must have been rising"),
+    },
+    build: (s, x) => onPage("trend-template", () => ({
+      frame: s.frame, quick: s.quick, params: { aboveLowPct: s.above_low_pct, withinHighPct: s.within_high_pct, rsMin: s.rs_min, slopeMonths: s.slope_months },
+    }))(s, x),
+  }),
+  // ── Setups Screener (/setups-screener). ──
+  screen({
+    screen: "setups_screener", kind: "setups-screener", page: "Setups Screener", at: "/setups-screener",
+    does: "a name entering the top 10 by composite, or newly passing every column filter set",
+    about: [
+      "The page's \"Alert me\": every night the analog screen runs again (Similar Setups' search on each name, then the page's composite at the horizon),",
+      "and a name entering the top 10 by composite is a hit; with filters, a name newly passing every one instead. A try answers today's. The settings are run_page setups_screen's.",
+      "filters: a column, by its key or its label, and its filter as the column's box takes it (>0.5, 1-3, blank). The names are tickers or a saved list on the workbook; none = the whole workbook.",
+      "No composite has been shown to predict returns.",
+    ].join(" "),
+    names: "optional", presetKey: "reit-viz:setups-screener:presets",
+    reopens: "its Inbox cards open the Setups Screener on these settings and filters, pinned to the names asked (the whole workbook when none were)",
+    settings: {
+      features: z.array(z.string().min(1).max(80)).min(1).max(40).optional().describe(`the page's feature keys (default ${SS_FEATURES.join(", ")}; page_runs { run: "similar_setups" } lists them)`),
+      algorithm: z.enum(algoKeys as [string, ...string[]]).default(ST.algo),
+      neighbors: choiceOf(ST_CHOICES.n, ST.n), exclude_last: choiceOf(ST_CHOICES.exclusion, ST.exclusion).describe("bars before today left out of the search"),
+      dtw_window: choiceOf(ST_CHOICES.dtwWindow, ST.dtwWindow), kernel_h: choiceOf(ST_CHOICES.kernelH, ST.kernelH).describe("0 = auto"), regime_k: choiceOf(ST_CHOICES.regimeK, ST.regimeK),
+      bars: z.enum(ST_CHOICES.bars).default(ST.bars), horizon: z.enum(ST_CHOICES.horizon).default(ST.horizon),
+      consensus: z.boolean().default(false),
+      presets: z.array(z.enum(Object.keys(featurePresets) as [string, ...string[]])).min(1).max(20).optional().describe("the consensus' presets (default all but Classic (6))"),
+      filters: z.record(z.union([z.string().max(200), z.array(z.string().max(200)).max(200)])).optional().describe("column → its filter, as the column's box takes it (none: the top 10)"),
+    },
+    build: (s, x) => onPage("setups-screener", () => ({
+      features: s.features, algo: s.algorithm, n: s.neighbors, exclusion: s.exclude_last, dtwWindow: s.dtw_window, kernelH: s.kernel_h, regimeK: s.regime_k,
+      bars: s.bars, horizon: s.horizon, consensus: s.consensus, presets: s.presets, filters: s.filters,
+    }))(s, x),
   }),
 ];
 

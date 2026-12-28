@@ -9,3 +9,7 @@ export const SCAN_DATE_PRESETS = ["3m", "6m", "1y", "2y", "3y", "5y", "10y"] as 
 export const typedNamesScope = (names: string[]) => ({
   source: "workbook" as const, filters: {}, nations: [] as string[], exchanges: [] as string[], manual: names, limit: null, start: "blank" as const,
 });
+/** A group scope that is every workbook name: nothing picked, nothing typed, and "nothing picked" means everything. */
+export const wholeWorkbookScope = () => ({
+  source: "workbook" as const, filters: {}, nations: [] as string[], exchanges: [] as string[], manual: [] as string[], limit: null, start: "all" as const,
+});

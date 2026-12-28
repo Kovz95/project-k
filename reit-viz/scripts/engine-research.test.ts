@@ -159,6 +159,7 @@ const SERVER_PATHS: Record<string, string> = {
   "server/alerts/adapters.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/alerts/research.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/alerts/pageRuns.ts": "only server/alerts/worker.ts imports it: a worker entry",
+  "server/alerts/pageScreenSpecs.ts": "only server/alerts/worker.ts imports it: a worker entry",
   "server/dailyRanks/index.ts": "the schedule and routes: setupHash and the list's shape; the lists are made in its worker",
   "server/mcp/siteTools.ts": "daily_ranks' Sizes view: aloneRanks (lib/dailyRank, through lib/dailySizesView) orders the list's stored own readings, and Pair Rank's composites (lib/pairRankComposites) name and check judges by the judges' table; the judge builder's tools (judgeBuilder) await engineOnNode() before reading the builder's indicators (lib/indicatorCompute's catalog, whose undeclared lines are read off synthetic bars, as the builder reads them; asserted above). No tool reads an indicator on a name's bars",
   "server/dailyRanks/worker.ts": "a worker entry",

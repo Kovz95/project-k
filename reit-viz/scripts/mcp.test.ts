@@ -11017,7 +11017,7 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
 
   // page_runs lists them, and each one's settings read off its schema.
   const listed = (await run("page_runs", {})).data;
-  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest"]);
+  assert.deepEqual(listed.screens.map((x: { screen: string }) => x.screen), ["fundamental_prints", "ranking", "heatmap_conviction", "val_rerate", "ratings", "short_interest", "trend_template", "setups_screener"]);
   const rk = (await run("page_runs", { screen: "ranking" })).data;
   assert.deepEqual([rk.kind, rk.at, rk.try_with, rk.save_with, rk.settings.avg_days.default, Object.keys(rk.settings)], ["ranking", "/ranking", "page_screen", "save_page_screen", 0,
     ["template", "metrics", "weights", "lower_is_better", "higher_is_better", "avg_days"]]);
@@ -11082,11 +11082,14 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
   let open!: () => void;
   // Each page's: what page_screen sends the page's builder (its settings as the worker reads them, the page's
   // defaults filled in), and what the save posts (the page's kind, address, preset kind and the builder's answer).
-  const pages: [string, string, Record<string, unknown>, Record<string, unknown>, string, string][] = [
+  const pages: [string, string, Record<string, unknown>, Record<string, unknown>, string, string | null][] = [
     ["heatmap_conviction", "heatmap-conviction", { min_z: 1.5, reference: "history" }, { reference: "history", groupBy: "subindustry", peerScope: "group", trailingDays: 250, minZ: 1.5 }, "/heatmap", "page:heatmap"],
     ["val_rerate", "val-rerate", { metrics: ["Dividend Yield"], lookback: "3Y" }, { metrics: ["Dividend Yield"], anchor: "percent", move: 20, maType: "EMA", maPeriod: 200, maOn: "price", lookback: "3Y", basis: "trailing" }, "/val-rerate", "page:val-rerate"],
     ["ratings", "ratings", { filters: { "Buy %": ">60", group: ["Office", "Retail"] } }, { filters: { "Buy %": ">60", group: ["Office", "Retail"] }, groupBy: "subindustry" }, "/ratings", "page:ratings"],
     ["short_interest", "short-interest", { filters: { siPct: ">=8" }, source: "finra" }, { filters: { siPct: ">=8" }, source: "finra" }, "/short-interest", "page:short-interest"],
+    ["trend_template", "trend-template", { frame: "weekly", quick: "near", rs_min: 80 }, { frame: "weekly", quick: "near", params: { aboveLowPct: 30, withinHighPct: 25, rsMin: 80, slopeMonths: 1 } }, "/trend-template", null],
+    ["setups_screener", "setups-screener", { algorithm: "regime", regime_k: 3, consensus: true, presets: ["Trend"], filters: { median: ">0" } },
+      { algo: "regime", n: 20, exclusion: 252, dtwWindow: 60, kernelH: 0, regimeK: 3, bars: "daily", horizon: "3M", consensus: true, presets: ["Trend"], filters: { median: ">0" } }, "/setups-screener", "reit-viz:setups-screener:presets"],
   ];
   for (const [screen, kind, settings, sent, route, presetKey] of pages) {
     const b = { ...built, spec: { kind, n: 3 }, name: `${kind} · mine`, config: { kind } };
@@ -11103,11 +11106,13 @@ test("page_screen and save_page_screen: a page's own nightly screen, built by th
   assert.match((await run("page_screen", { screen: "heatmap_conviction", settings: { min_z: 3 } })).error!, /heatmap_conviction's settings: min_z/, "the page's |z|≥ buttons only");
   assert.match((await run("page_screen", { screen: "ratings", settings: {} })).error!, /ratings's settings: filters: Required/);
   assert.match((await run("page_screen", { screen: "val_rerate", settings: { lookback: "4Y" } })).error!, /val_rerate's settings: lookback/);
+  assert.match((await run("page_screen", { screen: "trend_template", settings: { rs_min: 100 } })).error!, /trend_template's settings: rs_min/, "the page's input's bounds");
+  assert.match((await run("page_screen", { screen: "setups_screener", settings: { neighbors: 7 } })).error!, /setups_screener's settings: neighbors/, "the page's choices");
   site.tryGate = new Promise<void>((r) => { open = r; });
   site.tryData["research-screen-ranking"] = { ...built, name: "Ranking · slow" };
   const pending = run("save_page_screen", { screen: "ranking", tickers: ["AAA", "BBB", "CCC", "GLOB"], settings: { metrics: ["Dividend Yield"], avg_days: 5 } });
   const waiting = (await pending).data;
-  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 6]);
+  assert.deepEqual([waiting.saved, waiting.running, site.screens.length], [false, true, before + 8]);
   open(); site.tryGate = null;
   await tryRuns.busy();
   site.screens = site.screens.slice(0, before);
