@@ -8,7 +8,7 @@
 // a wall window renders is persisted by the window itself.
 import { useEffect, useMemo, useState } from "react";
 import { loadServerPref, saveServerPref } from "@/lib/serverPrefs";
-import { parseGrid, type GridLayout } from "@/components/GridLayoutPicker";
+import type { GridLayout } from "@/components/GridLayoutPicker";
 import { useBaskets, type Basket } from "@/lib/useBaskets";
 import { getTickersRaw, type TickerMeta } from "@/lib/dataService";
 import { useExcludedTickers } from "@/lib/excludedTickers";
@@ -17,12 +17,14 @@ import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTick
 import { postWall, onWall } from "@/lib/wallChannel";
 import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
-import { resolveSavedScope, type SavedScope } from "@/lib/scopeResolve";
+import { resolveSavedScope, scopeSymbolOf, type SavedScope } from "@/lib/scopeResolve";
+import { MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import type { ScopeRow } from "@/lib/groupScope";
-import { useReclassificationOverrides } from "@/lib/reclassificationOverrides";
+import { useReclassificationOverrides, type OverridesMap } from "@/lib/reclassificationOverrides";
 import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 import { useDataRev } from "@/lib/dataRefresh";
+import { setTileOverride, wallPageCount, wallPageSize } from "@/lib/wallCardEdits";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -130,21 +132,6 @@ export function effectiveTileTemplate(wall: Wall, ticker: string): {
   };
 }
 
-/** Set (or clear with null) a ticker's override; returns the new wall.
- *  Fields left undefined in `override` are removed; an override with
- *  nothing left is dropped. */
-export function setTileOverride(wall: Wall, ticker: string, override: TileOverride | null): Wall {
-  const tk = ticker.toUpperCase();
-  const next: Record<string, TileOverride> = { ...(wall.tileOverrides ?? {}) };
-  const clean = override ? { ...override } : null;
-  if (clean && clean.metrics && clean.metrics.length === 0) delete clean.metrics;
-  if (clean && clean.overlayClose == null) delete clean.overlayClose;
-  if (clean && !clean.indicators) delete clean.indicators;
-  if (clean && (!clean.view || Object.keys(clean.view).length === 0)) delete clean.view;
-  if (!clean || (!clean.metrics && clean.overlayClose == null && !clean.indicators && !clean.view)) delete next[tk]; else next[tk] = clean;
-  return { ...wall, tileOverrides: Object.keys(next).length ? next : undefined };
-}
-
 /** Do any tiles carry their own indicators or view toggles (i.e. differ
  *  from the wall default)? Used before switching Sync on. */
 export function wallTilesDiffer(wall: Wall): boolean {
@@ -186,37 +173,15 @@ export function applyTileEdit(wall: Wall, ticker: string, edit: { indicators?: A
   });
 }
 
-/** Human list of what an indicator config contains ("SMA×2, RSI, BOLLINGER"). */
-const IND_BOOKKEEPING = new Set(["hiddenSubCharts", "subTransforms", "subPaneOrder", "showLookbackWindow", "rsiFreq", "maFreq"]);
-export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
-  if (!ind) return [];
-  const out: string[] = [];
-  for (const [k, v] of Object.entries(ind as Record<string, unknown>)) {
-    if (IND_BOOKKEEPING.has(k) || v == null || v === false) continue;
-    if (Array.isArray(v)) { if (v.length) out.push(k.toUpperCase()); continue; }
-    if (typeof v === "object") {
-      const entries = Object.entries(v as Record<string, unknown>);
-      if (k === "maLines" || k === "instances") {
-        for (const [t, list] of entries) if (Array.isArray(list) && list.length) out.push(list.length > 1 ? `${t.toUpperCase()}×${list.length}` : t.toUpperCase());
-        continue;
-      }
-      if (k === "indicatorOverlays" || k === "registry") { for (const [t] of entries) out.push(t.toUpperCase()); continue; }
-      if (!entries.length) continue;
-    }
-    out.push(k.toUpperCase());
-  }
-  return [...new Set(out)];
-}
+// The card's label for a tile's indicators lives in lib/wallCardEdits (no React), which the connector reads too.
+export { summarizeIndicators } from "@/lib/wallCardEdits";
 
 // The store's key, the tile default, ids and the first-run seed live in lib/wallDefs (no React), which the
 // connector's save_wall builds a wall with too.
 export { WALLS_PREF_KEY, DEFAULT_WALL_METRIC, newWallId, seedWalls } from "@/lib/wallDefs";
 
-export function wallPageSize(wall: Wall): number {
-  if (wall.pageSize && wall.pageSize > 0) return wall.pageSize;
-  const { cols, rows } = parseGrid(wall.layout);
-  return cols * rows;
-}
+// Tiles a page and a tile's own settings, with the card's other edits, live in lib/wallCardEdits (no React).
+export { wallPageSize, setTileOverride };
 
 /** Resolve the wall's ticker list from its source (unsorted). `metas` = getTickers()
  *  (the FULL list) — so a "universe" source must drop the workbook exclusions
@@ -241,6 +206,47 @@ export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerM
   }
   const seen = new Set<string>();
   return out.map((t) => t.toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
+}
+
+/** A group pairs wall's legs (pages/Walls WallGroupEditor's `ranked`): the group's members, the largest by market cap
+ *  first, once each, the first MAX_PAIR_LEGS of them; `total` is how many names the group has. */
+export function wallGroupPairLegs(members: ScopeRow[]): { legs: string[]; total: number } {
+  const seen = new Set<string>();
+  const syms = [...members]
+    .sort((a, b) => (Number(b.marketCapMM) || 0) - (Number(a.marketCapMM) || 0))
+    .map((r) => (scopeSymbolOf(r) ?? "").toUpperCase())
+    .filter((t) => t && !seen.has(t) && seen.add(t));
+  return { legs: syms.slice(0, MAX_PAIR_LEGS), total: syms.length };
+}
+
+/** The workbook rows a wall reads (useWallTickers): every workbook name, with the reclassifications from Universe ›
+ *  Workbook / Global applied (group walls follow them). */
+export const wallMetas = (rawMetas: TickerMeta[], overrides: OverridesMap): TickerMeta[] => applyClassOverrides(rawMetas as any[], overrides) as TickerMeta[];
+
+/** Only a global group wall pays for the 9,414-name file. */
+export const wallNeedsGlobal = (wall: Wall | undefined): boolean => wall?.source.kind === "class" && wall.source.scope.source === "global";
+
+/** The Global rows a global group wall reads, as loaded: a wall lists companies, not the rows the alert database no
+ *  longer lists. */
+export async function wallGlobalRecords(): Promise<ScopeRow[]> {
+  const g = await import("@/lib/globalUniverse");
+  return (await g.loadGlobalRecords()).filter((r) => !g.isDelistedGlobal(r)) as ScopeRow[];
+}
+
+/** Those rows with the reclassifications applied. */
+export const wallGlobalRows = (rawGlobalRows: ScopeRow[], rawMetas: TickerMeta[], overrides: OverridesMap): ScopeRow[] =>
+  effectiveGlobalRows(rawGlobalRows as any[], rawMetas as any[], overrides) as ScopeRow[];
+
+/** The names left off a wall: the workbook's hidden names, and a global group's the Global Universe's too. */
+export const wallExcludedSet = (needsGlobal: boolean, excluded: Set<string>, excludedGlobal: Set<string>): Set<string> =>
+  needsGlobal ? new Set([...excluded, ...excludedGlobal]) : excluded;
+
+/** A group wall's tiles outside the workbook, which plot prices only (useWallTickers' names and price-only flags). */
+export function wallPriceOnlyMetas(wall: Wall | undefined, metas: TickerMeta[], globalRows: ScopeRow[]): TickerMeta[] {
+  if (wall?.source.kind !== "class") return [];
+  return resolveSavedScope(wall.source.scope, metas as ScopeRow[], globalRows)
+    .filter((r) => !r.inWorkbook)
+    .map((r) => ({ ticker: r.symbol, name: r.name ?? r.symbol, priceOnly: true }) as unknown as TickerMeta);
 }
 
 /** Price metrics exist for any name; everything else needs a workbook. */
@@ -302,42 +308,8 @@ export function orderWallTickers(wall: Wall, tickers: string[], latest?: Map<str
   return arr.map((x) => x.t);
 }
 
-export function wallPageCount(wall: Wall, tickers: string[]): number {
-  const fromSlots = wall.slots ? Object.keys(wall.slots).length : 0;
-  return Math.max(1, Math.ceil(tickers.length / wallPageSize(wall)), fromSlots);
-}
-
-/** Tickers for page `page` (0-based). Manual slot overrides win when present. */
-export function wallPageTickers(wall: Wall, tickers: string[], page: number): (string | null)[] {
-  const size = wallPageSize(wall);
-  const override = wall.slots?.[String(page)];
-  if (override) return override.slice(0, size);
-  return tickers.slice(page * size, (page + 1) * size);
-}
-
-/** Every page as an explicit, size-padded slot array (what the arranger edits). */
-export function materializeSlots(wall: Wall, ordered: string[]): Record<string, (string | null)[]> {
-  const size = wallPageSize(wall);
-  const pages = wallPageCount(wall, ordered);
-  const out: Record<string, (string | null)[]> = {};
-  for (let p = 0; p < pages; p++) {
-    const row = wallPageTickers(wall, ordered, p).slice();
-    while (row.length < size) row.push(null);
-    out[String(p)] = row;
-  }
-  return out;
-}
-
-/** Swap two slots (possibly across pages); returns a wall with explicit slots. */
-export function swapSlots(wall: Wall, ordered: string[], from: { page: number; idx: number }, to: { page: number; idx: number }): Wall {
-  const slots = materializeSlots(wall, ordered);
-  const a = slots[String(from.page)], b = slots[String(to.page)];
-  if (!a || !b) return wall;
-  const tmp = a[from.idx] ?? null;
-  a[from.idx] = b[to.idx] ?? null;
-  b[to.idx] = tmp;
-  return { ...wall, slots };
-}
+// A wall's pages and the arranger's slots live in lib/wallCardEdits (no React), which the connector's arrange_wall reads.
+export { wallPageCount, wallPageTickers, materializeSlots, swapSlots } from "@/lib/wallCardEdits";
 
 /** Remove a ticker from a list/universe wall (universe becomes a frozen list). */
 export function removeTickerFromWall(wall: Wall, ticker: string, currentTickers: string[]): Wall {
@@ -469,6 +441,19 @@ export function useWalls(): { walls: Wall[]; ready: boolean } {
 
 let metasCache: TickerMeta[] | null = null;
 
+/** The series a metric sort reads (useWallTickers), or null when the wall isn't sorted by a metric. */
+export function wallSortMetricOf(wall: Wall | undefined): string | null {
+  return wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
+}
+
+/** The order a wall's tiles take (useWallTickers): its source's tiles sorted, a metric sort on the latest values (a
+ *  pair's from its legs'). The arranger and the connector's arrange_wall read the pages from it. */
+export function orderedWallTickers(wall: Wall, raw: string[], baskets: Basket[], latest?: Map<string, number | null>): string[] {
+  let map = latest;
+  if (map && wall.source.kind === "pairs") map = withPairLatest(raw, new Set(wallPairLegs(wall, baskets)), map);
+  return orderWallTickers(wall, raw, map);
+}
+
 /** Ordered ticker list for a wall: source → sort (with latest values when
  *  sorting by metric). Shared by the index/arranger and the wall page. */
 export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pages: number; metas: TickerMeta[] } {
@@ -483,21 +468,18 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, []);
   // Group walls follow reclassifications from Universe › Workbook / Global (one store).
   const overrides = useReclassificationOverrides();
-  const metas = useMemo(() => applyClassOverrides(rawMetas as any[], overrides) as TickerMeta[], [rawMetas, overrides]);
-  const sortMetric = wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
+  const metas = useMemo(() => wallMetas(rawMetas, overrides), [rawMetas, overrides]);
+  const sortMetric = wallSortMetricOf(wall);
   const [latest, setLatest] = useState<{ metric: string; map: Map<string, number | null> } | null>(null);
-  // Only a global group wall pays for the 9,414-name file.
-  const needsGlobal = wall?.source.kind === "class" && wall.source.scope.source === "global";
+  const needsGlobal = wallNeedsGlobal(wall);
   const excludedGlobal = useExcludedTickers("global");
   const [rawGlobalRows, setGlobalRows] = useState<ScopeRow[]>([]);
-  const globalRows = useMemo(() => effectiveGlobalRows(rawGlobalRows as any[], rawMetas as any[], overrides) as ScopeRow[], [rawGlobalRows, rawMetas, overrides]);
+  const globalRows = useMemo(() => wallGlobalRows(rawGlobalRows, rawMetas, overrides), [rawGlobalRows, rawMetas, overrides]);
   useEffect(() => {
     if (!needsGlobal) return;
     let alive = true;
-    import("@/lib/globalUniverse")
-      // A wall lists companies: not the rows the alert database no longer lists.
-      .then(async (g) => (await g.loadGlobalRecords()).filter((r) => !g.isDelistedGlobal(r)))
-      .then((recs) => { if (alive) setGlobalRows(recs as ScopeRow[]); })
+    wallGlobalRecords()
+      .then((recs) => { if (alive) setGlobalRows(recs); })
       .catch(() => {});
     return () => { alive = false; };
   }, [needsGlobal]);
@@ -510,19 +492,14 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   }, [sortMetric, dataRev]);
   const tickers = useMemo(() => {
     if (!wall) return [];
-    const raw = resolveWallTickers(wall, baskets, metas, needsGlobal ? new Set([...excluded, ...excludedGlobal]) : excluded, globalRows);
-    let map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
-    if (map && wall.source.kind === "pairs") map = withPairLatest(raw, new Set(wallPairLegs(wall, baskets)), map);
-    return orderWallTickers(wall, raw, map);
+    const raw = resolveWallTickers(wall, baskets, metas, wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
+    return orderedWallTickers(wall, raw, baskets, sortMetric && latest?.metric === sortMetric ? latest.map : undefined);
   }, [wall, baskets, metas, sortMetric, latest, excluded, excludedGlobal, needsGlobal, globalRows]);
   const pages = wall ? wallPageCount(wall, tickers) : 1;
   // Names and the price-only flag for tiles outside the workbook.
   const allMetas = useMemo(() => {
     if (wall?.source.kind !== "class") return metas;
-    const extra = resolveSavedScope(wall.source.scope, metas as ScopeRow[], globalRows)
-      .filter((r) => !r.inWorkbook)
-      .map((r) => ({ ticker: r.symbol, name: r.name ?? r.symbol, priceOnly: true }) as unknown as TickerMeta);
-    return [...metas, ...extra];
+    return [...metas, ...wallPriceOnlyMetas(wall, metas, globalRows)];
   }, [wall, metas, globalRows]);
   return { tickers, pages, metas: allMetas };
 }

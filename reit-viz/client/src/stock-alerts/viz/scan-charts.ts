@@ -257,13 +257,18 @@ export function stashScanChart(spec: ScanChartSpec): void {
   try { sessionStorage.setItem(KEY, JSON.stringify(spec)); } catch { /* storage full or off: Charts opens as usual */ }
 }
 
+/** Whether a hand-off holds a view Charts can open (peekScanChart's check; a link's, lib/chartLinks, adds its own). */
+export function isScanChartSpec(s: ScanChartSpec | null | undefined): s is ScanChartSpec {
+  return !(!s || s.v !== 1 || !s.ticker || !Array.isArray(s.panes) || !s.panes.length);
+}
+
 /** Read without clearing (a state initializer may run twice); clearScanChart() once mounted. */
 export function peekScanChart(now = Date.now()): ScanChartSpec | null {
   try {
     const raw = sessionStorage.getItem(KEY);
     if (!raw) return null;
     const s = JSON.parse(raw) as ScanChartSpec;
-    if (!s || s.v !== 1 || !s.ticker || !Array.isArray(s.panes) || !s.panes.length) return null;
+    if (!isScanChartSpec(s)) return null;
     if (typeof s.createdAt === "number" && now - s.createdAt > MAX_AGE_MS) return null;
     return s;
   } catch {
