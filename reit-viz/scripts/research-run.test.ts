@@ -7163,3 +7163,124 @@ test("TVA on pairs and on the names as one basket: the oscillator on that series
   // The page: a pair's load is daily whatever the picker says.
   assert.ok(fs.readFileSync("client/src/lib/tvaEngine.ts", "utf8").includes('const freq = (runMode === "pair" || runMode === "pairCombo") ? "daily" : resampleMode;'));
 });
+
+// ── Dual MA on a metric, on pairs and on the names as one basket ──
+test("Dual MA on a metric, on pairs and on the names as one basket: the backtest on that series, trade by trade", async () => {
+  const n = axis.length;
+  // The page has no date range: every bar the site holds. A metric as the site answers it (the fixture's formula).
+  const yieldOf = (t: string) => series[t].map((v, k) => 0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900);
+  const ratioOf = (a: string, b: string) => series[a].map((v, i) => v / series[b][i]), indexOf = (tickers: string[]) => basketIndex(tickers);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1", names: Subject = { kind: "names" };
+  // Finished weeks (Monday to Sunday) and months: each one's last bar.
+  const endsOf = (periodOf: (d: string) => string) => {
+    const ends: number[] = [];
+    for (let i = 0; i < n; i++) if (i === n - 1 || periodOf(axis[i + 1]) !== periodOf(axis[i])) ends.push(i);
+    for (let t = Date.parse(`${axis[n - 1]}T00:00:00Z`) + 864e5; periodOf(new Date(t).toISOString().slice(0, 10)) === periodOf(axis[n - 1]); t += 864e5) {
+      const dow = new Date(t).getUTCDay();
+      if (dow !== 0 && dow !== 6) { ends.pop(); break; }
+    }
+    return ends;
+  };
+  const ENDS: Record<string, number[]> = { daily: axis.map((_, i) => i), weekly: endsOf((d) => String(Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7))), monthly: endsOf((d) => d.slice(0, 7)) };
+  const onBars = (x: number[], frequency: string) => ENDS[frequency].map((i) => x[i]), datesOf = (frequency: string) => ENDS[frequency].map((i) => axis[i]);
+  const six = (v: number) => +v.toPrecision(6);
+  const statsOf = (r: ReturnType<typeof runBacktest>) => Object.fromEntries(Object.entries(r.stats).map(([k, v]) => [k, v === Infinity ? "inf" : Number.isFinite(v) ? six(v as number) : null]));
+
+  // ── Optimize: each kept configuration's statistics are the backtest's on that series, and the best one's position now.
+  const op = OPT.find((x) => x.key === "dualma")!;
+  const optRun = async (subject: Subject, frequency: string, settings: Record<string, unknown> = {}, list?: { ticker: string; name: string }[]) => {
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency }, op.settings.parse(settings) as never, subject)));
+    return { spec, rows: (await (RESEARCH[op.kind] as (x: any) => Promise<any>)({ ...spec, list: subjectMetas(subject) ?? list, top: 3 })).rows as any[] };
+  };
+  let configs = 0;
+  const holdRow = (row: any, signal: number[], dates: string[], frequency: string, trade: number[] | null, what: string) => {
+    assert.ok(!row.none && row.configs.length === 3, `${what}: ${row.configs?.length} configurations`);
+    assert.deepEqual([row.bars, row.from, row.to], [signal.length, dates[0], dates.at(-1)], `${what}: the bars`);
+    const bpy = barsPerYearFor(frequency as never);
+    for (const c of row.configs) { assert.deepEqual(c.stats, statsOf(runBacktest(signal, c.config, bpy, trade)), `${what}: ${c.label}`); configs++; }
+    for (let k = 1; k < row.configs.length; k++) assert.ok(row.configs[k - 1].stats.sharpe >= row.configs[k].stats.sharpe, `${what}: best Sharpe first`);
+    const best = runBacktest(signal, row.configs[0].config, bpy, trade), pos = best.position[signal.length - 1], last = best.trades.at(-1);
+    assert.deepEqual(row.now, { config: row.configs[0].label, position: pos === 1 ? "long" : pos === -1 ? "short" : null, lastEntry: last ? { side: last.side, date: dates[last.entryIdx], barsAgo: signal.length - 1 - last.entryIdx } : null }, `${what}: where it stands now`);
+    if (process.env.TALLY) console.log("TALLY row", what, row.configs.map((c: any) => c.stats.nTrades).join(","));
+  };
+  const two = ["AAA", "BBB"].map((ticker) => ({ ticker, name: ticker }));
+  for (const frequency of ["daily", "weekly"]) {
+    const m = await optRun(names, frequency, { metric: "Dividend Yield" }, two);
+    assert.deepEqual([m.spec.metric, m.spec.settings.mode, "combinedBasket" in m.spec], ["Dividend Yield", "basket", false]);
+    for (const [k, t] of ["AAA", "BBB"].entries()) holdRow(m.rows[k], onBars(yieldOf(t), frequency), datesOf(frequency), frequency, onBars(series[t], frequency), `dual ma on a metric ${frequency} ${t}`);
+    const plain = await optRun(names, frequency, {}, two);
+    assert.notDeepEqual(m.rows[0].configs[0].stats, plain.rows[0].configs[0].stats, "the averages read the metric, not the price");
+  }
+  const po = await optRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/GONE"), "daily");
+  assert.deepEqual([po.spec.settings.mode, "combinedBasket" in po.spec, "metric" in po.spec, po.rows.map((r) => [r.ticker, !!r.none])], ["pairCombo", false, false, [["AAA/BBB", false], ["T1/SOLO", false], ["AAA/GONE", true]]]);
+  holdRow(po.rows[0], ratioOf("AAA", "BBB"), axis, "daily", null, "dual ma on a pair AAA/BBB");
+  holdRow(po.rows[1], ratioOf("T1", "SOLO"), axis, "daily", null, "dual ma on a pair T1/SOLO");
+  for (const frequency of ["daily", "weekly", "monthly"]) {
+    const bo = await optRun(basketOf(...BASKET), frequency);
+    assert.deepEqual([bo.spec.combinedBasket, bo.spec.settings.mode, bo.rows.map((r) => r.ticker)], [{ name: "AAA+BBB+T1", tickers: BASKET }, "basket", [basketRow]]);
+    holdRow(bo.rows[0], onBars(indexOf(BASKET), frequency), datesOf(frequency), frequency, null, `dual ma on a basket ${frequency}`);
+  }
+  assert.ok(configs >= 27, `${configs} configurations held to the backtest`);
+
+  // ── Evaluate: one configuration's trades on a metric (names) and on the basket.
+  const e = EVALUATE.find((x) => x.key === "dualma")!, sc = SCREENS.find((x) => x.key === "dualma")!;
+  const evalRun = async (subject: Subject, frequency: string, settings: Record<string, any>, list?: { ticker: string; name: string }[]) => {
+    const s = sc.settings.parse(settings) as Record<string, any>;
+    const data = await RESEARCH[e.kind]({ list: subjectMetas(subject) ?? list, datePreset: "", settings: e.settings({ frequency } as never, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+    const params = { biasMAType: s.bias_type, biasLen: s.bias_length, triggerMAType: s.trigger_type, triggerLen: s.trigger_length, slopeMethod: s.slope, slopeLookback: s.slope_lookback, slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short };
+    return { params, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  let trades = 0;
+  const holdTrades = (row: any, signal: number[], dates: string[], frequency: string, trade: number[] | null, params: any, what: string) => {
+    const want = runBacktest(signal, params, barsPerYearFor(frequency as never), trade), px = trade ?? signal;
+    assert.ok(row && !row.none, what);
+    assert.deepEqual([row.bars, row.from, row.to, row.trades.length], [signal.length, dates[0], dates.at(-1), want.trades.length], `${what}: the bars and the trades`);
+    for (const k of ["nTrades", "hitRate", "meanRet", "totalReturn", "sharpe", "maxDD", "timeInMarket", "buyHoldReturn"] as const) near(row.stats[k], Number.isFinite(want.stats[k]) ? want.stats[k] : null, `${what}: ${k}`);
+    for (const [k, x] of row.trades.entries()) {
+      const w = want.trades[k];
+      assert.deepEqual([x.side, x.entry, x.exit, x.bars], [w.side, dates[w.entryIdx], dates[w.exitIdx], w.exitIdx - w.entryIdx], `${what}: trade ${x.n} on its bars`);
+      near(x.entryPrice, px[w.entryIdx], `${what}: trade ${x.n} enters at the traded price`); near(x.exitPrice, px[w.exitIdx], `${what}: trade ${x.n} exits at the traded price`);
+      near(x.ret, x.side === "long" ? px[w.exitIdx] / px[w.entryIdx] - 1 : 1 - px[w.exitIdx] / px[w.entryIdx], `${what}: trade ${x.n} return`);
+    }
+    trades += row.trades.length;
+  };
+  for (const [frequency, settings] of [["daily", {}], ["daily", { bias_type: "SMA", bias_length: 100, trigger_type: "EMA", trigger_length: 10, allow_short: false }], ["weekly", { bias_length: 30, trigger_length: 10 }], ["monthly", { bias_length: 12, trigger_length: 4 }]] as [string, Record<string, any>][]) {
+    const what = JSON.stringify([frequency, settings]);
+    const m = await evalRun(names, frequency, { ...settings, metric: "Dividend Yield" }, two);
+    for (const t of ["AAA", "BBB"]) holdTrades(m.row(t), onBars(yieldOf(t), frequency), datesOf(frequency), frequency, onBars(series[t], frequency), m.params, `dual ma evaluate on a metric ${what} ${t}`);
+    const b = await evalRun(basketOf(...BASKET), frequency, settings);
+    assert.deepEqual(b.rows.map((r) => r.ticker), [basketRow]);
+    holdTrades(b.row(basketRow), onBars(indexOf(BASKET), frequency), datesOf(frequency), frequency, null, b.params, `dual ma evaluate on a basket ${what}`);
+    // Neither is the name's own record on its price.
+    const own = (await evalRun(names, frequency, settings, two)).row("AAA");
+    if (own.trades.length > 3) for (const other of [m.row("AAA"), b.row(basketRow)]) assert.notDeepEqual(other.trades.map((x: any) => x.entry), own.trades.map((x: any) => x.entry), what);
+  }
+  assert.ok(trades >= 150, `${trades} trades held to their bars`);
+
+  // ── Screen on a metric: a name fires when the configuration last entered within the window.
+  const five = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker }));
+  let fired = 0;
+  for (const [ask, settings] of [[{ firingBars: 60 }, {}], [{ frequency: "weekly", firingBars: 30 }, { bias_length: 20, trigger_length: 5 }], [{ firingBars: 120 }, { allow_short: false, bias_type: "SMA", bias_length: 100, trigger_length: 10 }]] as [Partial<ScreenAsk>, Record<string, any>][]) {
+    const { hits, spec } = await screenHits("dualma", ask, { ...settings, metric: "Dividend Yield" }, five), frequency = ask.frequency ?? "daily";
+    const want: string[] = [];
+    for (const m of five) {
+      const signal = onBars(yieldOf(m.ticker), frequency), last = runBacktest(signal, spec.params, barsPerYearFor(frequency as never), onBars(series[m.ticker], frequency)).trades.at(-1);
+      if (last && signal.length - 1 - last.entryIdx <= spec.firingBars) want.push(`${m.ticker}|${datesOf(frequency)[last.entryIdx]}|${last.side === "short" ? -1 : 1}`);
+    }
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`).sort(), want.sort(), `dual ma screen on a metric ${JSON.stringify([ask, settings])}`);
+    assert.deepEqual([spec.metric, spec.settings.inputSelection, spec.settings.frequency], ["Dividend Yield", { kind: "workbook", metric: "Dividend Yield" }, frequency]);
+    fired += hits.length;
+  }
+  assert.ok(fired >= 4, `${fired} names firing on the metric`);
+
+  // The registries: a metric on the three runs; pairs and a basket on Optimize, a basket alone on Evaluate, names alone on the Screen.
+  assert.deepEqual([Object.keys(op.subjects ?? {}), sc.subjects, Object.keys(e.subjects ?? {})], [["pairs", "basket"], undefined, ["basket"]]);
+  assert.match(op.subjects!.pairs!.refuse({ frequency: "weekly" } as never, {}) ?? "", /pairs run on daily bars/);
+  assert.match(op.subjects!.basket!.refuse({ frequency: "daily" } as never, { metric: "Dividend Yield" }) ?? "", /a basket runs on the price: no metric with it/);
+  // The page: a pair and the combined basket come before the metric in its run, its Evaluate has no pair, and its Screen needs single names.
+  const engine = fs.readFileSync("client/src/lib/dualMaEngine.ts", "utf8"), evaluate = fs.readFileSync("client/src/lib/dualMaEvaluate.ts", "utf8"), page = fs.readFileSync("client/src/pages/DualMAOptimizer.tsx", "utf8");
+  assert.ok(engine.indexOf("if (isPair) {") < engine.indexOf("} else if (basketObj && mode === \"basket\") {") && engine.indexOf("} else if (basketObj && mode === \"basket\") {") < engine.indexOf("} else if (isMetricInput(inputSelection)) {", engine.indexOf("if (isPair) {")));
+  assert.ok(!evaluate.includes("getYahooPairsRatio") && evaluate.includes('if (basketMode === "combined") {') && page.includes("pair and combined-basket runs have no per-ticker series"));
+});

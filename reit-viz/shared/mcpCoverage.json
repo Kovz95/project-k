@@ -242,7 +242,9 @@
   ] },
   { "group": "Research", "page": "Dual MA", "at": ["/dual-ma-optimizer"], "does": [
     {"research": "dualma"},
-    {"nightly": "dual-ma-signal"}
+    {"nightly": "dual-ma-signal"},
+    {"what": "A metric as the input series (the averages on the metric, the trades on the price) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize; a basket on Evaluate (the page's Evaluate has no pair, and its Screen takes single names)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "Another price series as the input (HL2, OHLC4, Heikin-Ashi, log)", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "MA Slope", "at": ["/ma-slope"], "does": [
     {"research": "maslope"},

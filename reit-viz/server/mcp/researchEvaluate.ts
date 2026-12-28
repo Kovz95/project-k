@@ -228,9 +228,11 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: DUAL_MA_FREQUENCY, datePreset: "", side: "long", targetPct: 0, minHold: 0 },
     // pages/DualMAOptimizer.tsx handleEvaluate (lib/dualMaEvaluate dualMaEvaluateRun): the Evaluate tab's state.
     settings: (c, s) => ({ frequency: c.frequency, biasMAType: s.bias_type, biasLen: s.bias_length, triggerMAType: s.trigger_type, triggerLen: s.trigger_length, slopeMethod: s.slope, slopeLookback: s.slope_lookback,
-      slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short }),
+      slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short, inputMetric: metricOf(s) }),
+    // The page's Evaluate has a combined basket and no pair.
+    subjects: { basket: optimizerSubjects().basket },
     trades: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on",
-    notOffered: "pairs, a combined basket, a metric as the input series, the projected frequencies (W/D, M/D) and the equity curve: the page itself has those",
+    notOffered: "pairs (the page's Evaluate has none), another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and the equity curve: the page itself has those",
   },
   {
     key: "maslope", kind: "research-ma-slope-evaluate",
@@ -672,10 +674,10 @@ export function researchEvaluateTool(k: Kit): void {
         caution: d.caution,
       };
     }
-    const t = await tryRun(p.kind, p.study ? { list: metas, ...p.settings(c, s) } : p.trades ? { list: metas, settings: p.settings(c, s) }
+    const t = await tryRun(p.kind, p.study ? { list: metas, ...p.settings(c, s) } : p.trades ? { list: metas, settings: p.settings(c, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }
       : { list: metas, datePreset: c.period, settings: p.settings(c, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }, a.fresh, ctx);
     const config = Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {}))));
-    const asked = own ? { page: p.key, names: names.length, frequency: c.frequency, ...config }
+    const asked = own ? { page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, ...config }
       : { page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, period: c.period, ...subjectPeriod(p.subjects, subject), side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...config };
     const configuration = sc.label(s, screenAsk, subjectCount(subject, names));
     if (t.status === "running") return { asked, configuration, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_evaluate again with the same arguments to read it (or start_job, which waits)" };
@@ -714,7 +716,7 @@ export function researchEvaluateTool(k: Kit): void {
     };
     // A backtest: its statistics in percent, and its trades newest first.
     if (p.trades) return {
-      asked, configuration, data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...subjectNote(subject), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const st = r.stats as Row, trades = (r.trades as Row[]) ?? [];
         return {
