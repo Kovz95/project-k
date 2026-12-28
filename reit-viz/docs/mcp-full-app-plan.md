@@ -547,7 +547,9 @@ page's own hourly load and its 7 bars a session; no page code changed.
 RSI Regime took H and D/H on Optimize (2026-12-28), through the page's own run; its Evaluate and Screen take neither,
 and say why. MA Slope took hourly bars on its four tools (2026-12-28), through its own loader; the first hourly
 Screen. ROC's Grid Search is `signal: grid` on research_optimize (2026-12-28), its per-name run moved out of the page.
-Next: MA Slope's shootout, the other price series of Dual MA and TVA, Range, and PCA's run.
+TVA and Dual MA took another price series on their four tools (2026-12-28), read on a single name as the page reads
+it; no page code changed.
+Next: MA Slope's shootout, Range, and PCA's run.
 Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
 that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
 the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
@@ -1016,7 +1018,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 295: 270 covered, 0 partly, 4 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 295: 272 covered, 0 partly, 2 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1243,7 +1245,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Its nightly screen (`dual-ma-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | A metric as the input series (the averages on the metric, the trades on the price) on Optimize, Screen, the saved screen and Evaluate; pairs and the names as one basket on Optimize; a basket on Evaluate (the page's Evaluate has no pair, and its Screen takes single names) | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
-|  | Another price series as the input (HL2, OHLC4, Heikin-Ashi, log) | ☐ B5 |
+|  | Another price series as the input (HL2, OHLC4, Heikin-Ashi, log: the averages and the trades on it) on a single name, on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 | **MA Slope** `/ma-slope` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
@@ -1284,7 +1286,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`tva-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Pairs (the ratio, with the first leg's volume; daily bars) and the names as one basket (any of the page's bars) on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
-|  | Another price series as the input (HL2, OHLC4, Heikin-Ashi, log) | ☐ B5 |
+|  | Another price series as the input (HL2, OHLC4, Heikin-Ashi, log: the oscillator and what followed on it) on a single name, on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
 | **ROC** `/roc-optimizer` | Optimize | ✅ `research_optimize` |
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |

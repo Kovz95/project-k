@@ -8347,7 +8347,7 @@ test("research_screen, ROC, TVA and HARSI: each page's own saved spec for the co
   const pagesOf = async (page: string) => JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
   for (const [page, kind, keys, def] of [
     ["roc", "roc-signal", ["signal", "roc_period", "slow_period", "threshold_pct", "slope_lookback", "min_hold_bars", "metric"], { signal: "zero_cross", roc_period: 14, slow_period: 50, threshold_pct: 5, slope_lookback: 5, min_hold_bars: 1, metric: "close" }],
-    ["tva", "tva-signal", ["signal", "length", "smoothing", "multiplier", "threshold"], { signal: "regime", length: 20, smoothing: 5, multiplier: 5, threshold: 0.5 }],
+    ["tva", "tva-signal", ["signal", "length", "smoothing", "multiplier", "threshold", "price_series"], { signal: "regime", length: 20, smoothing: 5, multiplier: 5, threshold: 0.5, price_series: "close" }],
     ["harsi", "harsi-signal", ["signal", "candle_length", "rsi_length", "stoch_length", "smooth_k", "smooth_d", "overbought", "oversold", "candle_smoothing", "confirmation", "lookback", "metric"],
       { signal: "rsi_threshold", candle_length: 14, rsi_length: 14, stoch_length: 14, smooth_k: 3, smooth_d: 3, overbought: 20, oversold: -20, candle_smoothing: 1, confirmation: 0, lookback: 5, metric: "close" }],
   ] as [string, string, string[], Record<string, unknown>][]) {
@@ -10479,7 +10479,7 @@ test("research tools, TVA widened: pairs and the names as one basket on its four
     assert.deepEqual(Object.keys(pg[verb].also_takes), ["pairs", "as_basket"], verb);
     assert.match(pg[verb].also_takes.pairs, /; daily bars only, on the price \(no metric\)$/);
     assert.match(pg[verb].also_takes.as_basket, /; any of the page's bars, on the price \(no metric\)$/);
-    assert.ok(!/(^|, )pairs,|combined basket|a metric/.test(pg[verb].not_offered) && /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\)/.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
+    assert.ok(!/(^|, )pairs,|combined basket|a metric|another price series/.test(pg[verb].not_offered ?? ""), `${verb}: ${pg[verb].not_offered}`);
     assert.deepEqual(pg[verb].every_run.frequencies, ["daily", "weekly", "monthly"], verb);
   }
 
@@ -10591,19 +10591,19 @@ test("research tools, Dual MA widened: a metric on its three runs, pairs and the
   assert.deepEqual([Object.keys(pg.optimize.also_takes), "also_takes" in pg.screen, Object.keys(pg.evaluate.also_takes)], [["pairs", "as_basket"], false, ["as_basket"]]);
   for (const verb of ["optimize", "screen", "evaluate"]) {
     assert.ok("metric" in pg[verb].settings, `${verb}: a metric`);
-    assert.ok(!/a metric as the input series|combined basket\b(?! \))/.test(pg[verb].not_offered.replace("no combined basket", "")) && /another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\)/.test(pg[verb].not_offered), `${verb}: ${pg[verb].not_offered}`);
+    assert.ok(!/a metric as the input series|combined basket\b(?! \))|another price series/.test(pg[verb].not_offered.replace("no combined basket", "")), `${verb}: ${pg[verb].not_offered}`);
   }
   assert.match(pg.screen.not_offered, /Its Screen takes names alone \(no pair, no combined basket\), as the page's does$/);
   assert.match(pg.evaluate.not_offered, /^pairs \(the page's Evaluate has none\)/);
 
   // The runs hand the page's own code the metric and the basket; a reading now is answered only where it is the sweep's own.
   const research = fs.readFileSync("server/alerts/research.ts", "utf8");
-  for (const line of ['const settings = { ...spec.settings, dateRange: input.createDateRange(), inputSelection: spec.metric ? { kind: "workbook", metric: spec.metric } : input.defaultInputSelection };',
+  for (const line of ['const settings = { ...spec.settings, dateRange: input.createDateRange(), inputSelection: spec.metric ? { kind: "workbook", metric: spec.metric } : idf.priceSeriesInput(spec.priceSeries ?? "close") };',
     "const slot = await eng.runDualMaItem(meta, settings, { dates: [], basketObj, gridCfg, sweep: (p, cfg, k, b, trade) => sw.runDualMaSweep(p, cfg, k, b, trade) });",
     "const agrees = !!read && same(read.stats.sharpe, best.stats.sharpe) && read.stats.nTrades === best.stats.nTrades && same(read.stats.totalReturn, best.stats.totalReturn);",
     "now: agrees ? { config: sw.paramsLabel(best.params), position: read!.inPosition, lastEntry: read!.lastEntry } : null,",
     '...(basket ? { mode: "basket", selectedTicker: "", basketTickers: basket, basketMode: "combined" } : { mode: "single", selectedTicker: meta.ticker, basketTickers: [], basketMode: "separate" }),',
-    'inputSelection: s.inputMetric && !basket ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency,']) assert.ok(research.includes(line), line);
+    'inputSelection: s.inputMetric && !basket ? { kind: "workbook", metric: s.inputMetric } : !basket ? idf.priceSeriesInput(s.priceSeries ?? "close") : input.defaultInputSelection, dateRange, frequency: s.frequency,']) assert.ok(research.includes(line), line);
   await c.close();
 });
 
@@ -12228,7 +12228,7 @@ test("research_screen, Momentum, Z-Score, Combo and Dual MA: each page's own sav
   const [pm, pz, pc, pd] = [await pagesOf("momentum"), await pagesOf("z"), await pagesOf("combo"), await pagesOf("dualma")];
   assert.deepEqual([Object.keys(pm.screen.settings), Object.keys(pz.screen.settings), Object.keys(pc.screen.settings), Object.keys(pd.screen.settings)], [
     ["mode", "lookback_days", "threshold_pct", "signal_side", "rev_metric", "rev_lookback_days", "metric"], ["metric", "transform", "window", "level", "signal", "signal_side", "frac_diff_d"], ["trigger", "filters", "signal_side", "metric"],
-    ["bias_type", "bias_length", "trigger_type", "trigger_length", "slope", "slope_lookback", "slope_min_pct", "allow_short", "metric"]]);
+    ["bias_type", "bias_length", "trigger_type", "trigger_length", "slope", "slope_lookback", "slope_min_pct", "allow_short", "metric", "price_series"]]);
   assert.deepEqual([pc.screen.settings.trigger.default, pc.screen.settings.trigger.choices.length, pc.screen.settings.filters, pc.screen.settings.signal_side.choices, pd.screen.every_run.period, "periods" in pd.screen.every_run, pm.screen.every_run.period, pd.screen.settings.slope_min_pct.default], [
     undefined, 26, { default: [], type: "a list of text", what: pc.screen.settings.filters.what }, ["long", "short"], "none: the page has no date range: it reads every bar since 2000", false, "10y", 0.1]);
   site.tryOutcome = { ok: true, ms: 1, hits: [] };
@@ -12304,8 +12304,8 @@ test("research_pages: the hub's pages and verbs from the coverage list, and a pa
   assert.doesNotMatch((await call({ page: "z" })).data.optimize.not_offered, /a metric as the input series/);
   assert.match((await call({ page: "combo" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\) and a custom date range/);
   assert.deepEqual((await call({ page: "combo" })).data.optimize.every_run.frequencies, ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]);
-  assert.match((await call({ page: "tva" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\) and a custom date range/);
-  assert.match((await call({ page: "dualma" })).data.optimize.not_offered, /^another price series as the input \(HL2, OHLC4, Heikin-Ashi, log\): the page itself has that$/);
+  assert.match((await call({ page: "tva" })).data.optimize.not_offered, /^a custom date range: the page itself has that$/);
+  assert.match((await call({ page: "dualma" })).data.optimize.not_offered, /^nothing of the page's run: its table, its CSV and its charts are the page's$/);
   assert.match((await call({ page: "roc" })).data.optimize.not_offered, /^a weighted or rebalanced basket, weekly or monthly bars on pairs, .* and a custom date range: the page itself has those$/);
   assert.doesNotMatch((await call({ page: "roc" })).data.optimize.not_offered, /Grid Search/);
   assert.match((await call({ page: "nonesuch" })).error!, /no Research page "nonesuch"/);
@@ -12416,4 +12416,108 @@ test("macro_regimes: the page's regimes, and names read in one, by the page's ow
   assert.match((await call({ preset: "10y-dir", cross: { preset: "curve-inv" }, tickers: ["AAA"], view: "sensitivity" })).error!, /works on a single regime/);
   assert.match((await call({ preset: "10y-dir", tickers: ["AAA"], ticker: "AAA" })).error!, /`ticker` is the sensitivity grid's/);
   await c.close();
+});
+
+// ── Another price series on TVA and Dual MA (B5): the page's Input Series on HL/2, OHLC/4, Heikin-Ashi or the log ──
+import { PRICE_SERIES } from "@/lib/optimizerInputDefaults";
+
+test("research tools, another price series on TVA and Dual MA: the page's Input Series on a single name, on the four tools", async () => {
+  const cookie = await login();
+  const { tokens } = await connect(cookie, "ticked");
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const run = async (name: string, args: Record<string, unknown>) => {
+    const r = await c.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  type Post = { screenId: string; fresh: boolean; spec: Record<string, any> };
+  type Saved = { name: string; screenId: string; presetKey: string; config: Record<string, any>; spec: Record<string, any> };
+  const last = () => site.tryPosts.at(-1) as Post;
+  const stats = { nTrades: 3, nWins: 2, hitRate: 0.666667, meanRet: 0.04, medianRet: 0.03, winRet: 0.08, lossRet: -0.036, profitFactor: 4.4, totalReturn: 0.12, annualReturn: 0.012, annualVol: 0.2, sharpe: 0.6, maxDD: -0.22, timeInMarket: 0.45, buyHoldReturn: 0.3 };
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  try {
+    // ── research_optimize: the series goes with the run, and the answer says what it is.
+    site.tryData["research-tva"] = { asked: 1, rows: [{ ticker: "AAA", swept: 60, bestScore: 41, bars: 2515, from: "2016-12-27", to: "2026-12-24", now: { config: "Regime Flip · L=20 smo=5 m=5", signal: "BULL", os: 0.2, bull: 1, bear: 0.5 }, configs: [] }] };
+    const ot = (await run("research_optimize", { page: "tva", tickers: ["AAA"], settings: { price_series: "hl2" } })).data;
+    assert.deepEqual([last().screenId, last().spec.priceSeries, ot.asked.price_series], ["research-tva", "hl2", "hl2"]);
+    assert.equal(ot.price_series_note, "hl2 is (high + low) / 2 of each bar, adjusted for dividends, read in place of the close: the page reads the oscillator and what followed it (the target and the returns) on it");
+    for (const price_series of [undefined, "close"]) {
+      const plain = (await run("research_optimize", { page: "tva", tickers: ["AAA"], settings: price_series ? { price_series } : {}, fresh: true })).data;
+      assert.deepEqual(["priceSeries" in last().spec, "price_series" in plain.asked, "price_series_note" in plain], [false, false, false], "the close: as before");
+    }
+    site.tryData["research-dual-ma"] = { asked: 1, rows: [{ ticker: "AAA", grid: 96, kept: 5, bars: 6780, from: "2000-01-03", to: "2026-12-24", now: null, configs: [] }] };
+    const od = (await run("research_optimize", { page: "dualma", tickers: ["AAA"], settings: { price_series: "log" } })).data;
+    assert.deepEqual([last().spec.priceSeries, "metric" in last().spec, od.asked.price_series], ["log", false, "log"]);
+    assert.equal(od.price_series_note, "log is the log of the close of each bar, adjusted for dividends, read in place of the close: the page reads the averages and the trades on it, so a return is the log's change, not the price's");
+
+    // ── What can't take one is refused before anything runs: a pair's ratio and a basket's index are read on the
+    // closes, Dual MA's Input Series is a metric or a price series, and no other page takes one.
+    const tries = site.tryPosts.length;
+    const closes = (what: string, ps: string) => new RegExp(`${what} on the closes: no price series with (them|it) \\(the page reads ${ps} on a single name's bars alone\\)`);
+    const both = /a metric or a price series, not both: the page's Input Series is one choice \(asked for "Dividend Yield" and hl2\)/;
+    for (const [tool, args, why] of [
+      ["research_optimize", { page: "tva", pairs: ["AAA/BBB"], settings: { price_series: "hl2" } }, closes("pairs run", "hl2")],
+      ["research_optimize", { page: "tva", tickers: ["AAA", "BBB"], as_basket: true, settings: { price_series: "ohlc4" } }, closes("a basket runs", "ohlc4")],
+      ["research_optimize", { page: "dualma", pairs: ["AAA/BBB"], settings: { price_series: "log" } }, closes("pairs run", "log")],
+      ["research_optimize", { page: "dualma", tickers: ["AAA"], settings: { price_series: "hl2", metric: "Dividend Yield" } }, both],
+      ["research_screen", { page: "tva", pairs: ["AAA/BBB"], settings: { price_series: "heikin" } }, closes("pairs run", "heikin")],
+      ["research_screen", { page: "dualma", tickers: ["AAA"], settings: { price_series: "hl2", metric: "Dividend Yield" } }, both],
+      ["save_research_screen", { page: "dualma", tickers: ["AAA"], name: "x", settings: { price_series: "hl2", metric: "Dividend Yield" } }, both],
+      ["research_evaluate", { page: "tva", pairs: ["AAA/BBB"], settings: { price_series: "log" } }, closes("pairs run", "log")],
+      ["research_evaluate", { page: "dualma", tickers: ["AAA", "BBB"], as_basket: true, settings: { price_series: "log" } }, closes("a basket runs", "log")],
+      ["research_evaluate", { page: "dualma", tickers: ["AAA"], settings: { price_series: "hl2", metric: "Dividend Yield" } }, both],
+      ["research_optimize", { page: "tva", tickers: ["AAA"], settings: { price_series: "open" } }, /price_series/],
+      ["research_optimize", { page: "rsi", tickers: ["AAA"], settings: { price_series: "hl2" } }, /price_series/],
+      ["research_screen", { page: "momentum", tickers: ["AAA"], settings: { price_series: "hl2" } }, /price_series/],
+    ] as [string, Record<string, unknown>, RegExp][]) assert.match((await run(tool, args)).error ?? "", why, `${tool} ${JSON.stringify(args)}`);
+    assert.equal(site.tryPosts.length, tries, "nothing reached the worker");
+
+    // ── research_screen: the spec the page's "Alert me" saves (TVA's variant, Dual MA's Input Series).
+    site.tryOutcome = { ok: true, ms: 600, hits: [] };
+    const st = (await run("research_screen", { page: "tva", tickers: ["AAA"], settings: { price_series: "ohlc4" } })).data;
+    assert.deepEqual([last().screenId, last().spec.settings.variant, st.asked.price_series], ["tva-signal", "ohlc4", "ohlc4"]);
+    assert.match(st.price_series_note, /^ohlc4 is the average of the open, high, low and close of each bar/);
+    await run("research_screen", { page: "tva", tickers: ["AAA"] });
+    assert.equal(last().spec.settings.variant, null, "the close: no variant, as before");
+    const sd = (await run("research_screen", { page: "dualma", tickers: ["AAA"], settings: { price_series: "heikin" } })).data;
+    assert.deepEqual([last().screenId, last().spec.settings.inputSelection, "metric" in last().spec, sd.asked.price_series], ["dual-ma-signal", { kind: "ohlcv", series: "heikin" }, false, "heikin"]);
+    assert.match(sd.price_series_note, /^heikin is Heikin-Ashi's close, the average of the open, high, low and close of each bar/);
+
+    // ── save_research_screen: the page reopens on the series, in the key its restore reads.
+    await run("save_research_screen", { page: "tva", tickers: ["AAA", "BBB"], settings: { price_series: "log" }, name: "tva on the log" });
+    const savedT = site.screens.at(-1) as Saved;
+    assert.deepEqual([savedT.screenId, savedT.spec.settings.variant, savedT.config.inputSelection], ["tva-signal", "log", { kind: "ohlcv", series: "log" }]);
+    await run("save_research_screen", { page: "tva", tickers: ["AAA"], name: "tva on the close" });
+    assert.deepEqual((site.screens.at(-1) as Saved).config.inputSelection, { kind: "close", series: "close" }, "the close: the price, as every saved screen reopens on it (scopePreset)");
+    await run("save_research_screen", { page: "dualma", tickers: ["AAA"], settings: { price_series: "hl2" }, name: "dual ma on hl2" });
+    const savedD = site.screens.at(-1) as Saved;
+    assert.deepEqual([savedD.screenId, savedD.spec.settings.inputSelection, savedD.config.inputSelection], ["dual-ma-signal", { kind: "ohlcv", series: "hl2" }, { kind: "ohlcv", series: "hl2" }]);
+    const tvaPage = fs.readFileSync("client/src/pages/TVAOptimizer.tsx", "utf8"), dualPage = fs.readFileSync("client/src/pages/DualMAOptimizer.tsx", "utf8");
+    for (const line of ["const sel = parseInputSelection(state.inputSelection);", "variant: priceVariantOf(inputSelection), screen: lastScreen, targetReturn, firingFilter, firingBars,"]) assert.ok(tvaPage.includes(line), line);
+    for (const line of ["const sel = parseInputSelection(saved.inputSelection);", "list: screenScope.list, params: screenCfg.params, label, inputSelection, frequency: frequency as string,"]) assert.ok(dualPage.includes(line), line);
+
+    // ── research_evaluate: the Evaluate tab's state with the series.
+    site.tryData["research-tva-evaluate"] = { asked: 1, rows: [{ ticker: "AAA", bars: 2515, from: "2016-12-27", to: "2026-12-24", signals: 0, first: null, last: null, horizons: [], record: [], total: null, totalOver: 0 }] };
+    const et = (await run("research_evaluate", { page: "tva", tickers: ["AAA"], settings: { price_series: "hl2" } })).data;
+    assert.deepEqual([last().screenId, last().spec.settings.priceSeries, et.asked.price_series], ["research-tva-evaluate", "hl2", "hl2"]);
+    assert.match(et.price_series_note, /^hl2 is \(high \+ low\) \/ 2/);
+    await run("research_evaluate", { page: "tva", tickers: ["AAA"], fresh: true });
+    assert.equal("priceSeries" in last().spec.settings, false, "the close: as before");
+    site.tryData["research-dual-ma-evaluate"] = { asked: 1, rows: [{ ticker: "AAA", bars: 6780, from: "2000-01-03", to: "2026-12-24", stats, trades: [] }] };
+    const ed = (await run("research_evaluate", { page: "dualma", tickers: ["AAA"], settings: { price_series: "log" } })).data;
+    assert.deepEqual([last().screenId, last().spec.settings.priceSeries, last().spec.settings.inputMetric, ed.asked.price_series], ["research-dual-ma-evaluate", "log", null, "log"]);
+    assert.match(ed.price_series_note, /so a return is the log's change, not the price's$/);
+  } finally {
+    for (const k of ["research-tva", "research-dual-ma", "research-tva-evaluate", "research-dual-ma-evaluate"]) delete site.tryData[k];
+    site.tryOutcome = { ok: true, ms: 1, hits: [] };
+  }
+
+  // research_pages: the setting with its choices on both pages' three runs, and on no other page.
+  for (const page of ["tva", "dualma"]) {
+    const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page } })) as { content: { text: string }[] }).content[0].text);
+    for (const verb of ["optimize", "screen", "evaluate"]) assert.deepEqual([pg[verb].settings.price_series.default, pg[verb].settings.price_series.choices], ["close", [...PRICE_SERIES]], `${page} ${verb}`);
+  }
+  const shapeOf = (z: any): Record<string, unknown> => z?.shape ?? z?._def?.schema?.shape ?? z?._def?.innerType?.shape ?? {};
+  const takers = [...OPTIMIZE, ...SCREENS].filter((p) => "price_series" in shapeOf(p.settings)).map((p) => p.key);
+  assert.deepEqual(takers.sort(), ["dualma", "dualma", "tva", "tva"]);
 });

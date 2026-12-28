@@ -2,7 +2,7 @@
 // series (the pages' Input Series picker), and the bars projected onto daily ones (W/D, M/D). One definition for
 // every page whose entries take them.
 import { z } from "zod";
-import { defaultInputSelection } from "@/lib/optimizerInputDefaults";
+import { PRICE_SERIES, defaultInputSelection, priceSeriesInput, type PriceSeries } from "@/lib/optimizerInputDefaults";
 import { isPriceMetric } from "@shared/metricChange";
 
 type Row = Record<string, any>;
@@ -15,10 +15,42 @@ export const METRIC_DOC = {
 /** The series the signals are read on, as the page's Input Series holds it: the price, or a workbook metric
  *  (lib/signalSeries inputMetricOf: a price's name is no metric). What followed is read on the price either way. */
 export const metricOf = (s: Row): string | null => (isPriceMetric(s.metric) ? null : String(s.metric).trim());
-/** The page's Input Series state for it. */
-export const inputOf = (s: Row) => { const metric = metricOf(s); return metric ? { kind: "workbook", metric } : defaultInputSelection; };
+/** The page's Input Series state for it: a metric, a price series (where the page's settings take one), or the close. */
+export const inputOf = (s: Row) => {
+  const metric = metricOf(s), series = priceSeriesOf(s);
+  return metric ? { kind: "workbook", metric } : series ? priceSeriesInput(series) : defaultInputSelection;
+};
 /** The metric as the answer says it back: only when one was asked for. */
 export const metricAsked = (s: Row): Row => (metricOf(s) ? { metric: metricOf(s) } : {});
+
+/** The page's Input Series on another price series (lib/priceVariant): read on a single name's own bars. A pair's
+ *  ratio and a basket's index are read on the closes whatever the picker says, so neither takes one here. */
+export const PRICE_SERIES_SHAPE = { price_series: z.enum(PRICE_SERIES).default(defaultInputSelection.series as "close") };
+export const PRICE_SERIES_DOC = {
+  price_series: "the price series the run reads, the page's Input Series: close, hl2 ((high + low) / 2), ohlc4 (the average of the open, high, low and close), heikin (Heikin-Ashi's close, the same number as ohlc4) or log (the log of the close); a single name's alone",
+};
+/** The price series asked for, where it isn't the close. */
+export const priceSeriesOf = (s: Row): PriceSeries | null => (s.price_series && s.price_series !== "close" ? (s.price_series as PriceSeries) : null);
+/** The price series as the answer says it back, and as the worker's spec carries it: only when one was asked for. */
+export const priceSeriesAsked = (s: Row): Row => (priceSeriesOf(s) ? { price_series: priceSeriesOf(s) } : {});
+export const priceSeriesSpec = (s: Row): Row => (priceSeriesOf(s) ? { priceSeries: priceSeriesOf(s) } : {});
+/** What each page that takes a price series reads on it: both read what followed on it too, as the pages do. */
+export const PRICE_SERIES_READS: Record<string, string> = {
+  tva: "the oscillator and what followed it (the target and the returns)",
+  dualma: "the averages and the trades",
+};
+const PRICE_SERIES_WHAT: Record<PriceSeries, string> = {
+  close: "the close", hl2: "(high + low) / 2", ohlc4: "the average of the open, high, low and close", heikin: "Heikin-Ashi's close, the average of the open, high, low and close", log: "the log of the close",
+};
+/** The answer's word on a price series, where one was asked for. */
+export const priceSeriesNote = (page: string, s: Row): Row => {
+  const ps = priceSeriesOf(s);
+  if (!ps) return {};
+  return { price_series_note: `${ps} is ${PRICE_SERIES_WHAT[ps]} of each bar, adjusted for dividends, read in place of the close: the page reads ${PRICE_SERIES_READS[page] ?? "its signals"} on it${ps === "log" ? ", so a return is the log's change, not the price's" : ""}` };
+};
+/** A metric and a price series at once: the page's Input Series is one choice. */
+export const priceSeriesRefusal = (s: Row): string | undefined =>
+  (priceSeriesOf(s) && metricOf(s) ? `a metric or a price series, not both: the page's Input Series is one choice (asked for "${metricOf(s)}" and ${priceSeriesOf(s)})` : undefined);
 
 /** A page's five Frequency buttons where it offers the projected bars: the averages (or the indicator) on finished
  *  weeks or months, carried onto the days. A page's entry lists them once its runs take them. */
@@ -81,6 +113,7 @@ export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketDai
     if (kind === "pairs" && c.frequency !== "daily") return `pairs run on daily bars: the page offers no other frequency for them (asked for ${c.frequency})`;
     if (kind === "basket" && o.basketDaily && c.frequency !== "daily") return `a basket runs on daily bars here: the page offers no other frequency for it (asked for ${c.frequency})`;
     if (o.ownSeries ? raw?.metric != null && !isPriceMetric(raw.metric) : metricOf(s)) return `${what} on the price: no metric with ${kind === "pairs" ? "them" : "it"} (the page ignores one there)`;
+    if (priceSeriesOf(s)) return `${what} on the closes: no price series with ${kind === "pairs" ? "them" : "it"} (the page reads ${priceSeriesOf(s)} on a single name's bars alone)`;
     const more = o.also?.(kind, s);
     if (more) return more;
     if (o.relative?.(s)) return `${what} on its own returns: basis relative reads a name's workbook peers, and ${kind === "pairs" ? "a pair" : "a basket"} has none`;

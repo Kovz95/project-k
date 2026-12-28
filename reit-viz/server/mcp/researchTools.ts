@@ -31,7 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, PRICE_SERIES_DOC, PRICE_SERIES_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, priceSeriesAsked, priceSeriesNote, priceSeriesRefusal, priceSeriesSpec, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -378,25 +378,27 @@ export const OPTIMIZE: OptimizePage[] = [
     settings: z.object({
       regime: z.boolean().default(TVA_DEFAULTS.includeRegime),
       threshold_cross: z.boolean().default(TVA_DEFAULTS.includeThreshold),
+      ...PRICE_SERIES_SHAPE,
     }).strict(),
     doc: {
       regime: "sweep the regime flips (the oscillator crossing 0)",
       threshold_cross: "sweep the threshold crosses (bull or bear pressure crossing a share of the envelope)",
+      ...PRICE_SERIES_DOC,
     },
     classified: false,
     refuse: (s) => (s.regime || s.threshold_cross ? undefined : "no signal type is switched on: one of regime, threshold_cross has to be true"),
     // Pairs on daily bars (the page's load reads them so), the combined basket on any of the page's three.
     subjects: optimizerSubjects(),
-    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and a custom date range: the page itself has those",
+    notOffered: "a custom date range: the page itself has that",
     // pages/TVAOptimizer.tsx handleRun: the load's settings (lib/tvaEngine TvaRunSettings) and the sweep's payload,
     // here the page's defaults (lib/tvaDefaults) with what was asked. Pairs are its Pair Combo rows (the ratio,
     // with the first leg's volume), a basket its Basket on "combined".
     spec: (c, s, subject = { kind: "names" }) => ({
       settings: { runMode: modeOf(subject.kind), resampleMode: tvaResample(c.frequency), frequency: c.frequency, pairTickerA: "", pairTickerB: "" },
       enabledSignalTypes: tvaEnabledSignalTypes({ includeRegime: s.regime, includeThreshold: s.threshold_cross }),
-      targetReturn: c.target_return_pct! / 100, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
+      targetReturn: c.target_return_pct! / 100, ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}), ...priceSeriesSpec(s),
     }),
-    asked: (s) => ({ regime: s.regime, threshold_cross: s.threshold_cross }),
+    asked: (s) => ({ regime: s.regime, threshold_cross: s.threshold_cross, ...priceSeriesAsked(s) }),
     row: (r, side) => ({
       now: { configuration: r.now?.config ?? null, oscillator: four(r.now?.os), bull_pressure: four(r.now?.bull), bear_pressure: four(r.now?.bear), reading: r.now?.signal ?? null },
       best: (r.configs as Row[]).map((c) => ({ configuration: c.label, score: three(c.score), sides: (c.sides as Row[]).map(side) })),
@@ -409,21 +411,22 @@ export const OPTIMIZE: OptimizePage[] = [
     noPeriod: "the page has no date range: it reads every bar since 2000",
     noTarget: "it is a trade backtest: nothing is read against a target return",
     caution: "the best of a grid on one name's own past, picked after the fact: its Sharpe is the search's best, not what to expect, and it counts no costs",
-    settings: z.object({ grid: z.enum(DUAL_MA_GRID_SIZES).default(DUAL_MA_DEFAULT_CFG.gridSize as "quick"), ...METRIC_SHAPE }).strict(),
-    doc: { grid: "quick, standard or deep: how many average types, lengths and slope readings are searched", ...METRIC_DOC },
+    settings: z.object({ grid: z.enum(DUAL_MA_GRID_SIZES).default(DUAL_MA_DEFAULT_CFG.gridSize as "quick"), ...METRIC_SHAPE, ...PRICE_SERIES_SHAPE }).strict(),
+    doc: { grid: "quick, standard or deep: how many average types, lengths and slope readings are searched", ...METRIC_DOC, ...PRICE_SERIES_DOC },
+    refuse: (s) => priceSeriesRefusal(s),
+    notOffered: "nothing of the page's run: its table, its CSV and its charts are the page's",
     classified: false,
     // Pairs on daily bars (the page offers them no other), the combined basket on any of the page's three.
     subjects: optimizerSubjects(),
     allSkipped: (s) => (metricOf(s) ? `no name asked for could be read on "${metricOf(s)}": a name needs the metric and fifty bars of it (list_metrics has the names)` : "no name asked for has fifty bars of prices, or none of its configurations traded"),
-    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log): the page itself has that",
     // pages/DualMAOptimizer.tsx handleRun's `runSettings` (lib/dualMaEngine DualMaOptimizeSettings), here the page's
     // defaults (lib/dualMaDefaults) with what was asked. Pairs are its Pair Combo rows, a basket its Basket on
     // "combined", a metric its Input Series (the averages on the metric, the trades on the price).
     spec: (c, s, subject = { kind: "names" }) => ({
       settings: { mode: modeOf(subject.kind), pairTickerA: "", pairTickerB: "", frequency: c.frequency, topK: DUAL_MA_DEFAULT_CFG.topK }, gridSize: s.grid,
-      ...metricAsked(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
+      ...metricAsked(s), ...priceSeriesSpec(s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}),
     }),
-    asked: (s) => ({ grid: s.grid, ...metricAsked(s) }),
+    asked: (s) => ({ grid: s.grid, ...metricAsked(s), ...priceSeriesAsked(s) }),
     row: (r) => ({
       // The page's own count of its grid; a configuration whose trigger isn't shorter than its bias isn't traded.
       grid_size: r.grid,
@@ -1115,7 +1118,7 @@ export function researchTools(k: Kit): void {
     const done = rows.filter((r) => !r.none);
     const side = (x: Row) => sideOut(x, a.horizons);
     return {
-      asked, ...subjectNote(subject), ...(isHourlyAsk(c.frequency) ? { hourly: p.hourlyNote?.[c.frequency] ?? HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
+      asked, ...subjectNote(subject), ...(isHourlyAsk(c.frequency) ? { hourly: p.hourlyNote?.[c.frequency] ?? HOURLY_NOTE } : {}), ...priceSeriesNote(p.key, s), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.partial ? { partial: true } : {}), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => ({ ticker: r.ticker, bars: r.bars, from: r.from, to: r.to, ...(r.swept != null ? { configurations_swept: r.swept } : {}), ...p.row(r, side, { horizons: a.horizons }) })),
       // A name the page skips: with the page's reason where it gives one, else too little history or no prices.
       ...(rows.some((r) => r.none && !r.why) ? { too_little_history: rows.filter((r) => r.none && !r.why).map((r) => r.ticker) } : {}),

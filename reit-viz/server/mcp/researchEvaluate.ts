@@ -23,7 +23,7 @@ import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/moment
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, hourlyCapRefusal, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, hourlyCapRefusal, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects, priceSeriesNote, priceSeriesSpec } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
@@ -146,9 +146,9 @@ export const EVALUATE: EvaluatePage[] = [
     what: "TVA's Evaluate: every time one signal of one Trend / Volume / Amplitude configuration fired on a name on the side asked for, and what the price did after each. Weekly and monthly signals are scored on the name's daily closes, as the page scores them.",
     defaults: { frequency: TVA_DEFAULTS.frequency, datePreset: TVA_DEFAULTS.datePreset, side: TVA_EVAL_DEFAULTS.side, targetPct: TVA_DEFAULTS.targetReturn * 100, minHold: TVA_EVAL_DEFAULTS.minHold },
     // pages/TVAOptimizer.tsx handleEvaluate (lib/tvaEvaluate tvaEvaluateRun): the Evaluate tab's state.
-    settings: (c, s) => ({ resampleMode: tvaResample(c.frequency), signalType: s.signal, length: s.length, smo: s.smoothing, mult: s.multiplier, threshold: s.threshold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
+    settings: (c, s) => ({ resampleMode: tvaResample(c.frequency), signalType: s.signal, length: s.length, smo: s.smoothing, mult: s.multiplier, threshold: s.threshold, evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, ...priceSeriesSpec(s) }),
     subjects: optimizerSubjects(),
-    notOffered: "another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
+    notOffered: "the Hit Conditions panel (which readings told the hits from the misses): the page itself has that",
   },
   {
     key: "oscillators", kind: "research-oscillators-evaluate",
@@ -242,11 +242,11 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: DUAL_MA_FREQUENCY, datePreset: "", side: "long", targetPct: 0, minHold: 0 },
     // pages/DualMAOptimizer.tsx handleEvaluate (lib/dualMaEvaluate dualMaEvaluateRun): the Evaluate tab's state.
     settings: (c, s) => ({ frequency: c.frequency, biasMAType: s.bias_type, biasLen: s.bias_length, triggerMAType: s.trigger_type, triggerLen: s.trigger_length, slopeMethod: s.slope, slopeLookback: s.slope_lookback,
-      slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short, inputMetric: metricOf(s) }),
+      slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short, inputMetric: metricOf(s), ...priceSeriesSpec(s) }),
     // The page's Evaluate has a combined basket and no pair.
     subjects: { basket: optimizerSubjects().basket },
     trades: "Dual MA's Evaluate is a backtest of the configuration's own entries and exits: longs, and shorts where allow_short is on",
-    notOffered: "pairs (the page's Evaluate has none), another price series as the input (HL2, OHLC4, Heikin-Ashi, log) and the equity curve: the page itself has those",
+    notOffered: "pairs (the page's Evaluate has none) and the equity curve: the page itself has those",
   },
   {
     key: "maslope", kind: "research-ma-slope-evaluate",
@@ -744,7 +744,7 @@ export function researchEvaluateTool(k: Kit): void {
     };
     // A backtest: its statistics in percent, and its trades newest first.
     if (p.trades) return {
-      asked, configuration, ...subjectNote(subject), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...subjectNote(subject), ...priceSeriesNote(p.key, s), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const st = r.stats as Row, trades = (r.trades as Row[]) ?? [];
         return {
@@ -762,7 +762,7 @@ export function researchEvaluateTool(k: Kit): void {
       caution: "One configuration's past on each name: a handful of trades proves little, and a configuration picked for its record flatters itself. The last trade may still be open: it is closed at the newest bar.",
     };
     return {
-      asked, configuration, ...subjectNote(subject), ...(c.frequency === HOURLY ? { hourly: p.hourlyNote ?? HOURLY_NOTE } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...subjectNote(subject), ...(c.frequency === HOURLY ? { hourly: p.hourlyNote ?? HOURLY_NOTE } : {}), ...priceSeriesNote(p.key, s), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const record = (r.record as Row[]) ?? [];
         return {

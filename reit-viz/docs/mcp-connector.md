@@ -366,6 +366,14 @@ With `viz:write`:
       were read with no volume. Its Optimize load (`loadTvaWork`, which its Screen and nightly screen read too)
       and its Evaluate now cut the ratio by `pairInRange`: the ratio and leg A's volume are on the same days.
       Under the page's floor of daily bars inside the range a pair is skipped, as a name is.
+    - **Another price series** (2026-12-28, B5): TVA and Dual MA take `price_series` on their four tools (close,
+      hl2, ohlc4, heikin, log: the Input Series picker's price choices, `PRICE_SERIES` in
+      `lib/optimizerInputDefaults.ts`), read as the page reads it: `withPriceVariant` on a single name's bars, so
+      TVA's oscillator and what followed it, and Dual MA's averages and trades, are on that series. A pair's ratio
+      and a basket's index are read on the closes whatever the picker says, so they refuse one, and on Dual MA a
+      metric and a price series are one choice. The worker's spec carries `priceSeries`; the Screen's spec is the
+      page's own (TVA's `variant`, Dual MA's `inputSelection`), and a saved screen reopens the page on the series.
+      The answer says what the series is (`price_series_note`); on log a return is the log's change, as on the page.
     - **Combo** (2026-12-28) takes the projected bars on the four tools, and pairs and the names as one basket on
       Optimize and Evaluate; its Screen needs a single-name scope on the page, so those tools take names alone.
       On projected bars the triggers and filters read the finished weeks' or months' readings carried onto the

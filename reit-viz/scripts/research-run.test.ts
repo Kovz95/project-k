@@ -79,9 +79,9 @@ g.fetch = async (u: any, init?: { body?: unknown }) => {
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, subsector: SUBSECTOR[ticker] })));
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
-  if (t && series[t]) {
-    const c = series[t];
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99),
+  if (t && (series[t] || offList[t])) {
+    const c = series[t] ?? offList[t].close;
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: offList[t]?.high ?? c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99),
       // A multiple, a yield and an estimate, for the pages that read a metric.
       "P/FFO LTM": c.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5), "Dividend Yield": c.map((v, k) => 0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900), "FFO FY2": c.map((v, k) => 5 + Math.sin(k / 45) * 0.8 + (v % 3) / 40),
       Volume: c.map((v, k) => (t === "NOVOL" || noWorkbookVolume.has(t) ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
@@ -114,6 +114,9 @@ const macroSeries: Record<string, { data: { time: string; value: number }[]; met
  *  them away again. */
 const storeVolumes: Record<string, number[]> = {};
 const noWorkbookVolume = new Set<string>();
+/** Names the site answers at /api/ticker/:t but lists nowhere (not in /api/tickers), each with its own highs: a test
+ *  fills them, and takes them away again. */
+const offList: Record<string, { close: number[]; high: number[] }> = {};
 
 /** The settings the connector's research_optimize sends for MA Cross (server/mcp/researchTools.ts): the page's defaults with what was asked. */
 const settingsFor = (over: Record<string, unknown> = {}) => ({
@@ -7689,4 +7692,136 @@ test("ROC's Grid Search: the worker runs the page's own per-name run and grid sw
   assert.equal(o.kindOf!(o.settings.parse({}) as never), undefined);
   assert.equal(o.refuse!(o.settings.parse({ grid_size: "deep" }) as never), "grid_size is read by the Grid Search alone (signal: grid)");
   assert.equal(o.refuse!(o.settings.parse({ signal: "grid", grid_size: "deep" }) as never), undefined);
+});
+
+// ── TVA and Dual MA on another price series (B5): the page's Input Series on HL/2, OHLC/4, Heikin-Ashi or the log ──
+import { PRICE_SERIES, priceSeriesInput } from "@/lib/optimizerInputDefaults";
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
+import { priceVariantOf } from "@/lib/priceVariant";
+
+test("TVA and Dual MA on another price series: the oscillator, the averages and the trades on that series, each counted again", async () => {
+  // SKEW: AAA's closes with highs that aren't a fixed share above the close, so every series differs from the close.
+  const close = series.AAA.slice(), high = close.map((v, k) => v * (1.01 + 0.03 * Math.abs(Math.sin(k / 7)))), low = close.map((v) => v * 0.99);
+  offList.SKEW = { close, high };
+  try {
+    // Each series as the page's picker means it (lib/priceVariant), from the bars the site answers.
+    const SERIES: Record<string, number[]> = {
+      close, hl2: close.map((_, k) => (high[k] + low[k]) / 2), ohlc4: close.map((c, k) => (c + high[k] + low[k] + c) / 4), log: close.map((c) => Math.log(c)),
+    };
+    SERIES.heikin = SERIES.ohlc4;
+    const vol = close.map((v, k) => Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))));
+    const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+    const skew = [{ ticker: "SKEW", name: "SKEW" }], names: Subject = { kind: "names" };
+    const flips = (c: number[], v: number[], length: number, smo: number, mult: number) => {
+      const os = doorTva(c, v, length, smo, mult).os as number[], long: number[] = [], short: number[] = [];
+      for (let x = Math.max(length, smo) + 1; x < os.length; x++) {
+        if (!Number.isFinite(os[x - 1]) || !Number.isFinite(os[x])) continue;
+        if (os[x - 1] <= 0 && os[x] > 0) long.push(x); else if (os[x - 1] >= 0 && os[x] < 0) short.push(x);
+      }
+      return { os, long, short };
+    };
+    const kinds = ["hl2", "ohlc4", "heikin", "log"] as const;
+
+    // ── TVA's Optimize: each kept regime configuration's signals on each side, and the oscillator now.
+    const op = OPT.find((x) => x.key === "tva")!;
+    const tvaOpt = async (price_series: string) => {
+      const spec = JSON.parse(JSON.stringify(op.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, op.settings.parse({ threshold_cross: false, price_series }) as never, names)));
+      return { spec, row: (await (RESEARCH[op.kind] as (x: any) => Promise<any>)({ ...spec, list: skew, datePreset: "10y", top: 6 })).rows[0] as any };
+    };
+    let configs = 0;
+    const optRows: Record<string, any> = {};
+    for (const ps of ["close", ...kinds]) {
+      const { spec, row } = await tvaOpt(ps), x = SERIES[ps].slice(from), v = vol.slice(from);
+      assert.equal(spec.priceSeries, ps === "close" ? undefined : ps, `tva ${ps}: the spec`);
+      assert.ok(!row.none && row.configs.length >= 3, `tva ${ps}: ${row.why ?? row.configs?.length}`);
+      assert.deepEqual([row.bars, row.from, row.to], [x.length, dates[0], dates.at(-1)], `tva ${ps}: the bars`);
+      for (const cfg of row.configs) {
+        const f = flips(x, v, cfg.config.length, cfg.config.smo, cfg.config.mult);
+        for (const side of cfg.sides) assert.equal(side.signals, (side.side === "long" ? f.long : f.short).length, `tva ${ps}: ${cfg.label} ${side.side}`);
+        if (cfg.label === row.now.config) assert.ok(Math.abs(row.now.os - +f.os.at(-1)!.toPrecision(6)) <= 1e-6 * Math.max(1, Math.abs(row.now.os)), `tva ${ps}: the oscillator now`);
+        configs++;
+      }
+      optRows[ps] = row;
+    }
+    assert.notDeepEqual(optRows.hl2.configs.map((c: any) => c.sides.map((s: any) => s.signals)), optRows.close.configs.map((c: any) => c.sides.map((s: any) => s.signals)), "hl2 is not the close");
+    assert.notDeepEqual(optRows.log.configs.map((c: any) => c.sides.map((s: any) => s.signals)), optRows.close.configs.map((c: any) => c.sides.map((s: any) => s.signals)), "log is not the close");
+    assert.deepEqual(optRows.heikin.configs, optRows.ohlc4.configs, "Heikin-Ashi's close is OHLC/4");
+
+    // ── TVA's Evaluate: one configuration's record, what followed read on the series too.
+    const e = EVALUATE.find((x) => x.key === "tva")!, sc = SCREENS.find((x) => x.key === "tva")!;
+    let counted = 0;
+    for (const ps of ["hl2", "log"]) for (const [ask, settings] of [[{}, {}], [{ side: "short", targetPct: 3 }, { length: 10, smoothing: 3, multiplier: 7 }]] as [Record<string, any>, Record<string, any>][]) {
+      const s = sc.settings.parse({ ...settings, price_series: ps }) as Record<string, any>;
+      const c = { frequency: e.defaults.frequency, period: "10y", side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+      const data = await RESEARCH[e.kind]({ list: skew, datePreset: c.period, settings: e.settings(c as never, s) }) as { rows: any[] };
+      const x = SERIES[ps].slice(from), f = flips(x, vol.slice(from), s.length, s.smoothing, s.multiplier);
+      holdRecord(data.rows[0], recountRecord(x, dates, c.side === "long" ? f.long : f.short, c.side, c.targetPct, c.minHold), `tva evaluate ${ps} ${JSON.stringify([ask, settings])}`);
+      counted += data.rows[0].signals;
+    }
+    assert.ok(counted >= 20, `${counted} signals counted again`);
+
+    // ── TVA's Screen: the spec is the page's own (its variant), and SKEW fires when the configuration last flipped within the window.
+    for (const ps of kinds) {
+      const { spec, hits } = await screenHits("tva", { period: "10y", firingBars: 80 }, { price_series: ps }, skew);
+      assert.equal(spec.settings.variant, ps, `tva screen ${ps}: the page's variant`);
+      const f = flips(SERIES[ps].slice(from), vol.slice(from), 20, 5, 5), at = Math.max(f.long.at(-1) ?? -1, f.short.at(-1) ?? -1);
+      const fires = at >= 0 && dates.length - 1 - at <= 80;
+      assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`), fires ? [`SKEW|${dates[at]}|${f.long.at(-1) === at ? 1 : -1}`] : [], `tva screen ${ps}`);
+    }
+    assert.equal((await screenHits("tva", {}, {}, skew)).spec.settings.variant, null, "the close: no variant, as before");
+
+    // ── Dual MA's Optimize and Evaluate: the averages and the trades on the series (the page has no date range).
+    const dop = OPT.find((x) => x.key === "dualma")!, de = EVALUATE.find((x) => x.key === "dualma")!, dsc = SCREENS.find((x) => x.key === "dualma")!;
+    const bpy = barsPerYearFor("daily" as never), six = (v: number) => +v.toPrecision(6);
+    const statsOf = (r: ReturnType<typeof runBacktest>) => Object.fromEntries(Object.entries(r.stats).map(([k, v]) => [k, v === Infinity ? "inf" : Number.isFinite(v) ? six(v as number) : null]));
+    const dualBest: Record<string, unknown> = {};
+    for (const ps of ["close", ...kinds]) {
+      const spec = JSON.parse(JSON.stringify(dop.spec({ frequency: "daily" }, dop.settings.parse({ price_series: ps }) as never, names)));
+      const row = (await (RESEARCH[dop.kind] as (x: any) => Promise<any>)({ ...spec, list: skew, top: 3 })).rows[0] as any, x = SERIES[ps];
+      assert.ok(!row.none && row.configs.length === 3, `dual ma ${ps}: ${row.configs?.length}`);
+      assert.deepEqual([row.bars, row.from, row.to], [x.length, axis[0], axis.at(-1)], `dual ma ${ps}: the bars`);
+      for (const c of row.configs) { assert.deepEqual(c.stats, statsOf(runBacktest(x, c.config, bpy, null)), `dual ma ${ps}: ${c.label}`); configs++; }
+      const best = runBacktest(x, row.configs[0].config, bpy, null), pos = best.position[x.length - 1], last = best.trades.at(-1);
+      assert.deepEqual(row.now, { config: row.configs[0].label, position: pos === 1 ? "long" : pos === -1 ? "short" : null, lastEntry: last ? { side: last.side, date: axis[last.entryIdx], barsAgo: x.length - 1 - last.entryIdx } : null }, `dual ma ${ps}: now`);
+      dualBest[ps] = row.configs.map((c: any) => c.stats);
+    }
+    assert.notDeepEqual(dualBest.hl2, dualBest.close, "dual ma: hl2 is not the close");
+    assert.notDeepEqual(dualBest.log, dualBest.close, "dual ma: log is not the close");
+    let trades = 0;
+    for (const ps of ["ohlc4", "log"]) for (const settings of [{}, { bias_type: "SMA", bias_length: 100, trigger_type: "EMA", trigger_length: 10, allow_short: false }]) {
+      const s = dsc.settings.parse({ ...settings, price_series: ps }) as Record<string, any>, x = SERIES[ps];
+      const row = ((await RESEARCH[de.kind]({ list: skew, datePreset: "", settings: de.settings({ frequency: "daily" } as never, s) })) as { rows: any[] }).rows[0];
+      const params = { biasMAType: s.bias_type, biasLen: s.bias_length, triggerMAType: s.trigger_type, triggerLen: s.trigger_length, slopeMethod: s.slope, slopeLookback: s.slope_lookback, slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short };
+      const want = runBacktest(x, params, bpy, null), what = `dual ma evaluate ${ps} ${JSON.stringify(settings)}`;
+      assert.deepEqual([row.bars, row.trades.length], [x.length, want.trades.length], `${what}: the bars and the trades`);
+      for (const [k, t] of row.trades.entries()) {
+        const w = want.trades[k];
+        assert.deepEqual([t.side, t.entry, t.exit], [w.side, axis[w.entryIdx], axis[w.exitIdx]], `${what}: trade ${t.n}`);
+        near(t.entryPrice, x[w.entryIdx], `${what}: trade ${t.n} enters on the series`); near(t.exitPrice, x[w.exitIdx], `${what}: trade ${t.n} exits on the series`);
+      }
+      trades += row.trades.length;
+    }
+    assert.ok(configs >= 30 && trades >= 20, `${configs} configurations and ${trades} trades held to the series`);
+
+    // ── Dual MA's Screen: the page's own Input Series state, and SKEW fires on its last entry on the series.
+    for (const ps of kinds) {
+      const { spec, hits } = await screenHits("dualma", { firingBars: 200 }, { price_series: ps }, skew);
+      assert.deepEqual(spec.settings.inputSelection, { kind: "ohlcv", series: ps }, `dual ma screen ${ps}: the page's Input Series`);
+      const last = runBacktest(SERIES[ps], spec.params, bpy, null).trades.at(-1);
+      const fires = last && SERIES[ps].length - 1 - last.entryIdx <= 200;
+      assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}`), fires ? [`SKEW|${axis[last!.entryIdx]}`] : [], `dual ma screen ${ps}`);
+    }
+  } finally {
+    delete offList.SKEW;
+  }
+
+  // The list is the picker's price choices, each its own variant, in the shape the picker hands the page (its option's
+  // value) and the page restores.
+  const picker = fs.readFileSync("client/src/lib/inputSeriesSelector.tsx", "utf8");
+  assert.ok(picker.includes(`const OHLCV_SERIES = [${PRICE_SERIES.map((x) => `"${x}"`).join(", ")}] as const;`) && picker.includes("onChange(JSON.parse(e.target.value));"));
+  for (const ps of PRICE_SERIES) {
+    if (ps !== "close") assert.ok(picker.includes(`value: { kind: "ohlcv", series: "${ps}" }`), `${ps}: the picker's option`);
+    assert.equal(priceVariantOf(priceSeriesInput(ps)), ps === "close" ? null : ps);
+    assert.deepEqual(parseInputSelection(priceSeriesInput(ps)), priceSeriesInput(ps), `${ps}: restored as saved`);
+  }
 });

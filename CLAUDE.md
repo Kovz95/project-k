@@ -677,7 +677,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     `server/mcp/maCrossSettings.ts`. MA Cross measures a slope by `lib/maSweep` `slopeAt`: an average's own
     relative to its earlier value (the earlier value's sign kept, so it is right under nought), an indicator
     average's by its plain change (it crosses nought), in the turns as in the line for "now". A workbook metric as the input series is a page's `metric` setting (signals on
-    the metric, what followed on the price); the projected bars (`weekly_on_daily`, `monthly_on_daily`) are taken
+    the metric, what followed on the price), and another price series its `price_series` (TVA and Dual MA: `PRICE_SERIES` in
+    `lib/optimizerInputDefaults.ts`, a single name's alone); the projected bars (`weekly_on_daily`, `monthly_on_daily`) are taken
     by a page whose entry lists them in `frequencies` (MA Cross, RSI Regime, ROC, Oscillators, Z-Score, Momentum and Combo so far). Pairs and the names as one basket are
     arguments of the four tools themselves (`pairs: ["A/B"]`, or `as_basket` with names), read once in
     `server/mcp/researchSubject.ts`; a page takes them where its entry says so (`subjects`, MA Cross, RSI

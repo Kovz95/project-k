@@ -287,12 +287,13 @@ const slowStoch: ResearchRun = async (spec) => {
 // per-name load and sweep (the signal types switched on, over length, smoothing, multiplier and threshold). The
 // sweep keeps a name's six best configurations, so `top` is at most six. A name the page skips is skipped with the
 // page's reason. spec: { list: metas, settings: TvaRunSettings without dateRange / variant, enabledSignalTypes,
-// targetReturn, datePreset, top }.
+// targetReturn, datePreset, top, priceSeries? }. `priceSeries`: the page's Input Series on another price series
+// (lib/priceVariant), which the load reads on a single name's bars.
 const tva: ResearchRun = async (spec) => {
-  const [eng, sw, fr, input, pv, ds] = await Promise.all([
-    import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"), import("@/lib/priceVariant"), import("@/lib/dataService"),
+  const [eng, sw, fr, idf, pv, ds] = await Promise.all([
+    import("@/lib/tvaEngine"), import("@/lib/tvaSweep"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputDefaults"), import("@/lib/priceVariant"), import("@/lib/dataService"),
   ]);
-  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(input.defaultInputSelection) };
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), variant: pv.priceVariantOf(idf.priceSeriesInput(spec.priceSeries ?? "close")) };
   // As the page hands it over: the date axis for pairs (a ratio is placed on it); empty for names and a basket,
   // and the load fills it.
   const globalDates: string[] = settings.runMode === "pair" || settings.runMode === "pairCombo" ? await ds.getDates() : [];
@@ -321,17 +322,18 @@ const tva: ResearchRun = async (spec) => {
 // ── Dual MA optimizer (/dual-ma-optimizer), Optimize: lib/dualMaEngine runDualMaItem + lib/dualMaSweep
 // runDualMaSweep, the page's own per-name run and grid search: a trade-level backtest of each configuration, the
 // best by Sharpe. The page reads every bar since 2000 (it has no date range). spec: { list: metas, settings:
-// DualMaOptimizeSettings without dateRange / inputSelection, gridSize, top }.
+// DualMaOptimizeSettings without dateRange / inputSelection, gridSize, top, metric?, priceSeries? }.
 // "Now" is the page's Screen reading of the best configuration (dualMaScreenRow on loadDualMaSeries): its open
 // position and last entry. It is given only where that reading's backtest is the grid search's own.
 const dualMa: ResearchRun = async (spec) => {
-  const [eng, sw, input, pr, bo] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries"), import("@/lib/yahooPairsRatio"), import("@/lib/basketOhlc")]);
+  const [eng, sw, input, pr, bo, idf] = await Promise.all([import("@/lib/dualMaEngine"), import("@/lib/dualMaSweep"), import("@/lib/optimizerInputSeries"), import("@/lib/yahooPairsRatio"), import("@/lib/basketOhlc"), import("@/lib/optimizerInputDefaults")]);
   const gridCfg = (sw.GRID_CONFIGS as Record<string, any>)[spec.gridSize];
   if (!gridCfg) throw new Error(`no Dual MA grid "${spec.gridSize}"`);
   // `metric`: the page's Input Series on a workbook metric (the averages on the metric, the trades on the price);
-  // `combinedBasket`: its Basket on "combined"; a pair is a row with its legs. A pair and a basket run on the price.
+  // `priceSeries`: on another price series (the averages and the trades on it); `combinedBasket`: its Basket on
+  // "combined"; a pair is a row with its legs. A pair and a basket run on the price.
   const basketObj = spec.combinedBasket ?? null;
-  const settings = { ...spec.settings, dateRange: input.createDateRange(), inputSelection: spec.metric ? { kind: "workbook", metric: spec.metric } : input.defaultInputSelection };
+  const settings = { ...spec.settings, dateRange: input.createDateRange(), inputSelection: spec.metric ? { kind: "workbook", metric: spec.metric } : idf.priceSeriesInput(spec.priceSeries ?? "close") };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const same = (a: number, b: number) => a === b || (Number.isNaN(a) && Number.isNaN(b));
   // The bars a row's reading is taken on: a name's by the page's Screen loader; a pair's the ratio on every day both
@@ -1182,12 +1184,13 @@ const slowStochEvaluate: ResearchRun = async (spec) => {
 
 // TVA (/tva-optimizer), Evaluate: lib/tvaEvaluate tvaEvaluateRun. Same spec.
 const tvaEvaluate: ResearchRun = async (spec) => {
-  const [ev, input] = await Promise.all([import("@/lib/tvaEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const [ev, idf] = await Promise.all([import("@/lib/tvaEvaluate"), import("@/lib/optimizerInputDefaults")]);
   const s = spec.settings;
   return evaluateEach(spec, (ticker, dateRange, meta) => ev.tvaEvaluateRun({
     ...(evaluateScope(spec, ticker, meta, "runMode") as { runMode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
     filteredAllTickers: [], baskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, resampleMode: s.resampleMode,
+    // `priceSeries`: the page's Input Series on another price series, read on a single name's bars.
+    inputSelection: idf.priceSeriesInput(s.priceSeries ?? "close"), dateRange, resampleMode: s.resampleMode,
     length: s.length, smo: s.smo, mult: s.mult, threshold: s.threshold, signalType: s.signalType, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
   }));
 };
@@ -1299,15 +1302,16 @@ const maCrossEvaluate: ResearchRun = async (spec) => {
 // own date range (every bar since 2000). spec: { list: metas, settings: the Evaluate tab's state }. The page shows
 // nothing where the run fails on a name: so here.
 const dualMaEvaluate: ResearchRun = async (spec) => {
-  const [ev, input] = await Promise.all([import("@/lib/dualMaEvaluate"), import("@/lib/optimizerInputSeries")]);
+  const [ev, input, idf] = await Promise.all([import("@/lib/dualMaEvaluate"), import("@/lib/optimizerInputSeries"), import("@/lib/optimizerInputDefaults")]);
   const s = spec.settings, dateRange = (input as any).createDateRange();
   const rows = await boundedMap(spec.list as any[], async (meta) => {
-    // `combinedBasket`: the page's Basket on "combined" (its Evaluate has no pair); `inputMetric`: its Input Series.
+    // `combinedBasket`: the page's Basket on "combined" (its Evaluate has no pair); `inputMetric` or `priceSeries`:
+    // its Input Series.
     const basket: string[] | null = Array.isArray(spec.combinedBasket?.tickers) ? spec.combinedBasket.tickers : null;
     const out = await ev.dualMaEvaluateRun({
       ...(basket ? { mode: "basket", selectedTicker: "", basketTickers: basket, basketMode: "combined" } : { mode: "single", selectedTicker: meta.ticker, basketTickers: [], basketMode: "separate" }),
       evalTicker: "", filteredTickers: [], baskets: [],
-      inputSelection: s.inputMetric && !basket ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency,
+      inputSelection: s.inputMetric && !basket ? { kind: "workbook", metric: s.inputMetric } : !basket ? idf.priceSeriesInput(s.priceSeries ?? "close") : input.defaultInputSelection, dateRange, frequency: s.frequency,
       biasMAType: s.biasMAType, biasLen: s.biasLen, triggerMAType: s.triggerMAType, triggerLen: s.triggerLen, slopeMethod: s.slopeMethod, slopeLookback: s.slopeLookback, slopeMinPct: s.slopeMinPct, allowShort: s.allowShort,
     }).catch(() => null);
     if (!out) return { ticker: meta.ticker, none: true };
