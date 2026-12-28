@@ -202,7 +202,8 @@ export const EVALUATE: EvaluatePage[] = [
     // pages/ComboOptimizer.tsx handleEvaluate (lib/comboEvaluate comboEvaluateRun): the Evaluate tab's state. The
     // running total is read at the page's own Horizon, 3M as the page opens.
     settings: (c, s) => ({ evalTriggerKey: s.trigger, evalFilterKeys: s.filters, evalDirection: c.side, frequency: c.frequency, targetReturn: c.targetPct / 100, minHold: c.minHold, horizon: COMBO_DEFAULTS.horizon }),
-    notOffered: NOT_OFFERED,
+    subjects: optimizerSubjects(),
+    notOffered: "a metric as the input series and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "macross", kind: "research-ma-cross-evaluate",

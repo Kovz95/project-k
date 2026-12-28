@@ -6779,3 +6779,183 @@ test("Z-Score and Momentum on projected bars, on pairs and on the names as one b
     assert.equal(op.subjects!.basket!.refuse({ frequency: "weekly_on_daily" } as never, {}), undefined, "a basket on any of the page's bars");
   }
 });
+
+// ── Combo on projected bars, on pairs and on the names as one basket ──
+test("Combo on projected bars, on pairs and on the names as one basket: the triggers and filters read on that series, each signal counted again", async () => {
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from), n = dates.length;
+  const priceOf = (t: string) => series[t].slice(from), ratioOf = (a: string, b: string) => priceOf(a).map((v, i) => v / priceOf(b)[i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1", names: Subject = { kind: "names" }, three = ["AAA", "BBB", "T1"];
+  const T = buildTriggers(), F = buildFilters();
+  // A period's last bar, for the weeks (Monday to Sunday) and the months that are finished: one counts once no
+  // weekday is left in it after the newest bar.
+  const weekOf = (d: string) => String(Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7)), monthOf = (d: string) => d.slice(0, 7);
+  const endsOf = (periodOf: (d: string) => string) => {
+    const ends: number[] = [];
+    for (let i = 0; i < n; i++) if (i === n - 1 || periodOf(dates[i + 1]) !== periodOf(dates[i])) ends.push(i);
+    for (let t = Date.parse(`${dates[n - 1]}T00:00:00Z`) + 864e5; periodOf(new Date(t).toISOString().slice(0, 10)) === periodOf(dates[n - 1]); t += 864e5) {
+      const dow = new Date(t).getUTCDay();
+      if (dow !== 0 && dow !== 6) { ends.pop(); break; }
+    }
+    return ends;
+  };
+  const ENDS: Record<string, number[] | null> = { daily: null, weekly_on_daily: endsOf(weekOf), monthly_on_daily: endsOf(monthOf) };
+  assert.ok(ENDS.weekly_on_daily!.length > 500 && ENDS.monthly_on_daily!.length > 115 && ENDS.monthly_on_daily!.length < 121);
+  // The readings a trigger and a filter look at (the page's own: an RSI, three rates of change, four averages and
+  // two slopes), on the series itself or on its finished periods' closes, each carried onto the days from the
+  // period's last bar on. The days before the first finished period, and a period with no reading yet, have none.
+  const cacheOf = (x: number[], frequency: string) => {
+    const ends = ENDS[frequency];
+    if (!ends) return computeIndicators(x);
+    const w = computeIndicators(ends.map((i) => x[i]));
+    const carry = <V,>(weekly: V[], none: V): V[] => { const out: V[] = []; let k = -1; for (let a = 0; a < n; a++) { while (k + 1 < ends.length && ends[k + 1] <= a) k++; const v = k >= 0 ? weekly[k] : none; out.push(v == null || !Number.isFinite(v as number) ? none : v); } return out; };
+    const each = <V,>(m: Map<number, V[]>, none: V) => new Map([...m.entries()].map(([p, arr]) => [p, carry(arr, none)]));
+    return { rsi14: carry(w.rsi14, null), rocByPeriod: each(w.rocByPeriod, NaN), smaByPeriod: each(w.smaByPeriod, null), slopeByPeriod: each(w.slopeByPeriod, null) };
+  };
+  const firedOf = (x: number[], frequency: string, trigger: string, filters: string[]) => {
+    const cache = cacheOf(x, frequency), t = T.find((y) => y.label === trigger)!;
+    return detectTriggerSignals(t, x, cache as never).filter((i) => filters.every((f) => evalFilterCondition(F.find((y) => y.label === f)!, i, x, cache as never) === true));
+  };
+  // The carry is the test's own: a projected reading changes on a period's last bar and nowhere else.
+  {
+    const c = cacheOf(priceOf("AAA"), "weekly_on_daily"), ma = c.smaByPeriod.get(20)!, ends = new Set(ENDS.weekly_on_daily!);
+    for (let i = 1; i < n; i++) if (ma[i] !== ma[i - 1]) assert.ok(ends.has(i), `a 20-week average moved on ${dates[i]}, inside a week`);
+    const k = ENDS.weekly_on_daily![40], closes = ENDS.weekly_on_daily!.slice(21, 41).map((i) => priceOf("AAA")[i]);
+    near(ma[k], closes.reduce((p, q) => p + q, 0) / 20, "the average of twenty weekly closes");
+    assert.equal(ma[ENDS.weekly_on_daily![18]], null, "nineteen weeks: no reading");
+  }
+
+  // ── Evaluate: one trigger with its filters, the record from the bars it fired on.
+  const e = EVALUATE.find((x) => x.key === "combo")!, sc = SCREENS.find((x) => x.key === "combo")!;
+  const evalRun = async (subject: Subject, ask: Record<string, any>, settings: Record<string, any>) => {
+    const s = sc.settings.parse(settings) as Record<string, any>;
+    const c = { frequency: e.defaults.frequency, period: "10y", side: sc.asked(s).signal_side as "long" | "short", targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    Object.assign(s, SETTLED(e.subjects, subject, s));
+    const list = subjectMetas(subject) ?? three.map((ticker) => ({ ticker, name: ticker }));
+    const data = await RESEARCH[e.kind]({ list, datePreset: c.period, settings: e.settings(c as never, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+    return { c, s, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  const CONFIGS: [Record<string, any>, Record<string, any>][] = [
+    [{}, { trigger: "Px↑MA20" }], [{ targetPct: 3 }, { trigger: "ROC(20)↓0" }], [{ minHold: 10 }, { trigger: "RSI(14)↑30", filters: ["Px<MA50"] }],
+    [{}, { trigger: "Golden 10/50", filters: ["ROC(20)>+5%"] }], [{ targetPct: 8 }, { trigger: "Px↓MA50", filters: ["MA50↘", "RSI<40"], signal_side: "long" }],
+  ];
+  let counted = 0;
+  const seen: Record<string, number> = {};
+  for (const [ask, settings] of CONFIGS) {
+    const what = JSON.stringify([ask, settings]), fired = (x: number[], frequency: string) => firedOf(x, frequency, settings.trigger, settings.filters ?? []);
+    const daily = await evalRun(names, ask, settings);
+    // Projected bars: the readings are the weeks' or the months', the bars and the returns the days'.
+    for (const frequency of ["weekly_on_daily", "monthly_on_daily"]) {
+      const w = await evalRun(names, { ...ask, frequency }, settings);
+      for (const t of three) {
+        assert.deepEqual([w.row(t).bars, w.row(t).from, w.row(t).to], [n, dates[0], dates[n - 1]], "daily bars");
+        holdRecord(w.row(t), recountRecord(priceOf(t), dates, fired(priceOf(t), frequency), w.c.side, w.c.targetPct, w.c.minHold), `combo ${frequency} ${what} ${t}`);
+        counted += w.row(t).signals; seen[frequency] = (seen[frequency] ?? 0) + w.row(t).signals;
+      }
+      if (w.row("AAA").signals + daily.row("AAA").signals > 0) assert.notDeepEqual(w.row("AAA").record.map((x: any) => x.date), daily.row("AAA").record.map((x: any) => x.date), `combo ${frequency} ${what}: other bars than the daily readings'`);
+    }
+    // Pairs: the trigger on A's price over B's, inside the date range, and the ratio's own return.
+    for (const period of ["10y", "5y"]) {
+      const p = await evalRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), { ...ask, period }, settings);
+      const start = period === "10y" ? 0 : dates.findIndex((d) => d >= (createDateRangeFromPreset(period).start as string));
+      for (const label of ["AAA/BBB", "T1/SOLO"]) {
+        const [a, b] = label.split("/"), x = ratioOf(a, b).slice(start), ds = dates.slice(start);
+        assert.deepEqual([p.row(label).bars, p.row(label).from], [x.length, ds[0]], `${label} ${period}: the range's bars`);
+        const cache = computeIndicators(x), t = T.find((y) => y.label === settings.trigger)!;
+        const hits = detectTriggerSignals(t, x, cache).filter((i) => (settings.filters ?? []).every((f: string) => evalFilterCondition(F.find((y) => y.label === f)!, i, x, cache) === true));
+        holdRecord(p.row(label), recountRecord(x, ds, hits, p.c.side, p.c.targetPct, p.c.minHold), `combo on a pair ${period} ${what} ${label}`);
+        counted += p.row(label).signals; seen.pairs = (seen.pairs ?? 0) + p.row(label).signals;
+      }
+      assert.equal(p.row("AAA/NEW").none, true, "a leg with too few days");
+    }
+    // The names as one basket: the trigger on their index, on daily bars and on projected ones.
+    for (const frequency of ["daily", "weekly_on_daily"]) {
+      const b = await evalRun(basketOf(...BASKET), { ...ask, frequency }, settings), x = indexOf(BASKET);
+      assert.deepEqual([b.rows.map((r) => r.ticker), b.row(basketRow).bars, b.row(basketRow).from], [[basketRow], n, dates[0]]);
+      holdRecord(b.row(basketRow), recountRecord(x, dates, fired(x, frequency), b.c.side, b.c.targetPct, b.c.minHold), `combo on a basket ${frequency} ${what}`);
+      counted += b.row(basketRow).signals; seen.basket = (seen.basket ?? 0) + b.row(basketRow).signals;
+    }
+    // Neither is a member's record.
+    const pair = await evalRun(pairsOf("AAA/BBB"), ask, settings), bk = await evalRun(basketOf(...BASKET), ask, settings);
+    if (daily.row("AAA").signals > 3) for (const other of [pair.row("AAA/BBB"), bk.row(basketRow)]) assert.notDeepEqual(other.record.map((x: any) => x.date), daily.row("AAA").record.map((x: any) => x.date), what);
+  }
+  assert.ok(counted >= 400 && seen.weekly_on_daily >= 40 && seen.monthly_on_daily >= 8 && seen.pairs >= 100 && seen.basket >= 40, `${counted} signals counted again: ${JSON.stringify(seen)}`);
+
+  // ── Screen on projected bars: a name fires when the configuration last fired within the window.
+  const five = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker }));
+  let screened = 0;
+  for (const [frequency, settings, within] of [["weekly_on_daily", { trigger: "Px↑MA20" }, 30], ["weekly_on_daily", { trigger: "Px↓MA20" }, 250], ["weekly_on_daily", { trigger: "ROC(20)↓0" }, 120], ["monthly_on_daily", { trigger: "Px↓MA20" }, 60], ["monthly_on_daily", { trigger: "Px↑MA20" }, 500],
+    ["weekly_on_daily", { trigger: "ROC(20)↑0", filters: ["Px>MA50"] }, 500], ["weekly_on_daily", { trigger: "RSI(14)↓70", filters: ["Px>MA50"] }, 400]] as [string, Record<string, any>, number][]) {
+    const { hits, spec } = await screenHits("combo", { frequency, period: "10y", firingBars: within }, settings, five);
+    const want = five.map((x) => ({ t: x.ticker, last: firedOf(priceOf(x.ticker), frequency, settings.trigger, settings.filters ?? []).at(-1) })).filter((x) => x.last != null && n - 1 - x.last <= within);
+    assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}`).sort(), want.map((x) => `${x.t}|${dates[x.last!]}`).sort(), `combo screen ${frequency} ${JSON.stringify(settings)}`);
+    assert.equal(spec.settings.frequency, frequency);
+    screened += hits.length;
+    if (process.env.TALLY) console.log("TALLY screen", frequency, JSON.stringify(settings), within, hits.length);
+  }
+  assert.ok(screened >= 6, `${screened} names firing on projected bars`);
+
+  // ── Optimize: each combination kept, its signals with an outcome at the horizon counted again on that series.
+  const op = OPT.find((x) => x.key === "combo")!, days = FORWARD_HORIZONS.find((h) => h.label === CD.horizon)!.days;
+  const optRun = async (subject: Subject, frequency: string, list?: { ticker: string; name: string }[], over: Record<string, unknown> = {}) => {
+    const s = op.settings.parse({ min_signals: 3, min_lift_pct: -100, ...over }) as Record<string, any>;
+    Object.assign(s, SETTLED(op.subjects, subject, s));
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency, period: "10y", target_return_pct: 5 }, s as never, subject)));
+    return { spec, rows: (await (RESEARCH[op.kind] as (x: any) => Promise<any>)({ ...spec, list: subjectMetas(subject) ?? list, datePreset: "10y", top: 30 })).rows as any[] };
+  };
+  const key = (c: any) => `${c.trigger} | ${c.filters.join(" & ")}`;
+  let combos = 0;
+  const holdCombos = (row: any, x: number[], frequency: string, what: string) => {
+    assert.ok(!row.none && row.combos.length >= 10, `${what}: ${row.combos?.length} combinations`);
+    assert.deepEqual([row.bars, row.from, row.to], [n, dates[0], dates[n - 1]], `${what}: the bars`);
+    const all = (trigger: string, filters: string[]) => firedOf(x, frequency, trigger, filters);
+    assert.equal(row.triggerSignals, T.reduce((sum, t) => sum + all(t.label, []).length, 0), `${what}: every trigger's events`);
+    for (const c of row.combos) {
+      assert.equal(c.signals, all(c.trigger, c.filters).filter((i) => i + days < n).length, `${what}: ${key(c)}`);
+      assert.equal(c.baselineSignals, all(c.trigger, []).filter((i) => i + days < n).length, `${what}: ${key(c)}, its trigger alone`);
+      combos++;
+    }
+  };
+  const single = (ticker: string) => [{ ticker, name: ticker }];
+  const dailyA = (await optRun(names, "daily", single("AAA"))).rows[0];
+  for (const frequency of ["weekly_on_daily", "monthly_on_daily"]) for (const t of ["AAA", "T1"]) {
+    const r = await optRun(names, frequency, single(t));
+    assert.deepEqual([r.spec.settings.frequency, r.spec.settings.resampleMode, r.spec.settings.runMode, "combinedBasket" in r.spec], [frequency, "daily", "basket", false]);
+    holdCombos(r.rows[0], priceOf(t), frequency, `combo sweep ${frequency} ${t}`);
+    if (t === "AAA") assert.notEqual(r.rows[0].triggerSignals, dailyA.triggerSignals, `${frequency}: other events than the daily readings'`);
+  }
+  const op2 = await optRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), "daily");
+  assert.deepEqual([op2.spec.settings.runMode, op2.rows.map((r) => [r.ticker, !!r.none])], ["pairCombo", [["AAA/BBB", false], ["T1/SOLO", false], ["AAA/NEW", true]]]);
+  holdCombos(op2.rows[0], ratioOf("AAA", "BBB"), "daily", "combo sweep on a pair AAA/BBB");
+  holdCombos(op2.rows[1], ratioOf("T1", "SOLO"), "daily", "combo sweep on a pair T1/SOLO");
+  for (const frequency of ["daily", "weekly_on_daily"]) {
+    const ob = await optRun(basketOf(...BASKET), frequency);
+    assert.deepEqual([ob.spec.combinedBasket, ob.spec.settings.runMode, ob.rows.map((r) => r.ticker)], [{ name: "AAA+BBB+T1", tickers: BASKET }, "basket", [basketRow]]);
+    holdCombos(ob.rows[0], indexOf(BASKET), frequency, `combo sweep on a basket ${frequency}`);
+    assert.notEqual(ob.rows[0].triggerSignals, (await optRun(names, frequency, single("AAA"))).rows[0].triggerSignals, "the index, not a member");
+  }
+  assert.ok(combos >= 120, `${combos} combinations counted again`);
+  if (process.env.TALLY) console.log("TALLY", JSON.stringify({ counted, seen, screened, combos, dailyA: dailyA.triggerSignals }));
+
+  // A collapse on the newest bar: its week is in no projected reading while it is forming (the price itself is the day's).
+  series.CFORM = series.AAA.map((v, i) => (i === series.AAA.length - 1 ? v * 0.5 : v));
+  try {
+    for (const trigger of ["ROC(20)↓-5%", "Death 10/50", "RSI(14)↓70"]) {
+      const s = sc.settings.parse({ trigger }) as Record<string, any>, c = { frequency: "weekly_on_daily", period: "10y", side: "short" as const, targetPct: 5, minHold: 0 };
+      const row = ((await RESEARCH[e.kind]({ list: single("CFORM"), datePreset: "10y", settings: e.settings(c as never, s) })) as { rows: any[] }).rows[0];
+      holdRecord(row, recountRecord(priceOf("CFORM"), dates, firedOf(priceOf("CFORM"), "weekly_on_daily", trigger, []), "short", 5, 0), `combo W/D ${trigger}, a collapse on the newest bar`);
+    }
+    const f = await optRun(names, "weekly_on_daily", single("CFORM"));
+    holdCombos(f.rows[0], priceOf("CFORM"), "weekly_on_daily", "combo sweep W/D, a collapse on the newest bar");
+  } finally { delete series.CFORM; }
+
+  // The registries: projected bars on the three runs, pairs and a basket on Optimize and Evaluate, the Screen names alone.
+  assert.deepEqual([op.frequencies, sc.frequencies, Object.keys(op.subjects ?? {}), sc.subjects, Object.keys(e.subjects ?? {})],
+    [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["pairs", "basket"], undefined, ["pairs", "basket"]]);
+  assert.match(op.subjects!.pairs!.refuse({ frequency: "weekly" } as never, {}) ?? "", /pairs run on daily bars/);
+  assert.equal(op.subjects!.basket!.refuse({ frequency: "monthly_on_daily" } as never, {}), undefined, "a basket on any of the page's bars");
+  // The page: pairs on daily bars alone, and a Screen that needs single names.
+  const page = fs.readFileSync("client/src/pages/ComboOptimizer.tsx", "utf8");
+  assert.ok(page.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);') && page.includes("Screen needs a single-ticker scope"));
+});

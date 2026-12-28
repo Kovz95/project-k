@@ -733,6 +733,8 @@ export const SCREENS: ScreenPage[] = [
       const unknown = (s.filters as string[]).filter((f) => !COMBO_FILTERS.includes(f));
       return unknown.length ? `no filter ${unknown.map((f) => `"${f}"`).join(", ")}: the filters are ${COMBO_FILTERS.join(", ")}` : undefined;
     },
+    // The page's Frequency buttons for a list of names: its three, and the indicators on weeks or months carried onto the days.
+    frequencies: WITH_PROJECTED,
     label: (s) => comboScreenLabel(comboCfgOf(s)),
     // pages/ComboOptimizer.tsx "Alert me" getSpec (evalScreenSpec) with the page's comboScreenSettings.
     spec: (c, s, tickers) => evalScreenSpec({
@@ -741,7 +743,7 @@ export const SCREENS: ScreenPage[] = [
       firingMode: c.firingFilter, firingN: c.firingBars,
     }),
     asked: (s) => ({ trigger: s.trigger, filters: s.filters, signal_side: comboCfgOf(s).direction }),
-    notOffered: "pairs, a combined basket and a metric as the input series: the page itself runs those",
+    notOffered: "a metric as the input series: the page itself runs that. Its Screen takes names alone (no pair, no combined basket), as the page's does",
   },
   {
     key: "dualma", kind: "dual-ma-signal",

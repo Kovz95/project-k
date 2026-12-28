@@ -332,6 +332,11 @@ With `viz:write`:
       now cuts the ratio by `pairInRange`, as ROC and Oscillators do. Under a year of days in the range is skipped
       as a name is (Z-Score's Evaluate keeps its own floor of fifty days, on the days it reads). Combo already
       clipped a pair by its range.
+    - **Combo** (2026-12-28) takes the projected bars on the four tools, and pairs and the names as one basket on
+      Optimize and Evaluate; its Screen needs a single-name scope on the page, so those tools take names alone.
+      On projected bars the triggers and filters read the finished weeks' or months' readings carried onto the
+      days, against the day's price. The page runs a pair on daily bars alone and already cuts its ratio by the
+      date range; a basket runs on any of the page's bars. No page code changed.
     - **Z-Score and Momentum** (2026-12-28) take the projected bars on the four tools, and pairs and the names as
       one basket on Optimize and Evaluate. Their Screens need a single-name scope on the page, so those tools take
       names alone. Z-Score reads a pair's ratio or a basket's index itself, whatever metric the page holds: a
