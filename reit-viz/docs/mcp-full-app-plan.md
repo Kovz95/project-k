@@ -531,8 +531,9 @@ of "twelve pages with projected bars" counted pages whose code names them but wh
   MA Slope, for single names on the price; Oscillators, ROC, Slow Stochastic and HARSI are done on Optimize and
   Evaluate (2026-12-28; no Screen: no nightly screen runs hourly bars), and RSI Regime's H and D/H on Optimize
   (its Evaluate reads daily bars on them, its hourly run every hourly bar, whatever the date range: both said),
-  and MA Slope's on all four tools (its Alert me takes them, so its Screen does). Z-Score and Momentum offer none
-  (the coverage list's todo for them was wrong, and is gone).
+  and MA Slope's on all four tools (its Alert me takes them, so its Screen does). An hourly run takes 60 names at
+  most, as the five optimizer pages' runs do (MA Slope's have no cap). Z-Score and Momentum offer none (the coverage
+  list's todo for them was wrong, and is gone).
 - **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime, ROC, Oscillators,
   Slow Stochastic, HARSI, Z-Score, Momentum, Combo, TVA and Dual MA are done (Oscillators' Evaluate has no combined
   basket on the page, so none there; Dual MA's has no pair; the Z-Score, Momentum, Combo and Dual MA Screens take

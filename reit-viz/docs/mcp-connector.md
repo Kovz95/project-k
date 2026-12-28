@@ -312,7 +312,7 @@ With `viz:write`:
   - `now` is the page's: its reading on the name's best configuration, with the rate of change over that
     configuration's period (and its slow period on a fast/slow run), in percent.
   - The ROC page's minimum hold opens at 1 bar, MA Cross's at 0: each run takes its own page's.
-  - Not in it: the hourly frequency and the Grid Search.
+  - Not in it: the Grid Search. Hourly bars came with B5 (below).
   - **A metric, projected bars, pairs and a basket** (2026-12-28, B5): on Optimize, Screen, the saved screen and
     Evaluate, by the shared pieces RSI Regime uses (`server/mcp/researchInput.ts`, `researchSubject.ts`,
     `evaluateScope`). The page's own code already ran all four (`runRocItem`, `loadRocWork`, `rocEvaluateRun`): the
@@ -392,7 +392,9 @@ With `viz:write`:
       ROC's relative basis is refused there (the page offers it on hourly bars but runs them absolute: the peers'
       median is daily). The Screen and the saved screen take none: no nightly screen runs hourly bars, and each
       page's Alert me refuses an hourly run. A page whose tools take none says which do. Z-Score and Momentum have
-      no hourly bars (the coverage list had said they did); RSI Regime (H and D/H) and MA Slope have them, still to do.
+      no hourly bars (the coverage list had said they did); RSI Regime (H and D/H) and MA Slope have them (below).
+      An hourly run takes at most 60 names, as these pages' do (`HOURLY_MAX_NAMES`, checked before a bar is loaded):
+      start_job's 400 are refused there (`hourlyCapRefusal`). MA Slope's runs have no cap (`hourlyAnyNames`).
     - **RSI Regime's hourly bars, H and D/H** (2026-12-28): research_optimize takes `frequency: hourly` (the RSI on
       hourly bars) and `daily_on_hourly` (the daily RSI, on the whole daily history, read on each hourly bar from the
       session's last bar on), which the page's own run (`runRsiRegimeItem`) reads as it does. Its hourly load

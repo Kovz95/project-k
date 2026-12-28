@@ -31,7 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, modeOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -99,6 +99,8 @@ interface OptimizePage {
   hourlyNoPeriod?: string;
   /** What to say when every name was skipped on hourly bars, where it isn't HOURLY_SKIPPED. */
   hourlySkipped?: string;
+  /** The page's hourly run takes any number of names (else HOURLY_MAX_NAMES, the optimizer pages' cap). */
+  hourlyAnyNames?: true;
   /** What the page does that a run here doesn't, where it isn't the usual list. */
   notOffered?: string;
   /** What a run says of itself as a whole (a scan's pairs), added beside the rows. */
@@ -610,6 +612,8 @@ export const OPTIMIZE: OptimizePage[] = [
     frequencies: ["daily", "weekly", "monthly", HOURLY],
     hourlyNote: { [HOURLY]: MA_SLOPE_HOURLY_NOTE },
     hourlySkipped: MA_SLOPE_HOURLY_SKIPPED,
+    // Its Scan and Deep Dive read hourly bars for any number of names (no cap on the page).
+    hourlyAnyNames: true,
     noPeriod: "the page has no date range: it reads every bar the name has",
     noTarget: "it is an event study: what followed a turn is read against every bar's return, not against a target",
     caution: "the best of many configurations on one name's own past: trust an edge the holdout confirmed over one it didn't, and neither on a handful of turns",
@@ -1069,7 +1073,8 @@ export function researchTools(k: Kit): void {
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 40, ctx);
     // Hourly bars: single names on the price (./researchInput), and what the page offers there but doesn't read.
-    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? (isHourlyAsk(c.frequency) ? p.refuseHourly?.(s) : undefined);
+    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? (isHourlyAsk(c.frequency) ? p.refuseHourly?.(s) : undefined)
+      ?? hourlyCapRefusal(c.frequency, names.length, !p.hourlyAnyNames);
     if (noHourly) throw new Error(`${a.page}: ${noHourly}`);
     const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);

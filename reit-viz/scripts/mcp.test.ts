@@ -10291,6 +10291,27 @@ test("research tools, hourly bars on MA Slope: Optimize, Evaluate, the Screen an
       ["research_screen", { page: "tva", tickers: ["AAA"], frequency: "hourly" }, /^tva's Screen takes no hourly bars: /],
     ] as [string, Record<string, unknown>, RegExp][]) assert.match((await run(tool, args)).error ?? "", why, `${tool} ${JSON.stringify(args)}`);
     assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+    // ── An hourly run of more than 60 names (start_job takes up to 400): refused where the page refuses it (the five
+    // optimizer pages check HOURLY_MAX_NAMES before they load a bar), taken on MA Slope, whose runs have no cap.
+    const job = async (tool: string, args: Record<string, unknown>) => {
+      let st = (await run("start_job", { tool, arguments: args })).data;
+      for (let k = 0; k < 200 && st.status === "running"; k++) { await new Promise((r) => setTimeout(r, 20)); st = (await run("job_status", { job_id: st.job_id })).data; }
+      return st as { status: string; error?: string };
+    };
+    const many = Array.from({ length: 61 }, (_, k) => `H${k}`);
+    const CAP = /: hourly runs take at most 60 names, as the page's do \(asked for 61\): fewer names, or daily or weekly bars$/;
+    for (const [tool, page] of [["research_optimize", "rsi"], ["research_optimize", "oscillators"], ["research_optimize", "roc"], ["research_optimize", "slowstoch"], ["research_optimize", "harsi"], ["research_evaluate", "roc"], ["research_evaluate", "harsi"]]) {
+      const st = await job(tool, { page, tickers: many, frequency: "hourly" });
+      assert.deepEqual([st.status, CAP.test(st.error ?? "")], ["failed", true], `${tool} ${page}: ${st.error}`);
+    }
+    assert.equal(site.tryPosts.length, tries, "refused before anything runs");
+    for (const tool of ["research_optimize", "research_evaluate"]) assert.equal((await job(tool, { page: "maslope", tickers: many, frequency: "hourly" })).status, "done", `${tool} maslope: no cap`);
+    const sixty = await job("research_optimize", { page: "roc", tickers: many.slice(0, 60), frequency: "hourly" });
+    assert.ok(!CAP.test(sixty.error ?? "") && site.tryPosts.length === tries + 3, `60 is taken: ${sixty.error}`);
+    const rsiData = fs.readFileSync("client/src/lib/hourlyRsiData.ts", "utf8");
+    assert.ok(rsiData.includes("export const HOURLY_MAX_NAMES = 60;"), "the pages' cap");
+    for (const f of ["RSIRegimeOptimizer", "Oscillators", "ROCOptimizer", "SlowStochOptimizer", "HarsiOptimizer"]) assert.match(fs.readFileSync(`client/src/pages/${f}.tsx`, "utf8"), /if \(hourlyRun && \w+\.length > HOURLY_MAX_NAMES\) \{/, f);
+    assert.ok(!fs.readFileSync("client/src/pages/MaSlope.tsx", "utf8").includes("HOURLY_MAX_NAMES"), "MA Slope has no cap");
     // The page's own loader and nightly screen, as the note and the Screen say (lib/maSlopeData, server/alerts/adapters).
     const data = fs.readFileSync("client/src/lib/maSlopeData.ts", "utf8"), page = fs.readFileSync("client/src/pages/MaSlope.tsx", "utf8");
     for (const line of ["const MIN_HOURLY_BARS = 250;", "if (freq === \"hourly\") {", "closes: bars.map((b) => b.close),", "dailyDates: bars.map(barDay),"]) assert.ok(data.includes(line), line);

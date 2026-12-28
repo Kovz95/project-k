@@ -23,7 +23,7 @@ import { MOMENTUM_DEFAULTS, MOM_SCREEN_DEFAULTS, momFreqKey } from "@/lib/moment
 import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, hourlyCapRefusal, hourlyRefusal, isHourlyAsk, metricOf, optimizerSubjects } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
@@ -55,6 +55,8 @@ export interface EvaluatePage {
   hourly?: true;
   /** Why the page's Evaluate takes no hourly bars, where its Optimize does. */
   noHourly?: string;
+  /** The page's hourly run takes any number of names (else HOURLY_MAX_NAMES, the optimizer pages' cap). */
+  hourlyAnyNames?: true;
   /** What hourly bars are on this page, where it isn't HOURLY_NOTE. */
   hourlyNote?: string;
   /** Pairs, or the names as one basket, where the page's Evaluate takes them (./researchSubject): each with what it
@@ -264,6 +266,7 @@ export const EVALUATE: EvaluatePage[] = [
     // The Deep Dive on hourly bars, which the page's loader reads (lib/maSlopeData).
     hourly: true,
     hourlyNote: MA_SLOPE_HOURLY_NOTE,
+    hourlyAnyNames: true,
     notOffered: "pairs, a metric in place of the price, the average-path and distribution charts and the as-of replay: the page itself has those",
   },
   {
@@ -669,7 +672,7 @@ export function researchEvaluateTool(k: Kit): void {
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 20, ctx);
-    const noHourly = hourlyRefusal(c.frequency, subject.kind, s);
+    const noHourly = hourlyRefusal(c.frequency, subject.kind, s) ?? hourlyCapRefusal(c.frequency, names.length, !p.hourlyAnyNames);
     if (noHourly) throw new Error(`${a.page}: ${noHourly}`);
     const noSubject = subjectRefusal(p.subjects, subject, c, s, a.settings) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);

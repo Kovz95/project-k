@@ -37,6 +37,14 @@ export const DAILY_ON_HOURLY = "daily_on_hourly";
 export const HOURLY_FREQUENCIES = [HOURLY, DAILY_ON_HOURLY] as const;
 /** Hourly bars asked for, plain or D/H. */
 export const isHourlyAsk = (frequency: string | null | undefined): boolean => frequency === HOURLY || frequency === DAILY_ON_HOURLY;
+/** The optimizer pages' cap on an hourly run, which each page's run checks before it loads a bar
+ *  (lib/hourlyRsiData HOURLY_MAX_NAMES; research-run holds the two together). MA Slope's runs have none. */
+export const HOURLY_MAX_NAMES = 60;
+/** More names than an hourly run takes on a page that caps it (start_job takes more than a call does). */
+export const hourlyCapRefusal = (frequency: string, names: number, capped: boolean): string | undefined =>
+  capped && isHourlyAsk(frequency) && names > HOURLY_MAX_NAMES
+    ? `hourly runs take at most ${HOURLY_MAX_NAMES} names, as the page's do (asked for ${names}): fewer names, or daily or weekly bars`
+    : undefined;
 export const HOURLY_NOTE = "60-minute bars from the price store, adjusted by each session's dividend factor and labelled YYYY-MM-DD HH:MM in New York time; a horizon counts 7 bars a session (1W is 35 bars), and a name with under 700 bars is skipped";
 export const HOURLY_SKIPPED = "no name asked for has 700 hourly bars (about 100 sessions) in the period";
 /** The same where the page reads every hourly bar the store holds. */
