@@ -73,7 +73,7 @@ import { CHART_KEYS, PAIRWISE_VIEW_OPENING, PAIR_TEMPLATES_KEY, pairTemplateOf, 
 import { BUILT_IN_VIEW_LABELS, FUNDAMENTAL_VIEWS, INTERVIEW_VIEWS, PRESET_VIEWS, chartViewToSave } from "../client/src/lib/chartViews";
 import { WALLS_PREF_KEY, seedWalls, wallFromTickers, withUpsertedWall } from "../client/src/lib/wallDefs";
 import { WALL_LAYOUTS, WALL_SORTS } from "../server/mcp/wallTools";
-import { setTileOverride, summarizeIndicators, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSorted, wallTemplatePatched } from "../client/src/lib/wallCardEdits";
+import { setTileOverride, summarizeIndicators, swapSlots, wallLaidOut, wallPageSized, wallPatched, wallSortMetricSet, wallSorted, wallTemplatePatched } from "../client/src/lib/wallCardEdits";
 import { DEFAULT_PULLBACK_SETUP, applySetupTemplate, chooseSetupTrend, chooseSetupTrigger, pullbackAlertName, pullbackExpressions, type PullbackSetup } from "../client/src/stock-alerts/app/alerts/add/_components/pullbackPreset";
 import { SETUP_TEMPLATES } from "../client/src/stock-alerts/app/alerts/add/_components/setupRules";
 import { toSavedMtfSetup, type SavedMtfSetup } from "../client/src/stock-alerts/lib/mtf-setup-types";
@@ -264,7 +264,7 @@ const MACRO_CATALOG = [
 let server: http.Server;
 let dataDir = "";
 let clock = 1_800_000_000;
-const seriesCalls: { expression: string; n: number; last: string; close: number[]; volume?: number[] }[] = [];
+const seriesCalls: { expression: string; n: number; last: string; close: number[]; volume?: number[]; lack?: string }[] = [];
 const saCalls: { key: string; arg: any; args: any[] }[] = [];
 /** What the stand-in site holds and the tools that change something write to. */
 /** The import lines of the defaults modules given, and of the defaults modules those load, that load anything else:
@@ -405,7 +405,7 @@ const tryRuns = new TryRuns<unknown>(async (job) => {
   if (site.tryGate) await site.tryGate;
   // A chart's state is built by the worker's own run (server/alerts/research.ts), as on the site.
   const j = job as { screenId?: string; spec?: unknown };
-  if (j.screenId === "research-chart-state") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
+  if (j.screenId === "research-chart-state" || j.screenId === "research-wall-indicators") return { ok: true, ms: 1, data: await RESEARCH[j.screenId](j.spec) };
   if (j.screenId && site.tryData[j.screenId] !== undefined) return { ok: true, ms: 2000, data: site.tryData[j.screenId] };
   return site.tryOutcome;
 });
@@ -1154,7 +1154,9 @@ function mountSite(app: express.Express) {
         keys: [{ key: "div_yield", label: "Dividend Yield", kind: "over_close", names: 3 }, { key: "p_ffo_fy1", label: "P/FFO (FY1)", kind: "per_close", names: 1 }],
       }),
       "universe-actions.matchUniverse": () => ({ matched: (a as string[]).filter((t) => t !== "OFF").map((t) => ({ ticker: t, symbol: t === "AAA" ? "AAA.X" : t })), unmatched: (a as string[]).filter((t) => t === "OFF").map((t) => ({ ticker: t, tried: t })) }),
-      "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" } : {
+      "scanner-actions.getIndicatorSeries": () => (a.ticker2 === "BAD" ? { error: "no price data for BAD" }
+        : (a.conditions as string[]).some((c) => c.startsWith("nope(")) ? { error: "condition 1: unknown indicator nope" }
+        : a.ticker === "FLAT0" ? { bars: [], series: [], scanStart: 0, conditions: [] } : {
         bars: Array.from({ length: 300 }, (_, i) => ({ time: new Date(Date.UTC(2025, 0, 1) + i * 86_400_000).toISOString(), open: 1, high: 1, low: 1, close: 1 + i / 100, volume: 0 })),
         series: [], scanStart: 0,
         // As the engine's trace: a reading for each indicator a test names, none for a price column or a number.
@@ -1431,9 +1433,13 @@ before(async () => {
       today: () => "2026-12-24",
       pause: async () => { if (site.lookHold) await site.lookHold; },
       // A stand-in for the engine: the close plus the number in the call, and a refusal the engine would give.
-      series: async (expression, bars) => {
-        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1], close: [...bars.close], ...(bars.volume ? { volume: [...bars.volume] } : {}) });
+      series: async (expression, bars, lack) => {
+        seriesCalls.push({ expression, n: bars.dates.length, last: bars.dates[bars.dates.length - 1], close: [...bars.close], ...(bars.volume ? { volume: [...bars.volume] } : {}), ...(lack ? { lack } : {}) });
         if (/^nope\(/.test(expression)) throw new Error("unknown function nope");
+        // A line's closes standing in (the Alert indicator's "candles" lack): what reads highs, lows or volume is refused.
+        if (lack === "candles" && /^(atr|supertrend|vwap|mfi)\(/.test(expression)) throw new Error("it reads highs, lows, opens or volume, and this line has only closes");
+        // A value the engine can't give on one line and can on another: a z-score of a line that never moves.
+        if (/^zscore\(/.test(expression) && bars.close.every((c) => c === bars.close[0])) throw new Error("a line that never moves has no z-score");
         if (/volume/.test(expression) && !bars.volume) throw new Error("these bars have no volume");
         const k = Number(/\((\d+)/.exec(expression)?.[1] ?? 0);
         return bars.close.map((c) => c + k);
@@ -1663,7 +1669,7 @@ test("an MCP client lists the tools, every one read-only", async () => {
     "direction_ranks", "dividends", "earnings_calendar", "earnings_history", "estimate_revisions", "event_returns", "formula_series", "fundamentals", "harsi_setup", "indicator_readings",
     "job_result", "job_status", "liquidity", "list_alerts", "list_charts", "list_indicators", "list_metrics", "list_names", "list_nightly_scans", "listings", "macro_regimes", "macro_series",
     "metric_cross_section", "metric_history", "metric_pair", "nightly_hits", "page_runs", "pair_readings", "pairs_screen", "performance", "price_bars", "quintile_backtest", "relative_value",
-    "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
+    "research_evaluate", "research_optimize", "research_pages", "research_screen", "rs_ratings", "run_page", "run_screen", "saved_lists", "scan_view_link", "screen", "search_symbols", "seasonality", "setups_log", "short_interest",
     "signal_performance", "start_job", "tags", "valuation_snapshot", "vs_models", "yield_sensitivity",
   ], "none of the tools that change something: this connection reads only");
   for (const t of tools) {
@@ -2957,10 +2963,10 @@ test("the tools that change something: only with the box ticked, each as the sit
     await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
     return c;
   };
-  const WRITES = ["add_chart_note", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column"];
+  const WRITES = ["add_chart_note", "arrange_wall", "book_snapshot", "create_alerts", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_alert", "edit_chart_note", "edit_inbox_channel", "edit_list", "edit_wall", "edit_workspace", "exclude_names", "log_setup", "mark_inbox", "mark_nightly_read", "merge_lists", "pause_alerts", "rename_chart", "restore_book", "route_inbox", "run_now", "save_chart", "save_chart_view", "save_daily_ranks_list", "save_list", "save_matrix_list", "save_nightly_scan", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_ranking_template", "save_research_screen", "save_scan_setup", "save_scanner_preset", "save_screener_preset", "save_universal_screen", "save_wall", "set_classification", "set_my_ranking", "set_nightly_scan", "set_rank_calls", "set_setups_log", "set_signal_read", "set_tag", "set_tag_column", "set_wall_indicators"];
   // The consent page says what the box covers; without it none of these tools is there to call.
   const asked = await connect(cookie, "asked");
-  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list or a group \(or its settings changed, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
+  assert.match(asked.html, /Also let it <b>make changes<\/b>: create, edit, pause and delete alerts; save, switch off and delete nightly screens; add or remove names in your Book and saved lists, and make, rename, delete or merge a list; save, change or remove a Daily Ranks list; mark the Inbox or the nightly screens' finds read, or star an alert; make, change, move or delete an Inbox channel, and change which alerts go to it; set which way a signal is read; start the site's own scheduled runs now \(ranks, nightly screens, Chart says\); and save what you'd save on the pages: a tag or a classification on a name \(or a tag column renamed or deleted\), a note on a chart \(or one changed or removed\), a chart saved to My Charts \(or one renamed or deleted\), a view on Charts' view menu \(or one deleted\), a saved workspace renamed, filed in a folder or deleted \(or a folder renamed or cleared\), a chart wall made from a list or a group \(or its settings changed, its tiles arranged by hand, the indicators its tiles draw set, or one deleted\), names hidden from the lists, a snapshot of the Book \(or one restored as the Book, or deleted\), your own order on Weekly Ranks \(and its pins and ties\), a Pair Rank composite of judges or a judge of your own from its judge builder \(or one deleted\), a Scanner template or preset, a ranking template, a Stock Screener preset, a template on a Research page's Templates bar, a screen on the Universal Hit-Rate screener's Saved screens, a Pullback in trend setup, a list of series on Correlation's Matrix tab or a template on its Pairwise tab \(or one deleted\), a new Setups log \(or one paused, renamed or deleted\)\./);
   assert.match((await connect(cookie)).html, /It can't change or delete what you've saved, send messages, or create alerts\./);
   const reader = await open(asked.tokens);
   assert.ok(!(await reader.listTools()).tools.some((t) => WRITES.includes(t.name)));
@@ -2970,7 +2976,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   const writer = await open((await connect(cookie, "ticked")).tokens);
   const tools = (await writer.listTools()).tools;
   assert.deepEqual(tools.filter((t) => t.annotations?.readOnlyHint === false).map((t) => t.name).sort(), WRITES);
-  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "edit_wall", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column"], "a tool that can delete for good says so");
+  assert.deepEqual(tools.filter((t) => t.annotations?.destructiveHint === true).map((t) => t.name).sort(), ["arrange_wall", "delete_alerts", "delete_chart", "delete_list", "delete_nightly_scan", "delete_saved", "edit_chart_note", "edit_inbox_channel", "edit_wall", "merge_lists", "restore_book", "route_inbox", "save_chart_view", "save_matrix_list", "save_page_template", "save_pair_composite", "save_pair_judge", "save_pair_template", "save_pullback_setup", "save_scanner_preset", "save_universal_screen", "set_my_ranking", "set_rank_calls", "set_tag_column", "set_wall_indicators"], "a tool that can delete for good says so");
   for (const t of tools) assert.ok((t.description ?? "").length > 40 && (t.description ?? "").length < 1200, t.name);
   const run = async (name: string, args: Record<string, unknown>) => {
     const r = await writer.callTool({ name, arguments: args }) as { content: { text: string }[]; isError?: boolean };
@@ -3576,8 +3582,8 @@ test("the tools that change something: only with the box ticked, each as the sit
   }, "each indicator as Charts keeps one added by hand");
   assert.deepEqual(chart, {
     saved: true, id: 8, name: "Trend", ticker: "AAA", timeframe: "daily", panes: ["price"], on_the_price: ["Heikin-Ashi", "SMA 200", "SMA 50", "rsi 14", "SMA 40W", "Alert stoch(14, 3)"],
-    engine_lines: ["stoch(14, 3)"], open_it: "Charts, the My Charts menu: it is listed under AAA", saved_charts: 2,
-  });
+    engine_lines: ["stoch(14, 3)"], open_it: `${base}/?chart=8#/`, listed: "Charts, the My Charts menu, under AAA", saved_charts: 2,
+  }, "its link opens it (lib/chartLinks), as the My Charts menu does");
 
   // A chart of that name is kept; replace overwrites it through Charts' own update, the name as it was.
   fresh();
@@ -3606,7 +3612,7 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([pairMade.name, pairMade.state.activeTicker, pairMade.state.panes.map((x: { id: number; label: string; ticker: string }) => [x.id, x.label, x.ticker])],
     ["Pair", "AAA/HELD", [[1, "AAA/HELD \u2014 Price", "AAA/HELD"], [2, "AAA/HELD \u2014 P/FFO FY2", "AAA/HELD"]]]);
   assert.deepEqual(pairMade.state.plottedSeries.map((x: Record<string, any>) => [x.ticker, x.metric, x.paneIndex, x.data]), [["AAA/HELD", "close", 1, []], ["AAA/HELD", "P/FFO FY2", 2, []]], "Charts fetches both legs when it is opened");
-  assert.deepEqual([pairChart.saved, pairChart.ticker, pairChart.panes, pairChart.open_it], [true, "AAA/HELD", ["price", "P/FFO FY2"], "Charts, the My Charts menu: it is listed under AAA/HELD"]);
+  assert.deepEqual([pairChart.saved, pairChart.ticker, pairChart.panes, pairChart.open_it, pairChart.listed], [true, "AAA/HELD", ["price", "P/FFO FY2"], `${base}/?chart=${pairChart.id}#/`, "Charts, the My Charts menu, under AAA/HELD"]);
   site.charts = site.charts.filter((c) => c.id !== pairChart.id);
   // Charts reads its pair target by the rule save_chart reads (moved out of the page as it stood).
   const dashSrc = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8");
@@ -3663,12 +3669,108 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.deepEqual([listedCharts.saved_charts, listedCharts.where], [2, "Charts, the My Charts menu"]);
   assert.deepEqual(listedCharts.charts[0], {
     id: 8, name: "Trend", ticker: "AAA", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["Heikin-Ashi EMA 5", "VWAP"] }, { plots: ["P/FFO FY2"] }], data_source: "factset", updated: "t",
+    open_it: `${base}/?chart=8#/`,
   });
   assert.deepEqual(listedCharts.charts[1], {
     id: 7, name: "Office watch", ticker: "BBB", timeframe: "weekly", panes: [{ plots: ["price"], indicators: ["EMA 21", "rsi", "Fibonacci"] }], data_source: "factset", updated: "2026-12-02T00:00:00.000Z",
+    open_it: `${base}/?chart=7#/`,
   });
   assert.deepEqual((await run("list_charts", { ticker: "bbb" })).data.charts.map((c: { id: number }) => c.id), [7]);
   assert.deepEqual((await run("list_charts", { search: "TREND" })).data.matching, 1);
+
+  // Indicators on a metric pane, as Charts' hand-off puts a research run's on the metric it ran on (ChartArea →
+  // lib/handoffApply handoffTargetPane): each checked on the metric's line, closes alone, as the Alert indicator
+  // computes one there, and added to that pane as the hand-off adds them.
+  {
+    const [{ applyHandoffIndicators }, { conditionIndicators }] = await Promise.all([import("../client/src/lib/handoffApply"), import("../client/src/stock-alerts/viz/condition-indicators")]);
+    seriesCalls.length = 0;
+    const runsBefore = site.runs.length;
+    const studies = (await run("save_chart", { name: "Pane studies", ticker: "AAA", panes: ["P/FFO FY2"], indicators: ["rsi(14)"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(20)", " bbands(20, 2) ", "sma(20)", "ha_color()"] }] })).data;
+    const ffo = Array.from({ length: 40 }, (_, i) => 20 + ((10 - 20) * i) / 39);
+    assert.deepEqual(seriesCalls.filter((c) => c.lack).map((c) => [c.expression, c.n, c.lack]), [["sma(20)", 40, "candles"], ["bbands(20, 2)", 40, "candles"], ["ha_color()", 40, "candles"]], "each once, on the line");
+    assert.deepEqual(seriesCalls.find((c) => c.lack)!.close, ffo, "AAA's P/FFO FY2, a value a day");
+    const saved = site.runs.slice(runsBefore).filter((r) => r.path === "/api/custom-charts").map((r) => r.body as { state: Record<string, any> });
+    assert.equal(saved.length, 1);
+    const onPane = conditionIndicators(["sma(20)", "bbands(20, 2)", "ha_color()"]);
+    const want = applyHandoffIndicators({}, onPane.indicators);
+    assert.deepEqual(saved[0].state.indicatorsMap, { 1: applyHandoffIndicators({}, conditionIndicators(["rsi(14)"]).indicators).ind, 2: want.ind }, "the price pane's own, and the metric pane's as the hand-off adds them");
+    assert.deepEqual(saved[0].state.panes.map((x: { id: number; label: string }) => [x.id, x.label]), [[1, "AAA \u2014 Price"], [2, "AAA \u2014 P/FFO FY2"]]);
+    assert.deepEqual(studies.on_panes, { "P/FFO FY2": { drawn: want.labels, engine_lines: onPane.engine } });
+    assert.deepEqual(onPane.engine, ["ha_color()"], "Heikin-Ashi's colour is the engine's line beside Charts' switch");
+    site.charts.splice(site.charts.findIndex((c) => c.name === "Pane studies"), 1);
+    for (const [args, why] of [
+      [{ ticker: "AAA/BBB", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }] }, /`pane_indicators` are for one name's chart: Charts' hand-off puts none on a pair's panes/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "Dividend Yield", indicators: ["sma(5)"] }] }, /the chart has no pane of "Dividend Yield": name it in `panes` too/],
+      [{ ticker: "AAA", pane_indicators: [{ pane: "close", indicators: ["sma(5)"] }] }, /the price pane's indicators are `indicators`/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }, { pane: "P/FFO FY2", indicators: ["rsi(14)"] }] }, /"P\/FFO FY2" is in `pane_indicators` twice/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(20) > 3"] }] }, /"sma\(20\) > 3" is a test, not an indicator/],
+      [{ ticker: "AAA", timeframe: "weekly", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(4)_weekly"] }] }, /weekly bars aren't coarser than the chart's weekly bars/],
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["atr(14)"] }] }, /the engine can't compute "atr\(14\)" on AAA's P\/FFO FY2, a line of one value a bar \(no highs, lows, opens or volume\): it reads highs/],
+      [{ ticker: "HELD", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)"] }] }, /HELD has no P\/FFO FY2 values to draw an indicator on/],
+      // The engine computes CCI on closes, but Charts' CCI draws on candles only (no worksOnCloseOnly): on a line, nothing.
+      [{ ticker: "AAA", panes: ["P/FFO FY2"], pane_indicators: [{ pane: "P/FFO FY2", indicators: ["sma(5)", "cci(20)"] }] }, /Charts draws "cci\(20\)" on candles only, and the P\/FFO FY2 pane is a line: it would draw nothing there, so nothing was saved/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("save_chart", { name: "Pane refusal", ...args })).error!, why);
+    assert.equal(site.runs.slice(runsBefore).filter((r) => r.path === "/api/custom-charts").length, 1, "no refusal saved anything");
+    // Charts' hand-off, as ChartArea calls it, and as the saved chart is built.
+    const area = fs.readFileSync("client/src/components/ChartArea.tsx", "utf8").replace(/\r\n/g, "\n");
+    const built = fs.readFileSync("client/src/lib/savedChart.ts", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "const seriesByPane = useMemo(() => seriesByPaneOf(panes, plottedSeries), [plottedSeries, panes]);",
+      "const target = handoffTargetPane(panes, seriesByPane, activeTicker, handoff.series);",
+      "const { ind, applied, labels } = applyHandoffIndicators(indicatorsMapRef.current[target.id] ?? {}, handoff.indicators,",
+    ]) assert.ok(area.includes(line), line);
+    for (const line of [
+      "const target = handoffTargetPane(panes, seriesByPaneOf(panes, series), ticker, { kind: \"metric\", metric: pi.metric });",
+      "const a = applyHandoffIndicators(indicatorsMap[target.id] ?? {}, r.indicators);",
+    ]) assert.ok(built.includes(line), line);
+    // ChartPane's rule on a pane without candles: a registry indicator draws only on closes it can read alone.
+    const pane = fs.readFileSync("client/src/components/ChartPane.tsx", "utf8").replace(/\r\n/g, "\n");
+    assert.ok(pane.includes(`        const regBars: OhlcBar[] = own
+          ? own.bars.filter((b) => Number.isFinite(b.close))
+          : ohlcBars.length > 0
+            ? (freqSources && eff ? freqSources.ohlc(eff) : ohlcBars)
+            : regDef.worksOnCloseOnly`), "ChartPane's registry bars");
+  }
+
+  // scan_view_link: the view the Scanner's chart icon opens (viz/scan-charts scanChartSpec, the page's own), carried
+  // whole in a link (lib/chartLinks), each chart read once as the view reads it (scanner-actions.getIndicatorSeries).
+  {
+    const [{ scanChartSpec }, { scanViewFromSearch }] = await Promise.all([import("../client/src/stock-alerts/viz/scan-charts"), import("../client/src/lib/chartLinks")]);
+    const runsBefore = site.runs.length;
+    for (const [args, why] of [
+      [{ ticker: "AAA" }, /give `conditions` \(one timeframe\) or `groups` \(several\), one of the two/],
+      [{ ticker: "AAA", conditions: ["rsi(14) < 30"], groups: [{ timeframe: "daily", conditions: ["rsi(14) < 30"] }] }, /one of the two/],
+      [{ ticker: "AAA/AAA", conditions: ["rsi(14) < 30"] }, /AAA\/AAA is one name over itself/],
+      [{ ticker: "BASKET:b1/AAA", conditions: ["rsi(14) < 30"] }, /a basket leg isn't taken here/],
+      [{ ticker: "OFF", conditions: ["rsi(14) < 30"] }, /not in the alert price database: OFF/],
+      [{ ticker: "AAA/BAD", conditions: ["rsi(14) < 30"] }, /Daily: no price data for BAD/],
+      [{ ticker: "AAA", conditions: ["nope(1) > 0"], timeframe: "weekly" }, /Weekly: condition 1: unknown indicator nope/],
+      [{ ticker: "FLAT0", conditions: ["rsi(14) < 30"] }, /Daily: no price history for FLAT0/],
+      [{ ticker: "AAA", conditions: Array.from({ length: 30 }, (_, i) => `close > sma(${i + 1}) + ${"9".repeat(160)}`) }, /the view is too long for a link \([0-9]+ characters, at most 6000\)/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("scan_view_link", args)).error!, why);
+    saCalls.length = 0;
+    const flat = (await run("scan_view_link", { ticker: " aaa ", conditions: ["rsi(14) < 30"], timeframe: "weekly", label: " Dip " })).data;
+    const q = (o: Record<string, unknown>) => ({ timeframe: "1d", mixed: false, conditions: [], combinationLogic: "AND", groups: [], groupLogic: "AND", lookbackDays: 0, ...o }) as any;
+    const read = (link: string) => ({ ...scanViewFromSearch(new URL(link).search)!, createdAt: 0 });
+    assert.deepEqual(read(flat.open_it), scanChartSpec(q({ timeframe: "1wk", conditions: ["rsi(14) < 30"] }), { ticker: "AAA.X", matchDate: null }, { label: " Dip ", now: 0 }), "the page's own view, as Charts reads the link");
+    assert.ok(flat.open_it.startsWith(`${base}/?scanview=`) && flat.open_it.endsWith("#/"));
+    assert.deepEqual(saCalls.filter((c) => c.key === "scanner-actions.getIndicatorSeries").map((c) => c.arg), [{ ticker: "AAA.X", timeframe: 3, conditions: ["rsi(14) < 30"], maxBars: 300 }], "read as the view reads a chart");
+    const newest = new Date(Date.UTC(2025, 0, 1) + 299 * 86_400_000).toISOString().slice(0, 10);
+    assert.deepEqual(flat, { open_it: flat.open_it, name: "AAA.X", label: "Dip", charts: [{ timeframe: "weekly", tests: ["rsi(14) < 30"], newest_bar: newest }], saved: "nothing: the link carries the view" });
+    // A pair, with timeframe groups: one chart per timeframe, finest first, on the ratio's bars.
+    saCalls.length = 0;
+    const grouped = (await run("scan_view_link", { ticker: "AAA/BBB", groups: [{ timeframe: "daily", conditions: ["close > sma(50)"] }, { timeframe: "hourly", conditions: ["rsi(14) < 30", "close > sma(20)"], logic: "OR" }], group_logic: "OR", match_date: "2025-06-02", lookback_bars: 5 })).data;
+    const want = scanChartSpec(q({ mixed: true, groups: [{ timeframe: "1d", conditions: ["close > sma(50)"], logic: "AND" }, { timeframe: "1h", conditions: ["rsi(14) < 30", "close > sma(20)"], logic: "OR" }], groupLogic: "OR", lookbackDays: 5 }),
+      { ticker: "AAA.X", ticker2: "BBB", isRatio: true, matchDate: "2025-06-02" }, { now: 0 });
+    assert.deepEqual(read(grouped.open_it), want);
+    assert.deepEqual(saCalls.filter((c) => c.key === "scanner-actions.getIndicatorSeries").map((c) => [c.arg.ticker, c.arg.ticker2, c.arg.timeframe, c.arg.conditions]), [["AAA.X", "BBB", 1, ["rsi(14) < 30", "close > sma(20)"]], ["AAA.X", "BBB", 2, ["close > sma(50)"]]]);
+    assert.deepEqual([grouped.name, grouped.charts.map((c: { timeframe: string }) => c.timeframe), grouped.group_logic, grouped.matched_on], ["AAA.X/BBB", ["hourly", "daily"], "OR", "2025-06-02"]);
+    assert.equal(site.runs.length, runsBefore, "nothing saved");
+    // Charts opens it over its layout, as it opens the chart icon's hand-off; the icon builds its view the same way.
+    const dash = fs.readFileSync("client/src/pages/Dashboard.tsx", "utf8").replace(/\r\n/g, "\n");
+    assert.ok(dash.includes("useState<ScanChartSpec | null>(() => scanViewFromSearch(window.location.search) ?? peekScanChart());"));
+    assert.ok(fs.readFileSync("client/src/stock-alerts/viz/scan-chart/scan-chart-link.tsx", "utf8").includes("const spec = scanChartSpec(scan, row, { label: scan.label });"));
+  }
 
   // rename_chart: Charts' rename box (ChartArea → Dashboard renameCustomChartMut): the trimmed name, posted to the
   // rename route; nothing else of the chart changes.
@@ -4100,6 +4202,198 @@ test("the tools that change something: only with the box ticked, each as the sit
     assert.deepEqual([...sortMenu.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]), [...WALL_SORTS]);
     const crossMenu = page.slice(page.indexOf("data-testid={`wall-crosshair-${wall.id}`}"), page.indexOf("</select>", page.indexOf("data-testid={`wall-crosshair-${wall.id}`}")));
     assert.deepEqual([...crossMenu.matchAll(/<option value="([^"]+)">/g)].map((m) => m[1]).sort(), ["all", "off", "window"]);
+  }
+
+  // arrange_wall: the card's Arrange grid. A move is its drag of a tile onto a slot (swapSlots), on the pages the grid
+  // shows (the page's order, read in the worker, laid out by wallPageTickers); reset is its Reset to automatic.
+  fresh();
+  {
+    const had = site.prefs.get(wallsKey);
+    const names = Array.from({ length: 10 }, (_, i) => `T${String(i + 1).padStart(2, "0")}`);
+    const office = { id: "w-a", name: "Office", source: { kind: "list", tickers: names }, layout: "4x2", template: { metrics: ["P/FFO FY2"], sync: true }, createdAt: 1, updatedAt: 1 };
+    const towers = { ...office, id: "w-b", name: "Towers", source: { kind: "list", tickers: ["AAA"] } };
+    const put = (...w: Record<string, unknown>[]) => site.prefs.set(wallsKey, { walls: structuredClone(w) });
+    const stored = () => (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const order = [...names];
+    site.tryData["research-wall-order"] = { tickers: order };
+    put(office, towers);
+    const tries = site.tryPosts.length;
+    assert.match((await run("arrange_wall", { wall: "office" })).error!, /give moves \(tiles onto slots\) or reset \(back to automatic\), one of the two/);
+    assert.match((await run("arrange_wall", { wall: "office", reset: true, moves: [{ ticker: "T01", page: 1, slot: 2 }] })).error!, /one of the two/);
+    assert.match((await run("arrange_wall", { wall: "Nope", reset: true })).error!, /no wall is called "Nope"/);
+    assert.deepEqual((await run("arrange_wall", { wall: "office", reset: true })).data, { changed: false, id: "w-a", note: "the wall isn't arranged by hand: nothing written" });
+    assert.equal(site.tryPosts.length, tries, "a reset reads no order");
+    assert.match((await run("arrange_wall", { wall: "office", moves: [{ ticker: "ZZZ", page: 1, slot: 1 }] })).error!, /ZZZ is no tile of this wall$/);
+    assert.match((await run("arrange_wall", { wall: "office", moves: [{ ticker: "T01", page: 3, slot: 1 }] })).error!, /page 3: the wall has 2 pages/);
+    assert.match((await run("arrange_wall", { wall: "office", moves: [{ ticker: "T01", page: 1, slot: 9 }] })).error!, /slot 9: a page has 8 slots/);
+    assert.deepEqual((await run("arrange_wall", { wall: "office", moves: [{ ticker: "t03", page: 1, slot: 3 }] })).data.changed, false, "a tile on its own slot");
+    assert.equal(stored()[0].slots, undefined);
+    assert.deepEqual(site.tryPosts.at(-1), { screenId: "research-wall-order", spec: { wall: office }, fresh: true }, "the page's order, read fresh");
+    // T09 onto page 1 slot 1 swaps with T01; then T10 onto an empty slot takes it. Held to the grid's drags.
+    const moved = (await run("arrange_wall", { wall: "office", moves: [{ ticker: "t09", page: 1, slot: 1 }, { ticker: "T10", page: 2, slot: 8 }] })).data;
+    const byHand = swapSlots(swapSlots(office as never, order, { page: 1, idx: 0 }, { page: 0, idx: 0 }), order, { page: 1, idx: 1 }, { page: 1, idx: 7 });
+    assert.deepEqual(stored()[0].slots, byHand.slots);
+    const e = null;
+    assert.deepEqual(stored()[0].slots, { 0: ["T09", "T02", "T03", "T04", "T05", "T06", "T07", "T08"], 1: ["T01", e, e, e, e, e, e, "T10"] });
+    assert.deepEqual([moved.changed, moved.arranged_by_hand, moved.pages], [true, true, [
+      { page: 1, before: ["T01", "T02", "T03", "T04", "T05", "T06", "T07", "T08"], after: ["T09", "T02", "T03", "T04", "T05", "T06", "T07", "T08"] },
+      { page: 2, before: ["T09", "T10", e, e, e, e, e, e], after: ["T01", e, e, e, e, e, e, "T10"] },
+    ]]);
+    assert.deepEqual(stored()[1], towers, "the other walls as they were");
+    // Arranged: the next move starts from the arrangement, and a tile that joined after it has no slot.
+    await run("arrange_wall", { wall: "w-a", moves: [{ ticker: "T10", page: 1, slot: 2 }] });
+    assert.deepEqual(stored()[0].slots, { 0: ["T09", "T10", "T03", "T04", "T05", "T06", "T07", "T08"], 1: ["T01", e, e, e, e, e, e, "T02"] });
+    site.tryData["research-wall-order"] = { tickers: [...order, "T11"] };
+    assert.match((await run("arrange_wall", { wall: "w-a", moves: [{ ticker: "T11", page: 1, slot: 1 }] })).error!, /T11 has no slot in the wall's arrangement .*: reset it first/);
+    site.tryData["research-wall-order"] = { tickers: order };
+    // A pairs wall's tiles are A/B.
+    put({ ...office, source: { kind: "pairs", legs: ["AAA", "BBB"] } }, towers);
+    site.tryData["research-wall-order"] = { tickers: ["AAA/BBB"] };
+    assert.match((await run("arrange_wall", { wall: "w-a", moves: [{ ticker: "AAA", page: 1, slot: 2 }] })).error!, /AAA is no tile of this wall \(a pairs wall's tiles are A\/B\)/);
+    site.tryData["research-wall-order"] = { tickers: order };
+    // The wall changed on the site while its order was read: nothing written.
+    put(office, towers);
+    let open!: () => void;
+    site.tryGate = new Promise<void>((r) => { open = r; });
+    const jobsBefore = site.tryJobs.length;
+    const pending = run("arrange_wall", { wall: "w-a", moves: [{ ticker: "T09", page: 1, slot: 1 }] });
+    // Held at its first run, after it read the wall: a fixed wait loses that race on a busy machine.
+    while (site.tryJobs.length === jobsBefore) await new Promise((r) => setTimeout(r, 5));
+    put({ ...office, name: "Office (renamed)", updatedAt: 2 }, towers);
+    open();
+    site.tryGate = null;
+    assert.match((await pending).error!, /the wall changed on the site while its order was read: call again/);
+    assert.equal(stored()[0].slots, undefined);
+    // Reset to automatic: the slots dropped, as the grid's button patches the card.
+    put({ ...office, slots: { 0: ["T02", "T01"] } }, towers);
+    const reset = (await run("arrange_wall", { wall: "office", reset: true })).data;
+    assert.deepEqual([reset.changed, reset.arrangement_cleared, "slots" in stored()[0]], [true, true, false], "the store keeps JSON: the slots are gone");
+    assert.deepEqual({ ...stored()[0], updatedAt: 1 }, { ...office, dataMode: stored()[0].dataMode });
+    // No walls stored yet: the page's seed is what is arranged and saved.
+    site.prefs.delete(wallsKey);
+    site.tryData["research-wall-order"] = { tickers: names.slice(0, 9) };
+    const seeded = (await run("arrange_wall", { wall: "coverage", moves: [{ ticker: "T09", page: 1, slot: 1 }] })).data;
+    assert.deepEqual([seeded.changed, stored().length, stored()[0].id, stored()[0].slots[0][0], stored()[0].slots[1][0]], [true, 1, "coverage", "T09", "T01"]);
+    delete site.tryData["research-wall-order"];
+    if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+    // The grid as the card draws it: the hook's order, wallPageTickers' rows padded to the page, the drag's swap, the
+    // Reset button's patch.
+    const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8").replace(/\r\n/g, "\n");
+    const lib = fs.readFileSync("client/src/lib/walls.ts", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "const { tickers, pages } = useWallTickers(wall);",
+      "if (from.page !== to.page || from.idx !== to.idx) upsertWall(swapSlots(wall, tickers, from, to));",
+      "const row = wallPageTickers(wall, tickers, p);\n              const cells = Array.from({ length: size }, (_, i) => row[i] ?? null);",
+      "{Array.from({ length: pages }, (_, p) => {",
+      "onClick={() => patch({ slots: undefined })}",
+    ]) assert.ok(page.includes(line), line);
+    for (const line of [
+      "return orderedWallTickers(wall, raw, baskets, sortMetric && latest?.metric === sortMetric ? latest.map : undefined);",
+      "const pages = wall ? wallPageCount(wall, tickers) : 1;",
+      "const sortMetric = wallSortMetricOf(wall);",
+    ]) assert.ok(lib.includes(line), line);
+  }
+
+  // set_wall_indicators: the wall page's Indicators panel. On every tile it is the panel's apply to all
+  // (lib/wallCardEdits wallIndicatorsForAll); on tiles, an edit on one (lib/walls applyTileEdit, the wall's own while
+  // Sync is on). The calls become indicators as a saved chart's do, in the worker's own run, and each is checked on the
+  // tiles' lines, a tile's first series as closes, told it lacks candles.
+  fresh();
+  {
+    const [{ applyHandoffIndicators }, { conditionIndicators }, { wallIndicatorsForAll }, { applyTileEdit, effectiveTileTemplate }] = await Promise.all([
+      import("../client/src/lib/handoffApply"), import("../client/src/stock-alerts/viz/condition-indicators"), import("../client/src/lib/wallCardEdits"),
+      import("../client/src/lib/walls"),
+    ]);
+    const ind = (exprs: string[], base = {}) => applyHandoffIndicators(base, conditionIndicators(exprs).indicators);
+    const had = site.prefs.get(wallsKey);
+    const desk = {
+      id: "w-d", name: "Desk", source: { kind: "list", tickers: ["AAA", "BBB", "CCC", "OFFX"] }, layout: "2x2",
+      template: { metrics: ["P/FFO FY2"], sync: true, indicators: ind(["sma(50)"]).ind },
+      tileOverrides: { BBB: { metrics: ["P/FFO FY2"], indicators: ind(["rsi(14)"]).ind }, CCC: { indicators: ind(["ema(9)"]).ind } },
+      createdAt: 1, updatedAt: 1,
+    };
+    const put = (...w: Record<string, unknown>[]) => site.prefs.set(wallsKey, { walls: structuredClone(w) });
+    const stored = () => (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const bare = (w: Record<string, unknown>) => ({ ...w, createdAt: 0, updatedAt: 0, dataMode: undefined });
+    site.tryData["research-wall-order"] = { tickers: ["AAA", "BBB", "CCC", "OFFX"] };
+    put(desk);
+    for (const [args, why] of [
+      [{ wall: "desk" }, /give `indicators`, or `replace: true` with none/],
+      [{ wall: "nope", indicators: ["sma(5)"] }, /no wall is called "nope"/],
+      [{ wall: "desk", indicators: ["sma(20) > 3"] }, /"sma\(20\) > 3" is a test, not an indicator/],
+      [{ wall: "desk", indicators: ["sma(4)_weekly"] }, /a tile's indicators are on the tile's own bars \(its C \/ W \/ M chip sets them\)/],
+      [{ wall: "desk", indicators: ["valuation(key='p_ffo_fy1')"] }, /a valuation is a series, not an indicator on a tile/],
+      [{ wall: "desk", indicators: ["sma(5)", "cci(20)"] }, /Charts draws "cci\(20\)" on candles only, and a wall's tiles are lines/],
+      [{ wall: "desk", indicators: ["atr(14)"] }, /the engine can't compute "atr\(14\)" on the wall's tiles, lines of one value a bar \(no highs, lows, opens or volume\): it reads highs/],
+      [{ wall: "desk", indicators: ["sma(5)"], tiles: ["ZZZ"] }, /ZZZ is no tile of this wall$/],
+    ] as [Record<string, unknown>, RegExp][]) assert.match((await run("set_wall_indicators", args)).error!, why);
+    assert.deepEqual(bare(stored()[0]), bare(desk), "no refusal wrote anything");
+
+    // Every tile: added beside the wall's own, the tiles' own indicators dropped, a tile's series kept.
+    seriesCalls.length = 0;
+    const all = (await run("set_wall_indicators", { wall: "DESK", indicators: ["sma(20)", " zscore(20) ", "sma(20)"] })).data;
+    const want = ind(["sma(20)", "zscore(20)"], desk.template.indicators);
+    assert.deepEqual(bare(stored()[0]), bare(wallIndicatorsForAll(desk as any, want.ind) as any));
+    assert.deepEqual(stored()[0].tileOverrides, { BBB: { metrics: ["P/FFO FY2"] } }, "BBB keeps its own series");
+    assert.deepEqual(seriesCalls.map((c) => [c.expression, c.n, c.lack]), [["sma(20)", 40, "candles"], ["sma(20)", 40, "candles"], ["sma(20)", 40, "candles"], ["zscore(20)", 40, "candles"], ["zscore(20)", 40, "candles"], ["zscore(20)", 40, "candles"]], "each call on AAA's, BBB's and CCC's lines; OFFX has none");
+    assert.deepEqual(seriesCalls[0].close, Array.from({ length: 40 }, (_, i) => 20 + ((10 - 20) * i) / 39), "AAA's P/FFO FY2");
+    assert.deepEqual([all.changed, all.on, all.indicators, all.tiles_reset, all.unchecked_tiles, all.not_drawn_on], [true, "every tile", want.labels, ["BBB", "CCC"], 1, { "zscore(20)": { CCC: "a line that never moves has no z-score" } }]);
+    const again = (await run("set_wall_indicators", { wall: "desk", indicators: ["sma(20)"] })).data;
+    assert.deepEqual(again, { changed: false, id: "w-d", note: "the tiles draw these already: nothing written" });
+
+    // A tile: an edit on that tile, `replace` making its indicators exactly these.
+    put(desk);
+    seriesCalls.length = 0;
+    const one = (await run("set_wall_indicators", { wall: "desk", tiles: [" aaa "], indicators: ["rsi(14)"], replace: true })).data;
+    assert.deepEqual(bare(stored()[0]), bare(applyTileEdit(desk as any, "AAA", { indicators: ind(["rsi(14)"]).ind }) as any));
+    assert.deepEqual([one.on, one.tiles_reset, seriesCalls.map((c) => c.expression)], [["AAA"], undefined, ["rsi(14)"]], "checked on AAA's line alone");
+    assert.deepEqual(effectiveTileTemplate(stored()[0] as any, "BBB").indicators, desk.tileOverrides.BBB.indicators, "the other tiles untouched");
+    // Added to what the tile draws now (its own, else the wall's).
+    put(desk);
+    await run("set_wall_indicators", { wall: "desk", tiles: ["BBB"], indicators: ["sma(10)"] });
+    assert.deepEqual(stored()[0].tileOverrides.BBB, { metrics: ["P/FFO FY2"], indicators: ind(["sma(10)"], desk.tileOverrides.BBB.indicators).ind });
+
+    // Sync on: an edit on a tile is the wall's own, so every tile on every page follows it.
+    const synced = { ...desk, template: { ...desk.template, syncEdits: true } };
+    put(synced);
+    assert.match((await run("set_wall_indicators", { wall: "desk", tiles: ["AAA", "BBB"], indicators: ["sma(5)"] })).error!, /the wall's Sync is on, so an edit on any tile is every tile's: give one tile, or no `tiles`/);
+    const viaSync = (await run("set_wall_indicators", { wall: "desk", tiles: ["AAA"], indicators: ["sma(5)"] })).data;
+    assert.deepEqual(bare(stored()[0]), bare(applyTileEdit(synced as any, "AAA", { indicators: ind(["sma(5)"], desk.template.indicators).ind }) as any));
+    assert.deepEqual([viaSync.sync, viaSync.tiles_reset], ["the wall's Sync is on: the edit is the wall's own, so every tile on every page draws it", ["BBB", "CCC"]]);
+
+    // None, replacing: no indicators on any tile, nothing for the engine to check.
+    put(desk);
+    seriesCalls.length = 0;
+    const cleared = (await run("set_wall_indicators", { wall: "desk", replace: true })).data;
+    assert.deepEqual([cleared.indicators, stored()[0].template.indicators, stored()[0].tileOverrides, seriesCalls.length], ["none", {}, { BBB: { metrics: ["P/FFO FY2"] } }, 0]);
+
+    // The wall changed on the site while its tiles were read: nothing written.
+    put(desk);
+    let open!: () => void;
+    site.tryGate = new Promise<void>((r) => { open = r; });
+    const jobsBefore = site.tryJobs.length;
+    const pending = run("set_wall_indicators", { wall: "desk", indicators: ["sma(5)"] });
+    // Held at its first run, after it read the wall: a fixed wait loses that race on a busy machine.
+    while (site.tryJobs.length === jobsBefore) await new Promise((r) => setTimeout(r, 5));
+    put({ ...desk, name: "Desk (renamed)", updatedAt: 2 });
+    open();
+    site.tryGate = null;
+    assert.match((await pending).error!, /the wall changed on the site while its tiles were read: call again/);
+    assert.deepEqual(stored()[0].template.indicators, { ...desk.template.indicators }, "the renamed wall as the site wrote it");
+    delete site.tryData["research-wall-order"];
+    if (had === undefined) site.prefs.delete(wallsKey); else site.prefs.set(wallsKey, had);
+
+    // The page's own: its panel's apply to all and an edit on a tile, and tiles drawn as lines (no candles, no name's).
+    const page = fs.readFileSync("client/src/pages/WallPage.tsx", "utf8").replace(/\r\n/g, "\n");
+    for (const line of [
+      "upsertWall(wallIndicatorsForAll(wall, ind));",
+      "upsertWall(applyTileEdit(wall, tk, { indicators: ind }));",
+      "onApplyToAllPanes={applyIndicatorsToAll}",
+      "onChangeIndicators={(paneId, ind) => setTileIndicators(paneId, ind)}",
+      "pageTickers.forEach((tk, i) => { if (tk) m[i + 1] = effectiveTileTemplate(wall, tk).indicators; });",
+      "ohlcData={null}\n                  activeTicker={null}",
+    ]) assert.ok(page.includes(line), line);
+    assert.ok(fs.readFileSync("client/src/components/IndicatorsPanel.tsx", "utf8").includes("export { cloneIndicators };"), "the panel's clone is the module's");
   }
 
   // delete_chart: one chart, by id or exact name, through Charts' own delete.

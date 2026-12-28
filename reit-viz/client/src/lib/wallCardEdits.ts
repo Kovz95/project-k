@@ -5,6 +5,7 @@
 import type { TileOverride, Wall, WallSort, WallTileTemplate } from "@/lib/walls";
 import { parseGrid, type GridLayout } from "@/lib/gridLayouts";
 import type { ActiveIndicators } from "@/components/ChartPane";
+import { cloneIndicators } from "@/lib/indicatorClone";
 
 /** Tiles a page: the wall's own, else every slot of its layout. */
 export function wallPageSize(wall: Wall): number {
@@ -85,4 +86,53 @@ export function summarizeIndicators(ind?: ActiveIndicators | null): string[] {
     out.push(k.toUpperCase());
   }
   return [...new Set(out)];
+}
+
+export function wallPageCount(wall: Wall, tickers: string[]): number {
+  const fromSlots = wall.slots ? Object.keys(wall.slots).length : 0;
+  return Math.max(1, Math.ceil(tickers.length / wallPageSize(wall)), fromSlots);
+}
+
+/** Tickers for page `page` (0-based). Manual slot overrides win when present. */
+export function wallPageTickers(wall: Wall, tickers: string[], page: number): (string | null)[] {
+  const size = wallPageSize(wall);
+  const override = wall.slots?.[String(page)];
+  if (override) return override.slice(0, size);
+  return tickers.slice(page * size, (page + 1) * size);
+}
+
+/** Every page as an explicit, size-padded slot array (what the arranger edits). */
+export function materializeSlots(wall: Wall, ordered: string[]): Record<string, (string | null)[]> {
+  const size = wallPageSize(wall);
+  const pages = wallPageCount(wall, ordered);
+  const out: Record<string, (string | null)[]> = {};
+  for (let p = 0; p < pages; p++) {
+    const row = wallPageTickers(wall, ordered, p).slice();
+    while (row.length < size) row.push(null);
+    out[String(p)] = row;
+  }
+  return out;
+}
+
+/** Swap two slots (possibly across pages); returns a wall with explicit slots. */
+export function swapSlots(wall: Wall, ordered: string[], from: { page: number; idx: number }, to: { page: number; idx: number }): Wall {
+  const slots = materializeSlots(wall, ordered);
+  const a = slots[String(from.page)], b = slots[String(to.page)];
+  if (!a || !b) return wall;
+  const tmp = a[from.idx] ?? null;
+  a[from.idx] = b[to.idx] ?? null;
+  b[to.idx] = tmp;
+  return { ...wall, slots };
+}
+
+/** The wall page's Indicators panel "apply to all" (pages/WallPage applyIndicatorsToAll, moved out as it stood): the
+ *  indicators become the wall's own (`template.indicators`), and every tile's own indicators are dropped; a tile keeps
+ *  its other settings. */
+export function wallIndicatorsForAll(wall: Wall, ind: ActiveIndicators): Wall {
+    const overrides: Record<string, TileOverride> = {};
+    for (const [tk, o] of Object.entries(wall.tileOverrides ?? {})) {
+      const { indicators: _drop, ...rest } = o;
+      if (rest.metrics?.length || rest.overlayClose != null || rest.view) overrides[tk] = rest;
+    }
+    return { ...wall, template: { ...wall.template, indicators: cloneIndicators(ind) }, tileOverrides: Object.keys(overrides).length ? overrides : undefined };
 }

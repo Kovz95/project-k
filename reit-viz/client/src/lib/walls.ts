@@ -24,7 +24,7 @@ import { useReclassificationOverrides, type OverridesMap } from "@/lib/reclassif
 import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
 import type { ActiveIndicators, SubTransformSetting } from "@/components/ChartPane";
 import { useDataRev } from "@/lib/dataRefresh";
-import { setTileOverride, wallPageSize } from "@/lib/wallCardEdits";
+import { setTileOverride, wallPageCount, wallPageSize } from "@/lib/wallCardEdits";
 
 export type WallSource =
   | { kind: "universe" }                 // every workbook ticker that carries the tile metric
@@ -308,42 +308,8 @@ export function orderWallTickers(wall: Wall, tickers: string[], latest?: Map<str
   return arr.map((x) => x.t);
 }
 
-export function wallPageCount(wall: Wall, tickers: string[]): number {
-  const fromSlots = wall.slots ? Object.keys(wall.slots).length : 0;
-  return Math.max(1, Math.ceil(tickers.length / wallPageSize(wall)), fromSlots);
-}
-
-/** Tickers for page `page` (0-based). Manual slot overrides win when present. */
-export function wallPageTickers(wall: Wall, tickers: string[], page: number): (string | null)[] {
-  const size = wallPageSize(wall);
-  const override = wall.slots?.[String(page)];
-  if (override) return override.slice(0, size);
-  return tickers.slice(page * size, (page + 1) * size);
-}
-
-/** Every page as an explicit, size-padded slot array (what the arranger edits). */
-export function materializeSlots(wall: Wall, ordered: string[]): Record<string, (string | null)[]> {
-  const size = wallPageSize(wall);
-  const pages = wallPageCount(wall, ordered);
-  const out: Record<string, (string | null)[]> = {};
-  for (let p = 0; p < pages; p++) {
-    const row = wallPageTickers(wall, ordered, p).slice();
-    while (row.length < size) row.push(null);
-    out[String(p)] = row;
-  }
-  return out;
-}
-
-/** Swap two slots (possibly across pages); returns a wall with explicit slots. */
-export function swapSlots(wall: Wall, ordered: string[], from: { page: number; idx: number }, to: { page: number; idx: number }): Wall {
-  const slots = materializeSlots(wall, ordered);
-  const a = slots[String(from.page)], b = slots[String(to.page)];
-  if (!a || !b) return wall;
-  const tmp = a[from.idx] ?? null;
-  a[from.idx] = b[to.idx] ?? null;
-  b[to.idx] = tmp;
-  return { ...wall, slots };
-}
+// A wall's pages and the arranger's slots live in lib/wallCardEdits (no React), which the connector's arrange_wall reads.
+export { wallPageCount, wallPageTickers, materializeSlots, swapSlots } from "@/lib/wallCardEdits";
 
 /** Remove a ticker from a list/universe wall (universe becomes a frozen list). */
 export function removeTickerFromWall(wall: Wall, ticker: string, currentTickers: string[]): Wall {
@@ -475,6 +441,19 @@ export function useWalls(): { walls: Wall[]; ready: boolean } {
 
 let metasCache: TickerMeta[] | null = null;
 
+/** The series a metric sort reads (useWallTickers), or null when the wall isn't sorted by a metric. */
+export function wallSortMetricOf(wall: Wall | undefined): string | null {
+  return wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
+}
+
+/** The order a wall's tiles take (useWallTickers): its source's tiles sorted, a metric sort on the latest values (a
+ *  pair's from its legs'). The arranger and the connector's arrange_wall read the pages from it. */
+export function orderedWallTickers(wall: Wall, raw: string[], baskets: Basket[], latest?: Map<string, number | null>): string[] {
+  let map = latest;
+  if (map && wall.source.kind === "pairs") map = withPairLatest(raw, new Set(wallPairLegs(wall, baskets)), map);
+  return orderWallTickers(wall, raw, map);
+}
+
 /** Ordered ticker list for a wall: source → sort (with latest values when
  *  sorting by metric). Shared by the index/arranger and the wall page. */
 export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pages: number; metas: TickerMeta[] } {
@@ -490,7 +469,7 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   // Group walls follow reclassifications from Universe › Workbook / Global (one store).
   const overrides = useReclassificationOverrides();
   const metas = useMemo(() => wallMetas(rawMetas, overrides), [rawMetas, overrides]);
-  const sortMetric = wall?.sort?.by === "metric" ? (wall.sort.metric || wall.template.metrics[0] || DEFAULT_WALL_METRIC) : null;
+  const sortMetric = wallSortMetricOf(wall);
   const [latest, setLatest] = useState<{ metric: string; map: Map<string, number | null> } | null>(null);
   const needsGlobal = wallNeedsGlobal(wall);
   const excludedGlobal = useExcludedTickers("global");
@@ -514,9 +493,7 @@ export function useWallTickers(wall: Wall | undefined): { tickers: string[]; pag
   const tickers = useMemo(() => {
     if (!wall) return [];
     const raw = resolveWallTickers(wall, baskets, metas, wallExcludedSet(needsGlobal, excluded, excludedGlobal), globalRows);
-    let map = sortMetric && latest?.metric === sortMetric ? latest.map : undefined;
-    if (map && wall.source.kind === "pairs") map = withPairLatest(raw, new Set(wallPairLegs(wall, baskets)), map);
-    return orderWallTickers(wall, raw, map);
+    return orderedWallTickers(wall, raw, baskets, sortMetric && latest?.metric === sortMetric ? latest.map : undefined);
   }, [wall, baskets, metas, sortMetric, latest, excluded, excludedGlobal, needsGlobal, globalRows]);
   const pages = wall ? wallPageCount(wall, tickers) : 1;
   // Names and the price-only flag for tiles outside the workbook.

@@ -164,7 +164,8 @@ test("wiring: the Scanner's chart icon opens the scan view, Charts mounts it ove
   const cols = fs.readFileSync(path.join(root, "client/src/stock-alerts/app/scanner/_components/scannerResultsColumns.tsx"), "utf8");
   assert.match(cols, /<ScanChartLink row=\{row\.original\}/);
   const dash = fs.readFileSync(path.join(root, "client/src/pages/Dashboard.tsx"), "utf8");
-  assert.match(dash, /useState<ScanChartSpec \| null>\(\(\) => peekScanChart\(\)\)/);
+  // A link's view (lib/chartLinks `?scanview=`) first, else the chart icon's hand-off.
+  assert.match(dash, /useState<ScanChartSpec \| null>\(\(\) => scanViewFromSearch\(window\.location\.search\) \?\? peekScanChart\(\)\)/);
   assert.match(dash, /\{scanChart && \(\s*<div className="absolute inset-0 z-40 bg-background">\s*<ScanChartView/);
   // The view sits OVER ChartArea, which stays mounted: unmounting it would let autosave write an empty layout.
   assert.match(dash, /<\/div>\s*\)\}\s*<ChartArea/);
