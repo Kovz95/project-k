@@ -296,16 +296,22 @@ site's own index of the names, equal weights at its start). A saved screen reope
 RSI Regime's four tools take all four too (a metric, the projected bars, pairs, a basket): what the optimizer
 pages share is `server/mcp/researchInput.ts` (the `metric` setting, the five bars, the pages' rule for pairs and
 a combined basket), so the next page is its entries and its tests.
+ROC's four tools take all four as well (2026-12-28). Two things the ROC page does its own way are said with an
+answer, not changed: it reads a pair on every day both legs have, whatever its date range says (so the tools
+take no `period` with pairs there, and the answer says there is none: a subject's `noPeriod`), and on its
+projected bars it keeps the week or month still forming, so a cross made mid-week sits on the newest bar and
+moves a bar forward each day until the week ends (a Screen's `caution` and Evaluate's `bars_note` say so; a
+nightly screen saved on those bars can post the same cross again each night of that week).
 
 Which pages have what, read off each page's own Frequency list and Input Series (2026-12-27; an earlier count
 of "twelve pages with projected bars" counted pages whose code names them but which don't offer them):
-- **Projected bars (W/D, M/D)**: MA Cross and RSI Regime (done), Oscillators, ROC, Z-Score, Momentum, Combo.
+- **Projected bars (W/D, M/D)**: MA Cross, RSI Regime and ROC (done), Oscillators, Z-Score, Momentum, Combo.
   Slow Stochastic, HARSI, Dual MA, TVA and Range offer daily, weekly and monthly only.
-- **A metric as the input**: MA Cross and RSI Regime (done), Oscillators, ROC, Slow Stochastic, HARSI, Range
+- **A metric as the input**: MA Cross, RSI Regime and ROC (done), Oscillators, Slow Stochastic, HARSI, Range
   (their nightly kinds take `metric`); Z-Score already takes its own metric; Momentum has its own input.
-- **Pairs and a combined basket**: every optimizer page has the modes; MA Cross and RSI Regime are done.
+- **Pairs and a combined basket**: every optimizer page has the modes; MA Cross, RSI Regime and ROC are done.
 
-Next: ROC and Oscillators (all four), then Slow Stochastic and HARSI (a metric, pairs, a basket), then Z-Score,
+Next: Oscillators (all four), then Slow Stochastic and HARSI (a metric, pairs, a basket), then Z-Score,
 Momentum and Combo.
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
@@ -771,7 +777,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 252: 202 covered, 18 partly, 13 to build, 6 off, 13 need none |
+| Things a person does on viz's pages | 254: 203 covered, 18 partly, 14 to build, 6 off, 13 need none |
 | Things a person does in the alert section | 49: 37 covered, 0 partly, 2 to build, 9 off, 1 need none |
 | Server routes | 272: 194 covered, 0 partly, 12 to build, 46 off, 20 need none |
 | Alert section actions | 133: 78 covered, 0 partly, 6 to build, 47 off, 2 need none |
@@ -1022,6 +1028,8 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`roc-signal`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
+|  | A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate | ✅ `research_optimize`, `research_screen`, `save_research_screen`, `research_evaluate` |
+|  | The Grid Search and hourly bars | ☐ B5 |
 | **Reversion Scanner** `/scanner` | Evaluate | ✅ `research_evaluate` |
 |  | Screen | ✅ `research_screen` |
 |  | Its nightly screen (`signal-scanner`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |

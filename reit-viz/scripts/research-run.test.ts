@@ -1863,7 +1863,10 @@ test("research_screen, ROC, TVA and HARSI: the names firing one configuration, c
   for (const c of ROC_BULL) assert.equal(SIGNAL_META[c].direction, "buy", c);
   for (const c of ROC_BEAR) assert.equal(SIGNAL_META[c].direction, "sell", c);
   assert.deepEqual([ROC_BULL.length, ROC_BEAR.length, ROC_BULL.includes("roc_thresh_up_rev"), ROC_BEAR.includes("roc_thresh_down_rev"), Object.keys(SIGNAL_META).filter((c) => !ROC_BULL.includes(c) && !ROC_BEAR.includes(c))], [6, 6, true, true, []]);
-  assert.equal(SCREENS.find((p) => p.key === "roc")!.caution, undefined, "nothing left to warn of");
+  // Nothing left to warn of on the page's own bars; on the projected ones it keeps the week still forming (said below).
+  const rocCaution = (frequency: string) => SCREENS.find((p) => p.key === "roc")!.caution!({}, { frequency, period: "10y", firingFilter: "recent", firingBars: 5 });
+  assert.deepEqual(["daily", "weekly", "monthly"].map(rocCaution), [undefined, undefined, undefined], "nothing left to warn of");
+  assert.ok(["weekly_on_daily", "monthly_on_daily"].every((f) => /still forming/.test(rocCaution(f) ?? "")));
   // The other two signal types, weekly bars and a longer hold: each is the page's own grid of one, name by name.
   const [rEng, rSw] = await Promise.all([import("@/lib/rocEngine"), import("@/lib/rocSweep")]);
   for (const [ask, settings] of [[{ firingBars: 30 }, { signal: "fast_slow_cross", roc_period: 10, slow_period: 30 }], [{ firingBars: 10 }, { signal: "slope_curvature", roc_period: 20, slope_lookback: 3 }],
@@ -5691,4 +5694,235 @@ test("RSI Regime on a metric, on projected bars, on pairs and on the names as on
   assert.ok(page.includes(': runMode === "basket" ? ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]'));
   assert.ok(page.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"]') && page.includes(': runMode === "pair" || runMode === "pairCombo" || (runMode === "basket" && basketMode === "combined") ? "Pairs and combined baskets run on price"'));
   assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
+});
+
+// ── ROC widened (the plan's B5): a metric as the input, the projected bars, pairs and the names as one basket ──
+import { downsampleWeeklyLocal as ROC_WEEKS } from "@/lib/rocEngine";
+import { mapWeeklyToDaily as ROC_CARRY, rocWarmup as rocWarmupOf } from "@/lib/rocSweep";
+import { ROC_FORMING, ROC_FORMING_NIGHTLY } from "../server/mcp/researchScreen";
+import { PAIRS_ALL_DAYS } from "../server/mcp/researchInput";
+
+test("ROC on a metric, on projected bars, on pairs and on the names as one basket: the rate of change of that series, each signal counted again", async () => {
+  const e = EVALUATE.find((x) => x.key === "roc")!, sc = SCREENS.find((x) => x.key === "roc")!, op = OPT.find((x) => x.key === "roc")!;
+  const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+  const priceOf = (t: string) => series[t].slice(from), metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from);
+  // A pair is read on every day both legs have: the page's date range isn't applied to one.
+  const ratioOf = (a: string, b: string) => series[a].map((v, i) => v / series[b][i]), indexOf = (tickers: string[]) => basketIndex(tickers).slice(from);
+  const pairsOf = (...labels: string[]): Subject => ({ kind: "pairs", pairs: labels.map((label) => ({ a: label.split("/")[0], b: label.split("/")[1], label })) });
+  const basketOf = (...tickers: string[]): Subject => ({ kind: "basket", def: { name: tickers.join("+"), tickers } });
+  const BASKET = ["AAA", "BBB", "T1"], basketRow = "BASKET:AAA+BBB+T1", names: Subject = { kind: "names" };
+  // The rate of change over n bars, in percent.
+  const rocOf = (xs: number[], n: number): (number | null)[] => xs.map((v, i) => (i >= n ? ((v - xs[i - n]) / xs[i - n]) * 100 : null));
+  // The bars a signal's side fires on, from `start` on: the ROC crossing nought, a level, or coming back inside one.
+  type Cfg = { signal: string; roc_period: number; threshold_pct?: number };
+  const crossed = (cfg: Cfg, bull: boolean) => {
+    const thr = cfg.threshold_pct ?? 5;
+    if (cfg.signal === "zero_cross") return bull ? (p: number, c: number) => p <= 0 && c > 0 : (p: number, c: number) => p >= 0 && c < 0;
+    if (cfg.signal === "threshold_cross") return bull ? (p: number, c: number) => p <= thr && c > thr : (p: number, c: number) => p >= -thr && c < -thr;
+    return bull ? (p: number, c: number) => p <= -thr && c > -thr : (p: number, c: number) => p >= thr && c < thr;
+  };
+  const firedOn = (roc: (number | null)[], cfg: Cfg, bull: boolean, start: number) => {
+    const hit = crossed(cfg, bull), out: number[] = [];
+    for (let i = Math.max(1, start); i < roc.length; i++) { const cur = roc[i], prev = roc[i - 1]; if (cur != null && prev != null && Number.isFinite(cur) && Number.isFinite(prev) && hit(prev, cur)) out.push(i); }
+    return out;
+  };
+  // A signal needs the period and half a year of bars before it; on the projected bars the period is in weeks.
+  const daily = (n: number) => n + 126, carried = (n: number) => Math.max(n * 5, 21) + 126;
+  assert.deepEqual([rocWarmupOf(14, "daily", "daily"), rocWarmupOf(14, "weekly_on_daily", "daily"), rocWarmupOf(3, "weekly_on_daily", "daily"), rocWarmupOf(14, "monthly_on_daily", "daily")], [daily(14), carried(14), carried(3), 14 * 21 + 126]);
+  // Projected bars, as the page reads them: the ROC on each week's last close, the week still forming among them,
+  // carried onto the days from each week's last bar on.
+  const weekOf = (d: string) => Math.floor((Date.parse(`${d}T00:00:00Z`) / 864e5 + 3) / 7);
+  const projectedRoc = (xs: number[], ds: string[], n: number) => {
+    const ends: number[] = [];
+    for (let i = 0; i < ds.length; i++) if (i === ds.length - 1 || weekOf(ds[i + 1]) !== weekOf(ds[i])) ends.push(i);
+    const wk = rocOf(ends.map((i) => xs[i]), n), out: (number | null)[] = xs.map(() => null);
+    let k = -1;
+    for (let a = 0; a < xs.length; a++) { while (k + 1 < ends.length && ends[k + 1] <= a) k++; if (k >= 0) out[a] = wk[k]; }
+    return out;
+  };
+
+  // ── Evaluate. The signal's bars on the series asked for, and what the price (or the ratio, or the index) did after.
+  const evalRun = async (subject: Subject, ask: Record<string, any>, settings: Record<string, unknown>) => {
+    const c = { frequency: e.defaults.frequency, period: e.defaults.datePreset, side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+    const s = sc.settings.parse(settings);
+    const list = subjectMetas(subject) ?? ["AAA", "BBB", "T1"].map((ticker) => ({ ticker, name: ticker }));
+    const data = await RESEARCH[e.kind]({ list, datePreset: c.period, settings: e.settings(c, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }) as { rows: any[] };
+    return { c, s: s as Cfg & Record<string, any>, rows: data.rows, row: (t: string) => data.rows.find((r) => r.ticker === t) };
+  };
+  let counted = 0;
+  for (const [ask, settings] of [[{}, {}], [{ side: "short", targetPct: 3 }, { roc_period: 50 }], [{ minHold: 15 }, { signal: "threshold_cross", roc_period: 10, threshold_pct: 2 }],
+    [{ side: "short" }, { signal: "threshold_reversion", roc_period: 10, threshold_pct: 2 }]] as [Record<string, any>, Record<string, any>][]) {
+    const what = JSON.stringify([ask, settings]);
+    // A metric: the ROC of the metric, and the price's return after each signal.
+    const m = await evalRun(names, ask, { ...settings, metric: "P/FFO LTM" }), bull = m.c.side === "long", n = m.s.roc_period;
+    for (const t of ["AAA", "BBB", "T1"]) {
+      holdRecord(m.row(t), recountRecord(priceOf(t), dates, firedOn(rocOf(metricOf(t), n), m.s, bull, daily(n)), m.c.side, m.c.targetPct, m.c.minHold), `roc on a metric ${what} ${t}`);
+      counted += m.row(t).signals;
+    }
+    // Not the price's own signals.
+    assert.notDeepEqual((await evalRun(names, ask, settings)).row("AAA").record.map((x: any) => x.date), m.row("AAA").record.map((x: any) => x.date));
+    // Pairs: the ROC of the ratio and the ratio's own return, on every day both legs have.
+    const p = await evalRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), ask, settings);
+    for (const label of ["AAA/BBB", "T1/SOLO"]) {
+      const [a, b] = label.split("/"), x = ratioOf(a, b);
+      assert.deepEqual([p.row(label).bars, p.row(label).from], [axis.length, axis[0]], "the whole history, whatever the date range");
+      holdRecord(p.row(label), recountRecord(x, axis, firedOn(rocOf(x, n), p.s, bull, daily(n)), p.c.side, p.c.targetPct, p.c.minHold), `roc on a pair ${what} ${label}`);
+      counted += p.row(label).signals;
+    }
+    assert.equal(p.row("AAA/NEW").none, true, "a leg with under a year of days");
+    // A basket: the ROC of the index, and the index's own return.
+    const b = await evalRun(basketOf(...BASKET), ask, settings), idx = indexOf(BASKET);
+    assert.deepEqual(b.rows.map((y) => y.ticker), [basketRow]);
+    holdRecord(b.row(basketRow), recountRecord(idx, dates, firedOn(rocOf(idx, n), b.s, bull, daily(n)), b.c.side, b.c.targetPct, b.c.minHold), `roc on a basket ${what}`);
+    counted += b.row(basketRow).signals;
+    // Projected bars: the weekly ROC carried onto the days, the signals and the returns on the days. A period in
+    // weeks, so a short one.
+    const short = { ...settings, roc_period: Math.min(n, 12) };
+    const w = await evalRun(names, { ...ask, frequency: "weekly_on_daily" }, short);
+    for (const t of ["AAA", "BBB", "T1"]) {
+      const px = priceOf(t);
+      assert.equal(w.row(t).bars, px.length, "daily bars");
+      holdRecord(w.row(t), recountRecord(px, dates, firedOn(projectedRoc(px, dates, w.s.roc_period), w.s, bull, carried(w.s.roc_period)), w.c.side, w.c.targetPct, w.c.minHold), `roc W/D ${what} ${t}`);
+      counted += w.row(t).signals;
+    }
+    // A metric on projected bars, and a basket on them: the metric's weeks, the index's weeks.
+    const mw = await evalRun(names, { ...ask, frequency: "weekly_on_daily" }, { ...short, metric: "P/FFO LTM" });
+    holdRecord(mw.row("AAA"), recountRecord(priceOf("AAA"), dates, firedOn(projectedRoc(metricOf("AAA"), dates, mw.s.roc_period), mw.s, bull, carried(mw.s.roc_period)), mw.c.side, mw.c.targetPct, mw.c.minHold), `roc W/D on a metric ${what}`);
+    const bw = await evalRun(basketOf(...BASKET), { ...ask, frequency: "weekly_on_daily" }, short);
+    holdRecord(bw.row(basketRow), recountRecord(idx, dates, firedOn(projectedRoc(idx, dates, bw.s.roc_period), bw.s, bull, carried(bw.s.roc_period)), bw.c.side, bw.c.targetPct, bw.c.minHold), `roc W/D on a basket ${what}`);
+    counted += mw.row("AAA").signals + bw.row(basketRow).signals;
+  }
+  assert.ok(counted >= 300, `${counted} signals counted again`);
+  // A pair's bars don't move with the date range (a name's do): the page's pair branch takes none.
+  const oneY = await evalRun(pairsOf("AAA/BBB"), { period: "1y" }, {}), nameY = await evalRun(names, { period: "1y" }, {});
+  assert.deepEqual([oneY.row("AAA/BBB").bars, nameY.row("AAA").bars < 270], [axis.length, true]);
+  assert.match(PAIRS_ALL_DAYS, /every day both legs have: its date range isn't applied to pairs/);
+  // A name that doesn't carry the metric has no record; the price by any of its names is the price.
+  assert.equal((await evalRun(names, {}, { metric: "No Such Metric" })).row("AAA").none, true);
+  const datesOf = async (metric?: string) => (await evalRun(names, {}, metric ? { metric } : {})).row("AAA").record.map((x: any) => x.date);
+  assert.deepEqual([await datesOf("close"), await datesOf("price")], [await datesOf(), await datesOf()]);
+
+  // ── Screen. The names whose configuration last fired, either way, within the window, on the series asked for.
+  const hitsOf = async (subject: Subject, ask: Partial<ScreenAsk>, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+    const c: ScreenAsk = { frequency: sc.defaults.frequency, period: sc.defaults.datePreset, firingFilter: "recent", firingBars: sc.defaults.firingBars, ...ask };
+    const spec = JSON.parse(JSON.stringify(sc.spec(c, sc.settings.parse(settings), subjectMetas(subject) ?? list!, subject)));
+    return { spec, hits: await ADAPTERS[sc.kind](spec) };
+  };
+  // The last bar it crossed, either way, and which way.
+  const lastOf = (roc: (number | null)[], cfg: Cfg, start: number) => {
+    const up = firedOn(roc, cfg, true, start).at(-1), down = firedOn(roc, cfg, false, start).at(-1);
+    if (up == null && down == null) return null;
+    return (up ?? -1) >= (down ?? -1) ? { at: up!, dir: 1 } : { at: down!, dir: -1 };
+  };
+  const heldHits = (hits: any[], want: { subject: string; last: { at: number; dir: number } | null; ds: string[] }[], within: number, what: string) => {
+    const firing = want.filter((x) => x.last && x.ds.length - 1 - x.last.at <= within);
+    assert.deepEqual(hits.map((h) => h.subject).sort(), firing.map((x) => x.subject).sort(), what);
+    for (const h of hits) { const x = firing.find((y) => y.subject === h.subject)!; assert.deepEqual([h.date, h.direction], [x.ds[x.last!.at], x.last!.dir], `${what} ${h.subject}`); }
+    return hits.length;
+  };
+  const five = ["AAA", "BBB", "T1", "SOLO", "NOVOL"].map((ticker) => ({ ticker, name: ticker }));
+  let screened = 0;
+  for (const [settings, within] of [[{}, 15], [{ roc_period: 50 }, 40], [{ signal: "threshold_cross", roc_period: 10, threshold_pct: 2 }, 30], [{ signal: "threshold_reversion", roc_period: 10, threshold_pct: 2 }, 30]] as [Record<string, any>, number][]) {
+    const cfg = sc.settings.parse(settings) as Cfg, n = cfg.roc_period, what = JSON.stringify(settings);
+    // A metric.
+    const onMetric = await hitsOf(names, { firingBars: within }, { ...settings, metric: "P/FFO LTM" }, five);
+    screened += heldHits(onMetric.hits, five.map((x) => ({ subject: x.ticker, last: lastOf(rocOf(metricOf(x.ticker), n), cfg, daily(n)), ds: dates })), within, `roc screen on a metric ${what}`);
+    assert.deepEqual([onMetric.spec.metric, onMetric.spec.settings.inputSelection, onMetric.spec.settings.mode], ["P/FFO LTM", { kind: "workbook", metric: "P/FFO LTM" }, "basket"]);
+    assert.ok(onMetric.hits.every((h) => h.key.startsWith("P/FFO LTM|") && h.detail.startsWith("on P/FFO LTM · ")), onMetric.hits[0]?.detail);
+    // Pairs, on every day both legs have.
+    const labels = ["AAA/BBB", "BBB/AAA", "T1/SOLO", "SOLO/AAA", "AAA/NEW"];
+    const onPairs = await hitsOf(pairsOf(...labels), { firingBars: within }, settings);
+    screened += heldHits(onPairs.hits, labels.filter((l) => l !== "AAA/NEW").map((l) => { const [a, b] = l.split("/"); return { subject: l, last: lastOf(rocOf(ratioOf(a, b), n), cfg, daily(n)), ds: axis }; }), within, `roc screen on pairs ${what}`);
+    assert.deepEqual([onPairs.spec.settings.mode, onPairs.spec.combinedBasket, onPairs.spec.tickersToRun[0]], ["pairCombo", null, { ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" }]);
+    // A basket.
+    const onBasket = await hitsOf(basketOf(...BASKET), { firingBars: within }, settings);
+    screened += heldHits(onBasket.hits, [{ subject: basketRow, last: lastOf(rocOf(indexOf(BASKET), n), cfg, daily(n)), ds: dates }], within, `roc screen on a basket ${what}`);
+    assert.deepEqual([onBasket.spec.settings.mode, onBasket.spec.combinedBasket, onBasket.spec.tickersToRun], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [{ ticker: basketRow, name: basketRow }]]);
+    // Projected bars.
+    const wn = Math.min(n, 12), onWeeks = await hitsOf(names, { firingBars: within, frequency: "weekly_on_daily" }, { ...settings, roc_period: wn }, five);
+    screened += heldHits(onWeeks.hits, five.map((x) => ({ subject: x.ticker, last: lastOf(projectedRoc(priceOf(x.ticker), dates, wn), { ...cfg, roc_period: wn }, carried(wn)), ds: dates })), within, `roc screen W/D ${what}`);
+    assert.deepEqual([onWeeks.spec.settings.frequency, onWeeks.spec.settings.timeframeMode], ["weekly_on_daily", "daily"]);
+  }
+  assert.ok(screened >= 12, `${screened} firing series held to the recount`);
+  const plain = (await hitsOf(names, {}, {}, five)).spec;
+  assert.deepEqual(["metric" in plain, plain.settings.inputSelection, plain.settings.mode, plain.combinedBasket], [false, { kind: "close", series: "close" }, "basket", null]);
+
+  // ── Optimize. A configuration's crossings on the series asked for, counted again from its warm-up on.
+  const run2 = RESEARCH[op.kind] as (spec: any) => Promise<any>;
+  const optRun = async (subject: Subject, frequency: string, settings: Record<string, unknown>, list?: { ticker: string; name: string }[]) => {
+    const spec = JSON.parse(JSON.stringify(op.spec({ frequency, period: "10y", target_return_pct: 5 }, op.settings.parse(settings) as never, subject)));
+    return { spec, rows: (await run2({ ...spec, list: subjectMetas(subject) ?? list, datePreset: "10y", top: 50 })).rows as any[] };
+  };
+  const holdSweep = (row: any, signal: string, rocFor: (n: number) => (number | null)[], startOf: (n: number) => number, what: string) => {
+    let sides = 0;
+    assert.ok(row.swept >= 5, `${what}: ${row.swept} configurations`);
+    for (const c of row.configs) {
+      const cfg: Cfg = { signal, roc_period: c.config.period, threshold_pct: (c.config.threshold ?? 0.05) * 100 }, roc = rocFor(cfg.roc_period);
+      for (const s of c.sides) { assert.equal(s.signals, firedOn(roc, cfg, s.direction === "buy", startOf(cfg.roc_period)).length, `${what} ${c.label} ${s.side}`); sides++; }
+    }
+    assert.ok(sides >= 10, `${what}: ${sides} sides counted again`);
+  };
+  const one = [{ ticker: "AAA", name: "AAA" }];
+  for (const signal of ["zero_cross", "threshold_cross"]) {
+    holdSweep((await optRun(names, "daily", { signal }, one)).rows[0], signal, (n) => rocOf(priceOf("AAA"), n), daily, `roc ${signal} on a name`);
+    const onMetric = await optRun(names, "daily", { signal, metric: "P/FFO LTM" }, one);
+    assert.deepEqual([onMetric.spec.metric, onMetric.spec.settings.mode], ["P/FFO LTM", "basket"]);
+    holdSweep(onMetric.rows[0], signal, (n) => rocOf(metricOf("AAA"), n), daily, `roc ${signal} on a metric`);
+    const onPairs = await optRun(pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), "daily", { signal });
+    assert.deepEqual([onPairs.spec.settings.mode, "combinedBasket" in onPairs.spec, onPairs.rows.map((r) => [r.ticker, !!r.none, r.bars ?? null])], ["pairCombo", false, [["AAA/BBB", false, axis.length], ["T1/SOLO", false, axis.length], ["AAA/NEW", true, null]]]);
+    holdSweep(onPairs.rows[0], signal, (n) => rocOf(ratioOf("AAA", "BBB"), n), daily, `roc ${signal} on a pair`);
+    holdSweep(onPairs.rows[1], signal, (n) => rocOf(ratioOf("T1", "SOLO"), n), daily, `roc ${signal} on another pair`);
+    const onBasket = await optRun(basketOf(...BASKET), "daily", { signal });
+    assert.deepEqual([onBasket.spec.settings.mode, onBasket.spec.combinedBasket, onBasket.rows.map((r) => r.ticker)], ["basket", { name: "AAA+BBB+T1", tickers: BASKET }, [basketRow]]);
+    holdSweep(onBasket.rows[0], signal, (n) => rocOf(indexOf(BASKET), n), daily, `roc ${signal} on a basket`);
+    const onWeeks = await optRun(names, "weekly_on_daily", { signal }, one);
+    assert.deepEqual([onWeeks.spec.settings.frequency, onWeeks.spec.settings.timeframeMode, onWeeks.rows[0].bars], ["weekly_on_daily", "daily", priceOf("AAA").length]);
+    holdSweep(onWeeks.rows[0], signal, (n) => projectedRoc(priceOf("AAA"), dates, n), carried, `roc ${signal} W/D`);
+  }
+  // A side's average return a month on is the price's after a metric's signal, and the ratio's own on a pair.
+  const mean = (xs: number[]) => xs.reduce((p, q) => p + q, 0) / xs.length;
+  let held = 0;
+  for (const [row, signalOn, returnOn] of [
+    [(await optRun(names, "daily", { metric: "P/FFO LTM" }, one)).rows[0], metricOf("AAA"), priceOf("AAA")],
+    [(await optRun(pairsOf("AAA/BBB"), "daily", {})).rows[0], ratioOf("AAA", "BBB"), ratioOf("AAA", "BBB")],
+  ] as [any, number[], number[]][]) {
+    for (const c of row.configs) for (const s of c.sides) {
+      const after = firedOn(rocOf(signalOn, c.config.period), { signal: "zero_cross", roc_period: c.config.period }, s.direction === "buy", daily(c.config.period)).filter((i) => i + 21 < returnOn.length).map((i) => returnOn[i + 21] / returnOn[i] - 1);
+      if (after.length) { near(s.summary.avgReturn["1M"], mean(after), `${c.label} ${s.side}: the return a month after the signal`); held++; }
+    }
+  }
+  assert.ok(held >= 20, `${held} sides' returns held`);
+  // A name without the metric says why; without one, too little history is just that.
+  const none = (await optRun(names, "daily", { metric: "No Such Metric" }, one)).rows[0];
+  assert.deepEqual([none.none, none.why], [true, 'no "No Such Metric" on this name, or under a year of it']);
+  const young = (await optRun(names, "daily", {}, [{ ticker: "NEW", name: "NEW" }])).rows[0];
+  assert.deepEqual([young.none, "why" in young], [true, false]);
+
+  // ── The week still forming, on the projected bars: the page keeps it (its weekly and monthly bars leave it out).
+  // Three weeks of bars and a Wednesday: the Wednesday reads its own week against the week before.
+  const ds = ["2026-01-05", "2026-01-06", "2026-01-07", "2026-01-08", "2026-01-09", "2026-01-12", "2026-01-13", "2026-01-14", "2026-01-15", "2026-01-16", "2026-01-19", "2026-01-20", "2026-01-21"];
+  const px = [100, 101, 102, 103, 104, 103, 102, 101, 100, 99, 98, 99, 110];
+  const wk = ROC_WEEKS(px, ds, undefined), onDays = ROC_CARRY(1, wk.prices, wk.weekIndex, px.length);
+  assert.deepEqual([wk.prices, wk.weekIndex], [[104, 99, 110], [4, 9, 12]], "the last week is the one still forming, at its newest bar");
+  near(onDays[12], (110 / 99 - 1) * 100, "the newest bar reads the forming week");
+  near(onDays[11], (99 / 104 - 1) * 100, "the bar before it, the last finished week");
+  // A day later the same cross sits a bar on; closed back under, it is gone.
+  const next = ROC_WEEKS([...px, 111], [...ds, "2026-01-22"], undefined), onNext = ROC_CARRY(1, next.prices, next.weekIndex, px.length + 1);
+  assert.ok(onDays[11] < 0 && onDays[12] > 0 && onNext[12] < 0 && onNext[13] > 0, "the cross moves a bar forward each day");
+  const back = ROC_WEEKS([...px, 97], [...ds, "2026-01-22"], undefined), onBack = ROC_CARRY(1, back.prices, back.weekIndex, px.length + 1);
+  assert.ok(onBack[12] < 0 && onBack[13] < 0, "and is gone if the week closes back");
+  assert.match(ROC_FORMING, /reads the week \(month\) still forming as if it had closed: a cross made mid-week shows on the newest bar, moves a bar forward each day until the week ends, and is gone if the week closes back/);
+  assert.match(ROC_FORMING_NIGHTLY, /can post the same cross again each night of that week/);
+  // The nightly screen's key carries the cross's bar, so a cross that moves is a new hit each night.
+  assert.ok(fs.readFileSync("server/alerts/adapters.ts", "utf8").includes("key: `${metric ? `${metric}|` : \"\"}${subject}|${spec.screen.label}|${info.lastDate}`,"));
+
+  // The bars each entry offers are the page's Frequency buttons for a list of names, less the hourly ones.
+  const page = fs.readFileSync("client/src/pages/ROCOptimizer.tsx", "utf8");
+  assert.ok(page.includes('mode === "pair" || mode === "pairCombo" ? ["daily"]') && page.includes(': (mode === "basket" && basketMode === "combined") || inputMetricOf(inputSelection) ? undefined')
+    && page.includes(': ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]);'));
+  assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
+  // A pair's branch takes no date range in any of the three runs (lib/rocEngine twice, lib/rocEvaluate).
+  const eng = fs.readFileSync("client/src/lib/rocEngine.ts", "utf8"), evalMod = fs.readFileSync("client/src/lib/rocEvaluate.ts", "utf8");
+  assert.equal(eng.split("const ratio = await getYahooPairsRatio(legA, legB, dates);").length - 1, 2);
+  assert.ok(evalMod.includes("const ratio = await getYahooPairsRatio(pairTickerA, pairTickerB, dates);"));
 });

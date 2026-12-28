@@ -15,8 +15,9 @@ export interface BasketDef { name: string; tickers: string[] }
 export type Subject = { kind: "names" } | { kind: "pairs"; pairs: Pair[] } | { kind: "basket"; def: BasketDef };
 
 /** One of them on a page: what it runs on there, in a line for research_pages (`limits`), and what a call asks for
- *  that doesn't go with it (bars, a setting): a reason, or nothing. */
-export interface SubjectRule<C> { limits: string; refuse(c: C, s: Row): string | undefined }
+ *  that doesn't go with it (bars, a setting): a reason, or nothing. `noPeriod`: the page doesn't apply its date
+ *  range to the subject, and why; a period asked for is then refused, and the answer says there is none. */
+export interface SubjectRule<C> { limits: string; refuse(c: C, s: Row): string | undefined; noPeriod?: string }
 /** Which of them a page's entry takes beside names each on their own. */
 export interface SubjectsTaken<C> { pairs?: SubjectRule<C>; basket?: SubjectRule<C> }
 
@@ -63,6 +64,18 @@ export async function readSubject<C>(k: Lends, a: SubjectArgs, page: string, tak
 /** What doesn't go with the subject on this page (bars, a setting): a reason, or nothing. */
 export const subjectRefusal = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject, c: C, s: Row): string | undefined =>
   (subject.kind === "names" ? undefined : taken?.[subject.kind]?.refuse(c, s));
+
+const ruleOf = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject) => (subject.kind === "names" ? undefined : taken?.[subject.kind]);
+/** A period asked for where the page applies none to the subject: a reason, or nothing. */
+export const subjectPeriodRefusal = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject, period: string | undefined): string | undefined => {
+  const why = ruleOf(taken, subject)?.noPeriod;
+  return why && period ? `no period with ${subject.kind === "pairs" ? "pairs" : "a basket"}: ${why}` : undefined;
+};
+/** The answer's `period` there: none, and why. Nothing where the page's date range applies. */
+export const subjectPeriod = <C>(taken: SubjectsTaken<C> | undefined, subject: Subject): Row => {
+  const why = ruleOf(taken, subject)?.noPeriod;
+  return why ? { period: `none: ${why}` } : {};
+};
 
 /** The page's run list for pairs or a basket, as its own buildRunList makes it (pages/MACrossoverOptimizer.tsx): a
  *  pair by its label with its legs, a basket as one row. Nothing for names: the tool builds those itself. */

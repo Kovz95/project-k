@@ -160,12 +160,16 @@ const roc: ResearchRun = async (spec) => {
     import("@/lib/rocEngine"), import("@/lib/rocSweep"), import("@/lib/rocSignalDetect"), import("@/lib/dataService"), import("@/lib/forwardReturns"), import("@/lib/optimizerInputSeries"),
   ]);
   const dates = await ds.getDates();
-  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: input.defaultInputSelection };
+  // `metric`: the page's Input Series on a workbook metric (the ROC of the metric, what followed on the price).
+  const metric = typeof spec.metric === "string" && spec.metric ? spec.metric : null;
+  const settings = { ...spec.settings, dateRange: fr.createDateRangeFromPreset(spec.datePreset), inputSelection: metric ? { kind: "workbook", metric } : input.defaultInputSelection };
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const directionOf = (cat: string) => (meta.SIGNAL_META as Record<string, { direction?: string }>)[cat]?.direction ?? null;
   const rows = await boundedMap(spec.list as any[], async (m) => {
-    const slot = await eng.runRocItem(m, settings, { dates, combinedBasket: null, sweep: async (p) => sw.runRocSweep(p) });
-    if (!slot) return { ticker: m.ticker, none: true };
+    // `combinedBasket`: the page's Basket › combined (the names as one index); a pair comes as its row (pairA, pairB).
+    const slot = await eng.runRocItem(m, settings, { dates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => sw.runRocSweep(p) });
+    // Too little history or no prices: said, not dropped. On a metric, the name may not carry it.
+    if (!slot) return { ticker: m.ticker, none: true, ...(metric ? { why: `no "${metric}" on this name, or under a year of it` } : {}) };
     const configs = ranked(slot.configs as any[]);
     const best = configs[0]?.config ?? {};
     return {
@@ -950,13 +954,16 @@ const oscEvaluate: ResearchRun = async (spec) => {
   }));
 };
 
-// ROC (/roc-optimizer), Evaluate: lib/rocEvaluate rocEvaluateRun. Same spec.
+// ROC (/roc-optimizer), Evaluate: lib/rocEvaluate rocEvaluateRun. Same spec. A pair is the page's Pair mode on its
+// legs, a basket its Basket on "combined" (the index of the names typed in: no saved basket's own weights).
 const rocEvaluate: ResearchRun = async (spec) => {
   const [ev, input] = await Promise.all([import("@/lib/rocEvaluate"), import("@/lib/optimizerInputSeries")]);
   const s = spec.settings;
-  return evaluateEach(spec, (ticker, dateRange) => ev.rocEvaluateRun({
-    mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker, filteredByUniverse: [], basketTickers: [], basketMode: "separate", userBaskets: [],
-    inputSelection: input.defaultInputSelection, dateRange, frequency: s.frequency, timeframeMode: s.timeframeMode, hourlyRun: false,
+  return evaluateEach(spec, (ticker, dateRange, meta) => ev.rocEvaluateRun({
+    ...(evaluateScope(spec, ticker, meta, "mode") as { mode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),
+    filteredByUniverse: [], userBaskets: [],
+    // `inputMetric`: the page's Input Series on a workbook metric.
+    inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, timeframeMode: s.timeframeMode, hourlyRun: false,
     signalType: s.signalType, period: s.period, slowPeriod: s.slowPeriod, threshold: s.threshold, slopeLookback: s.slopeLookback, evalSide: s.evalSide, targetReturn: s.targetReturn, minHold: s.minHold,
   }));
 };

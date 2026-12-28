@@ -24,7 +24,7 @@ import { COMBO_DEFAULTS, COMBO_SCREEN_DEFAULTS } from "@/lib/comboDefaults";
 import { ATTR_FIELDS, ATTR_PRESETS, ATTR_SCREEN_DEFAULTS, ATTR_STATES, ATTR_STATE_LABELS, ATTR_STUDY_DEFAULTS, type AttrClause, type AttrCondition } from "@/lib/attributionScreenDefaults";
 import { tryKit, type Kit } from "./siteTools";
 import { metricOf, optimizerSubjects } from "./researchInput";
-import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectRefusal, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
+import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectTakers, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { SCREENS, slopeHorizonBars, slopeScanSettings, type ScreenAsk, type ScreenPage } from "./researchScreen";
 
 type Row = Record<string, any>;
@@ -152,8 +152,10 @@ export const EVALUATE: EvaluatePage[] = [
     defaults: { frequency: ROC_DEFAULTS.frequency, datePreset: ROC_DEFAULTS.datePreset, side: ROC_EVAL_DEFAULTS.side, targetPct: ROC_DEFAULTS.targetReturn * 100, minHold: ROC_DEFAULTS.minHold },
     // pages/ROCOptimizer.tsx runEvaluate (lib/rocEvaluate rocEvaluateRun): the Evaluate tab's state.
     settings: (c, s) => ({ frequency: c.frequency, timeframeMode: rocTimeframe(c.frequency), signalType: s.signal, period: s.roc_period, slowPeriod: s.slow_period, threshold: s.threshold_pct / 100, slopeLookback: s.slope_lookback,
-      evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold }),
-    notOffered: `hourly bars, ${NOT_OFFERED}`,
+      evalSide: c.side, targetReturn: c.targetPct / 100, minHold: c.minHold, inputMetric: metricOf(s) }),
+    // A pair is read on every day both legs have (lib/rocEvaluate's pair branch takes no date range).
+    subjects: optimizerSubjects({ pairsAllDays: true }),
+    notOffered: "hourly bars, a weighted or rebalanced basket, weekly or monthly bars on pairs, another price series (the open, a high) as the input and the Hit Conditions panel (which readings told the hits from the misses): the page itself has those",
   },
   {
     key: "harsi", kind: "research-harsi-evaluate",
@@ -632,7 +634,7 @@ export function researchEvaluateTool(k: Kit): void {
     const c: EvaluateAsk = { frequency: a.frequency ?? D.frequency, period: a.period ?? D.datePreset, side: sided ? sc.asked(s).signal_side : a.side ?? D.side, targetPct: a.target_return_pct ?? D.targetPct, minHold: hold ? s.min_hold_bars : a.min_hold_bars ?? D.minHold };
     // Names each on their own, pairs, or the names as one basket (./researchSubject).
     const { subject, names } = await readSubject(k, a, a.page, p.subjects, TAKERS, 20, ctx);
-    const noSubject = subjectRefusal(p.subjects, subject, c, s);
+    const noSubject = subjectRefusal(p.subjects, subject, c, s) ?? subjectPeriodRefusal(p.subjects, subject, a.period);
     if (noSubject) throw new Error(`${a.page}: ${noSubject}`);
     // What the configuration needs of the site, and what the bars asked for rule out: the Screen's own.
     const screenAsk = { frequency: c.frequency, period: c.period, firingFilter: "recent" as const, firingBars: 0 };
@@ -663,7 +665,7 @@ export function researchEvaluateTool(k: Kit): void {
       : { list: metas, datePreset: c.period, settings: p.settings(c, s), ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }, a.fresh, ctx);
     const config = Object.fromEntries(Object.entries(sc.asked(s)).filter(([key]) => !(key in (p.screenOnly ?? {}))));
     const asked = own ? { page: p.key, names: names.length, frequency: c.frequency, ...config }
-      : { page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, period: c.period, side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...config };
+      : { page: p.key, ...subjectAsked(subject, names), frequency: c.frequency, period: c.period, ...subjectPeriod(p.subjects, subject), side: c.side, target_return_pct: c.targetPct, min_hold_bars: c.minHold, ...config };
     const configuration = sc.label(s, screenAsk, subjectCount(subject, names));
     if (t.status === "running") return { asked, configuration, running: true, seconds_so_far: Math.round(t.ms / 1000), note: "still running, and it carries on: call research_evaluate again with the same arguments to read it (or start_job, which waits)" };
     const rows = ((t.data as { rows?: Row[] })?.rows ?? []);
@@ -718,8 +720,9 @@ export function researchEvaluateTool(k: Kit): void {
       ...(rows.some((r) => r.none) ? { too_little_history: rows.filter((r) => r.none).map((r) => r.ticker) } : {}),
       caution: "One configuration's past on each name: a handful of trades proves little, and a configuration picked for its record flatters itself. The last trade may still be open: it is closed at the newest bar.",
     };
+    const barsNote = sc.barsNote?.(c);
     return {
-      asked, configuration, ...subjectNote(subject), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
+      asked, configuration, ...subjectNote(subject), ...(barsNote ? { bars_note: barsNote } : {}), data_to: t.dataDate, seconds: Math.round(t.ms / 1000), ...(t.note ? { note: t.note } : {}),
       rows: done.map((r) => {
         const record = (r.record as Row[]) ?? [];
         return {

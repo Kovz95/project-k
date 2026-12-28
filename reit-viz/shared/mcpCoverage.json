@@ -269,7 +269,9 @@
   ] },
   { "group": "Research", "page": "ROC", "at": ["/roc-optimizer"], "does": [
     {"research": "roc"},
-    {"nightly": "roc-signal"}
+    {"nightly": "roc-signal"},
+    {"what": "A metric as the input series, the bars projected onto daily ones (W/D, M/D), pairs and the names as one basket, on Optimize, Screen, the saved screen and Evaluate", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen", "research_evaluate"]},
+    {"what": "The Grid Search and hourly bars", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Reversion Scanner", "at": ["/scanner"], "does": [
     {"research": "scanner"},

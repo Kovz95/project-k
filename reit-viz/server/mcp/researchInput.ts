@@ -27,8 +27,10 @@ export const WITH_PROJECTED = ["daily", "weekly", "monthly", "weekly_on_daily", 
 /** Pairs and the names as one basket on an optimizer page (its Pair Combo mode, and its Basket on "combined"): what
  *  each doesn't go with, by the pages' own rule. A pair runs on daily bars alone (the pages offer no other
  *  frequency in their pair modes), both run on the price (a metric is ignored there, so here it is refused), and
- *  neither has a peer group (a relative basis reads a name's class). `relative`: whether the settings ask for one. */
-export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketBars?: string } = {}) => {
+ *  neither has a peer group (a relative basis reads a name's class). `relative`: whether the settings ask for one.
+ *  `pairsAllDays`: the page reads a pair on every day both legs have, whatever its date range says (ROC). */
+export const PAIRS_ALL_DAYS = "the page reads a pair on every day both legs have: its date range isn't applied to pairs";
+export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketBars?: string; pairsAllDays?: boolean } = {}) => {
   const refuse = (kind: "pairs" | "basket") => (c: { frequency: string }, s: Row): string | undefined => {
     const what = kind === "pairs" ? "pairs run" : "a basket runs";
     if (kind === "pairs" && c.frequency !== "daily") return `pairs run on daily bars: the page offers no other frequency for them (asked for ${c.frequency})`;
@@ -38,7 +40,7 @@ export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketBar
   };
   const tail = o.relative ? "on the price (no metric) and its own returns (no relative basis)" : "on the price (no metric)";
   return {
-    pairs: { limits: `daily bars only, ${tail}`, refuse: refuse("pairs") },
+    pairs: { limits: `daily bars only, ${tail}${o.pairsAllDays ? ", every day both legs have (no period)" : ""}`, refuse: refuse("pairs"), ...(o.pairsAllDays ? { noPeriod: PAIRS_ALL_DAYS } : {}) },
     basket: { limits: `${o.basketBars ?? "any of the page's bars"}, ${tail}`, refuse: refuse("basket") },
   };
 };
