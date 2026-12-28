@@ -807,7 +807,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   Correlation's Spread TA: `lib/spreadTechnicals.ts`, the pure `lib/spreadTaChoices.ts`), `global_universe` (Universe ›
   Global's table: `lib/globalUniverseRows.ts`, `lib/earningsStatus.ts`, the pure `lib/globalUniverseChoices.ts`),
   `wall_scan` (a wall's scan panel: the wall's names as the page orders them, `research.ts` `wallTickersFor`, each
-  series and the tiles' detectors, `lib/wallScanRun.ts`; its kinds, limits and list the pure `lib/wallScanChoices.ts`). `run_page`'s description names its runs by page (`runsByPage`) and stays under
+  series and the tiles' detectors, `lib/wallScanRun.ts`; its kinds, limits and list the pure `lib/wallScanChoices.ts`),
+  `mtf_setups` (MTF Setups' Run scan and Net bias: `lib/mtfRun.ts` `runMtfTargets`, `mtfNetBias`; its settings the pure
+  `lib/mtfDefaults.ts`, read through `settingDoc.ts` `MTF_FIELDS` / `mtfSettingsAsk` as its nightly screen reads them). `run_page`'s description names its runs by page (`runsByPage`) and stays under
   1,200 characters; page_runs says what each answers. A
   server thread running the client's code never posts a server pref's local copy back (`__vizServerThread`, set by
   `browserStandIns.ts`): `loadServerPref`'s one-time migration would save a deleted value again. Each page

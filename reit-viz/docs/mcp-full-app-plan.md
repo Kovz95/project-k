@@ -467,7 +467,9 @@ page joins with one entry in `SCREENS`. Done: RSI Regime, Oscillators, Slow Stoc
 Z-Score, Combo, Dual MA.
 What is left of B4 (MTF Setups' names on several timeframes, a wall's names scanned for a condition) was taken over
 on 2026-12-28 with A3's last kinds (above). A wall's scan is run_page's `wall_scan` (2026-12-28): the panel's run,
-moved out as it stood (`lib/wallScanRun.ts`), on the wall's names as the page orders them.
+moved out as it stood (`lib/wallScanRun.ts`), on the wall's names as the page orders them. MTF Setups' names on
+several timeframes is run_page's `mtf_setups` (2026-12-28): the page's Run scan, moved out as it stood
+(`lib/mtfRun.ts` `runMtfTargets`, with its Net bias), on the scope its nightly screen reads. B4 is done.
 
 **B5. Widen each run**: pairs and ratios, a combined basket, a metric as the input series, the projected
 frequencies (W/D, M/D) and hourly bars, MA Cross's other signals (slope, combo, triple, indicator). Settings of
@@ -987,7 +989,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 293: 257 covered, 0 partly, 15 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 293: 258 covered, 0 partly, 14 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1322,7 +1324,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 | **Setups Screener** `/setups` `/setups-screener` | Names whose setup today looks like a chosen one | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`setups-screener`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 | **Similar Setups** `/similar-setups` | Past moments most like a name's chart now, and what followed | ✅ `run_page`, `page_runs` |
-| **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ☐ B4 |
+| **MTF Setups** `/mtf-setups` | Names meeting a set of tests on several timeframes | ✅ `run_page`, `page_runs` |
 |  | Its nightly screen (`mtf-setups`) | ✅ run a saved one: `run_screen`; save one: `save_page_screen`, `page_screen` |
 |  | Save an MTF setup on its Templates bar | ☐ A2 |
 |  | Bookmark a name | ✕ off: kept in the browser alone (localStorage), so nothing on the server can read or write it |

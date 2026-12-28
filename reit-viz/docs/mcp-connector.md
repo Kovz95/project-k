@@ -1190,6 +1190,9 @@ With `viz:write`:
   shows can't be read at night) and the panel's fields (`settingDoc.ts` `WALL_SCAN_FIELDS`; one left out is the
   panel's opening value, `DEFAULT_WALL_SCAN`, merged in the worker). The panel keeps no reopen state: its cards open
   the wall (`route`, `/wall/<id>/1`). run_page's `wall_scan` is the panel's Scan on the same fields.
+  run_page's `mtf_setups` is MTF Setups' Run scan (`lib/mtfRun.ts`, which the page's Run calls) on the screen's
+  fields and scope (`settingDoc.ts` `MTF_FIELDS`, `mtfSettingsAsk`; the worker's `mtfScopeOf`), with the page's
+  As of, Only active, and the table as it opens (hit rate, highest first).
 - **`pair_rank`** (2026-12-25) was the first. Pair Rank's nightly run
   was already one function, `runPairRankOrder` (`client/src/lib/pairRankAlert.ts`): closes, panel, every pair's
   verdict, the person's saved overrides, the order. `research-pair-rank` (`server/alerts/pageRuns.ts`, `PAGE_RUNS`,

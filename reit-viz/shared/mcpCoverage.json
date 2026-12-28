@@ -371,7 +371,7 @@
     {"what": "Past moments most like a name's chart now, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]}
   ] },
   { "group": "Setups", "page": "MTF Setups", "at": ["/mtf-setups"], "does": [
-    {"what": "Names meeting a set of tests on several timeframes", "is": "todo", "step": "B4"},
+    {"what": "Names meeting a set of tests on several timeframes", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "mtf-setups"},
     {"what": "Save an MTF setup on its Templates bar", "is": "todo", "step": "A2"},
     {"what": "Bookmark a name", "is": "off", "why": "kept in the browser alone (localStorage), so nothing on the server can read or write it"}

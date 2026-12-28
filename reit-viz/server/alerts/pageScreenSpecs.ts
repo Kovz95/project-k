@@ -391,13 +391,19 @@ const seasonalUpcomingScreen: ResearchRun = async (spec): Promise<ScreenBuilt> =
 // list, one pair = Pair, several = Pair combos as explicit pairs, none = Universe on the whole workbook without its
 // hidden names), and its "Alert me" (lib/mtfDefaults mtfScreenSpec) on the settings sent, which the tool has read as the
 // page's fields set them. Reopens the page's serialize: the scope, its names or pairs, and the settings.
-const mtfSetupsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
-  const [M, S, W] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/scanScopeDefaults"), import("@/lib/fetchWorkbookTickers")]);
+/** MTF Setups' scope from what was asked (its screen and run_page's mtf_setups): the scope, its names or pairs, the targets. */
+export async function mtfScopeOf(spec: Record<string, any>) {
+  const W = await import("@/lib/fetchWorkbookTickers");
   const pairs: [string, string][] = Array.isArray(spec.pairs) ? spec.pairs.map((p: string[]) => [upper(p[0]), upper(p[1])]) : [];
   const asked = askedNames(spec);
   const names = pairs.length || asked.length ? asked : (await W.fetchWorkbookTickers()).map((t) => upper(t.ticker));
   const scope: import("@/lib/mtfDefaults").ScanScope = pairs.length ? (pairs.length === 1 ? "pair" : "combos") : asked.length === 1 ? "single" : asked.length ? "list" : "universe";
   const targets: import("@/lib/mtfDefaults").ScanTarget[] = pairs.length ? pairs.map(([a, b]) => ({ kind: "pair" as const, a, b })) : names.map((ticker) => ({ kind: "ticker" as const, ticker }));
+  return { pairs, names, scope, targets };
+}
+const mtfSetupsScreen: ResearchRun = async (spec): Promise<ScreenBuilt> => {
+  const [M, S] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/scanScopeDefaults")]);
+  const { pairs, names, scope, targets } = await mtfScopeOf(spec);
   const settings = M.mtfSettingsOf(spec.settings ?? {});
   const alert = M.mtfScreenSpec(targets, settings, "");
   if ("error" in alert) return { refused: alert.error };

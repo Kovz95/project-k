@@ -6571,6 +6571,36 @@ test("wall_scan: a wall's scan panel through a try, the wall by id or name, the 
   await c.close();
 });
 
+test("mtf_setups: MTF Setups' Run scan through a try, the page's settings as its switches set them; its refusals", async () => {
+  const { tokens } = await connect(await login());
+  const c = new Client({ name: "test", version: "1" });
+  await c.connect(new StreamableHTTPClientTransport(new URL(`${base}/mcp`), { requestInit: { headers: { authorization: `Bearer ${tokens.access_token}` } } }));
+  const call = async (args: Record<string, unknown>) => {
+    const r = await c.callTool({ name: "run_page", arguments: pageArgs("mtf_setups", args) }) as { content: { text: string }[]; isError?: boolean };
+    return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
+  };
+  const { DEFAULT_MTF_SETTINGS: MTF, defaultsForBase } = await import("@/lib/mtfDefaults");
+  site.tryJobs.length = 0; site.tryPosts.length = 0;
+  site.tryOutcome = { ok: true, ms: 200, data: { scope: "Universe", qualified: 3, rows: [] } };
+  assert.equal((await call({})).error, null);
+  assert.deepEqual(site.tryPosts[0], { screenId: "research-mtf-setups", fresh: false, spec: { tickers: [], settings: { ...MTF, ...defaultsForBase(MTF.baseTf), baseTf: MTF.baseTf }, onlyActive: false, limit: 50 } }, "the page as it opens, on the Universe");
+  await call({ tickers: ["aaa", "bbb"], base: "weekly", target_pct: 4, horizon: "3M", as_of: "2025-01-31", only_active: true, limit: 10 });
+  assert.deepEqual((site.tryPosts[1] as { spec: unknown }).spec, {
+    tickers: ["AAA", "BBB"], settings: { ...MTF, ...defaultsForBase("W"), baseTf: "W", targetPct: 4, horizonLabel: "3M" }, asOf: "2025-01-31", onlyActive: true, limit: 10,
+  }, "the base's own defaults, then the fields given");
+  await call({ pairs: ["AAA/BBB"] });
+  assert.deepEqual((site.tryPosts[2] as { spec: Record<string, any> }).spec.pairs, [["AAA", "BBB"]]);
+  assert.equal((site.tryPosts[2] as { spec: Record<string, any> }).spec.settings.targetPct, 1.5, "pairs open at the page's 1.5%");
+  const posts = site.tryPosts.length;
+  assert.match((await call({ tickers: ["AAA"], pairs: ["AAA/BBB"] })).error!, /names or pairs/);
+  assert.match((await call({ base: "weekly", horizon: "5d" })).error!, /horizon on a weekly base is one of/);
+  assert.match((await call({ pairs: ["AAA/BBB"], metric: "P/FFO FY2" })).error!, /metric is for single names/);
+  assert.match((await call({ base: "hourly", metric: "P/FFO FY2" })).error!, /daily base or longer/);
+  assert.match((await call({ as_of: "31/01/2025" })).error!, /as_of/);
+  assert.equal(site.tryPosts.length, posts, "nothing refused reaches the worker");
+  await c.close();
+});
+
 test("chart_patterns: Charts' Patterns panel through a try, the panel as it opens; its refusals", async () => {
   const { tokens } = await connect(await login());
   const c = new Client({ name: "test", version: "1" });
@@ -6753,7 +6783,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
     return { error: r.isError ? r.content[0].text : null, data: r.isError ? null : JSON.parse(r.content[0].text) };
   };
   const list = (await json("page_runs", {})).data;
-  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict", "si_verdict", "spread_technicals", "global_universe", "wall_scan"]);
+  assert.deepEqual(list.runs.map((r: { run: string }) => r.run), ["pair_rank", "pair_rank_validate", "pair_correlation", "correlation_matrix", "dislocation_scan", "analogs", "similar_setups", "setups_screen", "sigma_snapshot", "price_action", "rank_matrix", "rank_matrix_pairs", "ranking", "val_rerate", "bull_bear", "attribution", "rv_track_record", "metric_regression", "driver_scan", "pair_detail", "pair_signals", "book_matrix", "basket_performance", "rates_forward", "macro_regime", "signal_rank", "pair_ratios", "guidance_walk", "fundamental_drivers", "chart_similar_setups", "chart_patterns", "ratings_verdict", "si_verdict", "spread_technicals", "global_universe", "wall_scan", "mtf_setups"]);
   assert.deepEqual(list.runs[0], { run: "pair_rank", page: "Pair Rank", at: "/pair-rank", does: PAGE_TOOLS[0].does });
   // A run's settings: their limits, choices and defaults are the schema's, which holds the page's.
   const pr = (await json("page_runs", { run: "PAIR_RANK" })).data;
@@ -6813,7 +6843,7 @@ test("page_runs and run_page: one set for the pages outside Research, each run's
   const desc = tools.find((t) => t.name === "run_page")!.description!;
   assert.ok(desc.includes(`The runs, by page: ${runsByPage()}.`), "run_page names every run by its page");
   assert.ok(runsByPage().startsWith("Pair Rank (pair_rank, pair_rank_validate, pair_ratios); Correlation (pair_correlation, correlation_matrix, dislocation_scan, metric_regression, driver_scan); "));
-  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict); Short Interest (si_verdict); Yield Correlation (spread_technicals); Universe (global_universe); Walls (wall_scan)"));
+  assert.ok(runsByPage().endsWith("; Valuation Workbench (bull_bear, attribution, rv_track_record); Pairs (pair_detail, pair_signals); Long/Short Book (book_matrix); Basket Performance (basket_performance); Rates Forward (rates_forward); Macro Regime (macro_regime); Universal Hit-Rate (signal_rank); Event Lab (guidance_walk, fundamental_drivers); Charts (chart_similar_setups, chart_patterns); Ratings (ratings_verdict); Short Interest (si_verdict); Yield Correlation (spread_technicals); Universe (global_universe); Walls (wall_scan); MTF Setups (mtf_setups)"));
   for (const r of PAGE_TOOLS) assert.ok(new RegExp(`[(, ]${r.run}[,)]`).test(desc), `run_page names ${r.run}`);
   for (const [i, r] of PAGE_TOOLS.entries()) assert.equal(list.runs[i].does, r.does, `page_runs says what ${r.run} answers`);
   await c.close();

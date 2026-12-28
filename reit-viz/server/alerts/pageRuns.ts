@@ -3078,6 +3078,34 @@ const wallScanRun: ResearchRun = async (spec) => {
   };
 };
 
+// MTF Setups' Run scan (lib/mtfRun runMtfTargets, the page's handleRun): the scope as its screen reads what was asked
+// (pageScreenSpecs mtfScopeOf), the page's settings, its "As of", and the table as it opens (hit rate, highest first;
+// "Only active" as asked), with the page's Net bias. spec: { names?, pairs?, settings, asOf, onlyActive, limit }.
+const mtfSetupsRun: ResearchRun = async (spec) => {
+  const [R, M, PS, TS] = await Promise.all([import("@/lib/mtfRun"), import("@/lib/mtfDefaults"), import("./pageScreenSpecs"), import("@/lib/tableSortRows")]);
+  const { scope, targets } = await PS.mtfScopeOf(spec);
+  if (!targets.length) throw new Error("no names to scan");
+  const settings = M.mtfSettingsOf(spec.settings ?? {});
+  // The page's rule: conditions on a metric for single names only; pairs keep their ratio.
+  const metricSel = scope === "pair" || scope === "combos" ? null : settings.condMetric ?? null;
+  const r = await R.runMtfTargets(targets, { settings, scope, bundle: null, asOf: typeof spec.asOf === "string" ? spec.asOf : "", metricSel, cancelRef: { current: false } });
+  // The table as it opens: useTableSort("hitRate", "desc") over the rows "Only active" leaves.
+  const shown = TS.sortRowsBy(spec.onlyActive ? r.scan.qualified.filter((x) => x.activeNow) : r.scan.qualified, (row) => row.hitRate, "hitRate", "desc");
+  const limit = Number.isFinite(spec.limit) ? Number(spec.limit) : 50;
+  const pct = (v: number) => (Number.isFinite(v) ? Math.round(v * 1000) / 10 : null);
+  const r2 = (v: number) => (Number.isFinite(v) ? Math.round(v * 100) / 100 : null);
+  return {
+    scope: M.SCOPE_LABEL[scope], names: targets.length, horizon: settings.horizonLabel, settings,
+    qualified: r.scan.qualified.length, combos_evaluated: r.scan.combosEvaluated, base_bars: r.scan.baseBars, span_years: r2(r.scan.spanYears),
+    note: r.note, skipped: r.skipped, net_bias: R.mtfNetBias(r.scan.qualified), listed: shown.length,
+    rows: shown.slice(0, limit).map((x) => ({
+      symbol: x.symbol, setup: x.legs.map((l) => l.label).join(" + "), direction: x.direction, hit_rate_pct: pct(x.hitRate), win_rate_pct: pct(x.winRate),
+      avg_return_pct: r2(x.avgReturn), t: r2(x.tStat), occurrences: x.occurrences, per_year: r2(x.freqPerYear), last_fired: x.lastFiredLabel, active_now: x.activeNow,
+      ...(x.source ? { on: x.source } : {}),
+    })),
+  };
+};
+
 const globalUniverse: ResearchRun = async (spec) => {
   const [GU, GR, GC, CF, CT, UG, CO, ES, LR, FP, EX, DS, TT, UC] = await Promise.all([
     import("@/lib/globalUniverse"), import("@/lib/globalUniverseRows"), import("@/lib/globalUniverseChoices"), import("@/lib/classFilterCore"),
@@ -3199,4 +3227,5 @@ export const PAGE_RUNS: Record<string, ResearchRun> = {
   "research-si-verdict": siVerdict,
   "research-global-universe": globalUniverse,
   "research-wall-scan": wallScanRun,
+  "research-mtf-setups": mtfSetupsRun,
 };

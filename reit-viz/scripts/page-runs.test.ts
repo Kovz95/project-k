@@ -1618,6 +1618,40 @@ test("research-screen-mtf-setups: the scan's \"Alert me\" on each of the page's 
   assert.match(fs.readFileSync("client/src/lib/mtfEngine.ts", "utf8"), /export \* from "@\/lib\/mtfDefaults";/);
 });
 
+test("research-mtf-setups: MTF Setups' Run scan by its own code (lib/mtfRun), the scope from what was asked, the table as it opens and the Net bias", async () => {
+  const PR = (await import("../server/alerts/pageRuns")).PAGE_RUNS["research-mtf-setups"] as typeof run;
+  const [M, R, TS] = await Promise.all([import("@/lib/mtfDefaults"), import("@/lib/mtfRun"), import("@/lib/tableSortRows")]);
+  writes.length = 0;
+  const st = { ...M.DEFAULT_MTF_SETTINGS, baseTf: "W" as const, ...M.defaultsForBase("W"), deepScan: false, hitRateThreshold: 0.4, minOccurrences: 3, freqFloorPerYear: 0 };
+  const out = await PR({ tickers: ["up1", "dn1"], settings: st, asOf: "", onlyActive: false, limit: 5 });
+  // The page's run on the same scope, as its Run button calls it.
+  const targets = [{ kind: "ticker" as const, ticker: "UP1" }, { kind: "ticker" as const, ticker: "DN1" }];
+  const page = await R.runMtfTargets(targets, { settings: st, scope: "list", bundle: null, asOf: "", metricSel: null, cancelRef: { current: false } });
+  assert.ok(page.scan.qualified.length > 5, "the fixture's walks qualify setups");
+  const order = TS.sortRowsBy(page.scan.qualified, (r) => r.hitRate, "hitRate", "desc");
+  assert.deepEqual([out.scope, out.names, out.qualified, out.combos_evaluated, out.base_bars, out.note, out.listed], ["Ticker list", 2, page.scan.qualified.length, page.scan.combosEvaluated, page.scan.baseBars, page.note, order.length]);
+  assert.deepEqual(out.rows.map((r: any) => [r.symbol, r.setup, r.direction, r.occurrences, r.last_fired, r.active_now]), order.slice(0, 5).map((r) => [r.symbol, r.legs.map((l) => l.label).join(" + "), r.direction, r.occurrences, r.lastFiredLabel, r.activeNow]));
+  assert.deepEqual(out.net_bias, R.mtfNetBias(page.scan.qualified));
+  assert.ok(out.rows.every((r: any, i: number) => i === 0 || r.hit_rate_pct <= out.rows[i - 1].hit_rate_pct), "hit rate, highest first");
+  // Only active, and one name: the page's Single scope keeps every row.
+  const active = await PR({ tickers: ["UP1"], settings: st, onlyActive: true, limit: 1000 });
+  const one = await R.runMtfTargets([targets[0]], { settings: st, scope: "single", bundle: null, asOf: "", metricSel: null, cancelRef: { current: false } });
+  assert.deepEqual([active.scope, active.qualified, active.listed, active.note], ["Single", one.scan.qualified.length, one.scan.qualified.filter((r) => r.activeNow).length, null]);
+  assert.ok(active.rows.every((r: any) => r.active_now));
+  // As of: the bars up to that day.
+  const asOf = await PR({ tickers: ["UP1"], settings: st, asOf: "2022-06-30", limit: 1 });
+  assert.ok(asOf.base_bars < active.base_bars, "fewer bars as of an earlier day");
+  // A pair, its ratio.
+  const pr = await PR({ pairs: [["up1", "dn1"]], settings: st, limit: 3 });
+  assert.equal(pr.scope, "Pair");
+  assert.ok(pr.rows.every((r: any) => r.symbol === "UP1/DN1"));
+  assert.deepEqual(writes, [], "a read");
+  const src = fs.readFileSync("client/src/pages/MTFSetups.tsx", "utf8");
+  for (const x of ["const r = await runMtfTargets(scanTargets, { settings, scope, bundle, asOf, metricSel, cancelRef, setProgressLabel, setProgress });",
+    "setScan(r.scan);", "setSkipped(r.skipped);", "setScanNote(r.note);", "const bias = useMemo(() => mtfNetBias(scan?.qualified), [scan]);"]) assert.ok(src.includes(x), x);
+  assert.ok(!/const perSymbolKeep|await runMtfScan\(|RUN_LANES/.test(src), "one copy: lib/mtfRun");
+});
+
 test("research-screen-earnings-reaction: the Screen view's \"Alert me\" on names or a pair set, the refusals, and the nightly kind reads it", async () => {
   const SS = (await import("../server/alerts/pageScreenSpecs")).SCREEN_SPECS["research-screen-earnings-reaction"] as typeof run;
   const [E, CF, G] = await Promise.all([import("@/lib/earningsReactionDefaults"), import("@/lib/classFilterCore"), import("@/lib/scanScopeDefaults")]);

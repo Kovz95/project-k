@@ -6,6 +6,8 @@ import { DRIVERS, REGIME_PRESETS, normalizeSpec as normalizeRegimeSpec, type Dri
 import { SEASONAL_GRIDS, SEASONAL_LIMITS as SL, type SeasonalGrid } from "@shared/seasonalScan";
 import { WALL_SCAN_BOUNDS as WSB, WALL_SCAN_HISTORY, WALL_SCAN_KIND_LABEL, type WallScanDir, type WallScanSeriesMode } from "@/lib/wallScanChoices";
 import type { WallScanKind, WallScanOptions } from "@/lib/wallScan";
+import { DEFAULT_MTF_SETTINGS as MTF, PAIR_DEFAULT_TARGET, defaultsForBase, horizonsForBase, targetOnScope, type MtfBase, type MtfSettings } from "@/lib/mtfDefaults";
+import { isPriceMetric } from "@shared/metricChange";
 
 type Row = Record<string, any>;
 
@@ -44,6 +46,43 @@ export const SEASONAL_SCAN_FIELDS = {
   lengths: z.number().int().min(1).max(SL.maxSteps), starts: z.enum(SEASONAL_GRIDS.map((g) => g.key) as [SeasonalGrid, ...SeasonalGrid[]]),
   min_years: z.number().int().min(SL.minYears).max(SL.maxYears), distinct: z.boolean(),
 };
+
+/** MTF Setups' settings (lib/mtfDefaults), as its nightly screen and run_page's mtf_setups take them: the base's word,
+ *  each field optional where the base or the scope sets it. */
+export const MTF_BASE_WORD: Record<MtfBase, "hourly" | "daily" | "weekly" | "monthly"> = { H: "hourly", D: "daily", W: "weekly", M: "monthly" };
+export const MTF_FIELDS = {
+  pairs: z.array(z.string().regex(/^[^/\s]+\/[^/\s]+$/)).min(1).max(200).optional().describe("\"A/B\": pairs' ratios, in place of names"),
+  base: z.enum(["hourly", "daily", "weekly", "monthly"]).default(MTF_BASE_WORD[MTF.baseTf]).describe("the bars the scan steps on"),
+  target_pct: z.number().min(0).max(100).optional().describe(`the move a setup must reach, % (${MTF.targetPct}, or ${PAIR_DEFAULT_TARGET} on pairs)`),
+  min_occurrences: z.number().int().min(1).max(1000).optional().describe("Min N: the fewest turns a setup qualifies on (by base)"),
+  hit_rate_pct: z.number().min(0).max(100).default(MTF.hitRateThreshold * 100).describe("Hit% >: the share of turns reaching the target within the horizon"),
+  horizon: z.string().optional().describe(`the horizon the hit rate is read at, one of the base's: ${(["H", "D", "W", "M"] as const).map((b) => `${MTF_BASE_WORD[b]} ${horizonsForBase(b).map((h) => h.label).join("/")}`).join("; ")}`),
+  cooldown_bars: z.number().int().min(0).max(1000).optional().describe("base bars skipped after a turn (by base)"),
+  freq_floor: z.number().min(0).max(52).optional().describe("the fewest turns a year a setup must average (by base)"),
+  deep_scan: z.boolean().default(MTF.deepScan).describe("triples, seeded from the qualified pairs"),
+  metric: z.string().min(1).max(80).optional().describe("conditions on this workbook metric instead of price"),
+};
+type MtfAsk = { pairs?: string[]; base: "hourly" | "daily" | "weekly" | "monthly"; target_pct?: number; min_occurrences?: number; hit_rate_pct: number; horizon?: string; cooldown_bars?: number; freq_floor?: number; deep_scan: boolean; metric?: string };
+/** The page's settings as its switches set them, in their order: the scope (pairs swap the default target), the base
+ *  (its density defaults), then each field given; and the pairs as legs. `names`: how many names were given beside. */
+export function mtfSettingsAsk(s: MtfAsk, names: number): { settings: MtfSettings; pairs?: string[][] } {
+  if (s.pairs && names) throw new Error("give names or pairs, one of the two");
+  const baseTf = (Object.keys(MTF_BASE_WORD) as MtfBase[]).find((b) => MTF_BASE_WORD[b] === s.base)!;
+  if (s.metric && s.pairs) throw new Error("metric is for single names: the page reads a pair's ratio on price");
+  if (s.metric && baseTf === "H") throw new Error("metric needs a daily base or longer: the page reads a metric on daily bars and up");
+  // The page's switches in order: the scope (pairs swap the default target), the base (its density defaults), then each field.
+  let st = targetOnScope({ ...MTF, ...defaultsForBase(baseTf), baseTf }, "single", s.pairs ? (s.pairs.length === 1 ? "pair" : "combos") : "single");
+  const horizons = horizonsForBase(baseTf).map((h) => h.label);
+  if (s.horizon != null && !horizons.includes(s.horizon)) throw new Error(`horizon on a ${s.base} base is one of ${horizons.join(", ")}`);
+  st = {
+    ...st, hitRateThreshold: s.hit_rate_pct / 100, deepScan: s.deep_scan,
+    ...(s.target_pct != null ? { targetPct: s.target_pct } : {}), ...(s.min_occurrences != null ? { minOccurrences: s.min_occurrences } : {}),
+    ...(s.horizon != null ? { horizonLabel: s.horizon } : {}), ...(s.cooldown_bars != null ? { cooldownBars: s.cooldown_bars } : {}),
+    ...(s.freq_floor != null ? { freqFloorPerYear: s.freq_floor } : {}), ...(s.metric && !isPriceMetric(s.metric) ? { condMetric: s.metric } : {}),
+  };
+  const pairs = s.pairs?.map((p: string) => p.split("/").map((t) => t.trim().toUpperCase()));
+  return { settings: st, ...(pairs ? { pairs } : {}) };
+}
 
 /** The Walls page's scan panel (lib/wallScanChoices), as run_page's wall_scan and the wall's nightly screen take it;
  *  a field left out is the panel's opening value (lib/wallScan DEFAULT_WALL_SCAN, read in the worker). */
