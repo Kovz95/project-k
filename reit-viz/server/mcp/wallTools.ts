@@ -5,6 +5,7 @@ import { z } from "zod";
 import type { GridLayout } from "@/components/GridLayoutPicker";
 import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import type { Wall } from "@/lib/walls";
+import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
 import type { Kit } from "./siteTools";
 import type { Api, ApiAnswer } from "./tools";
 
@@ -39,14 +40,15 @@ export function wallTools(k: Kit): void {
 
   tool("save_wall", {
     title: "Make a chart wall",
-    description: "Make a wall on Chart Walls, as the pages' \"wall\" buttons do (Weekly Ranks, Ranking, a basket's): one tile a name, each plotting `metric` (P/FFO FY2 unless given: a stored series by its exact name, list_metrics has them, or close for the price), `layout` tiles a window (4x2 unless given), in the list's order. `tickers` freezes a list of names; `list` follows a saved basket's members as they change, as a basket's own button does. It opens at its overview (open_it), and each page is a window of its own. A name without the series shows an empty tile, and the answer names them. A wall of the same name is kept: give another name, or delete_saved (kind `wall`) deletes one.",
+    description: "Make a wall on Chart Walls, as the pages' \"wall\" buttons do (Weekly Ranks, Ranking, a basket's): one tile a name, each plotting `metric` (P/FFO FY2 unless given: a stored series by its exact name, list_metrics has them, or close for the price), `layout` tiles a window (4x2 unless given), in the list's order. `tickers` freezes a list of names; `list` follows a saved basket's members as they change, as a basket's own button does. With `pairs: true` the tiles are every A/B pair of the names (or of the basket's members, live), each plotting A's series ÷ B's, as the Book's and the Walls page's pairs walls do. It opens at its overview (open_it), and each page is a window of its own. A name without the series shows an empty tile, and the answer names them. A wall of the same name is kept: give another name, or delete_saved (kind `wall`) deletes one.",
     inputSchema: {
       name: z.string().min(1).max(80),
       tickers: z.array(z.string().min(1).max(40)).min(1).max(500).optional(), list: z.string().min(1).max(120).optional(),
       metric: z.string().min(1).max(80).default(DEFAULT_WALL_METRIC), layout: z.enum(WALL_LAYOUTS).default("4x2"),
+      pairs: z.boolean().default(false),
     },
     annotations: { ...CHANGES, title: "Make a chart wall" },
-  }, (async (a: { name: string; tickers?: string[]; list?: string; metric: string; layout: GridLayout }) => {
+  }, (async (a: { name: string; tickers?: string[]; list?: string; metric: string; layout: GridLayout; pairs: boolean }) => {
     const name = a.name.trim(), metric = a.metric.trim();
     if (!name) throw new Error("the wall needs a name");
     if ((a.tickers ? 1 : 0) + (a.list ? 1 : 0) !== 1) throw new Error("give the names as `tickers` or a saved basket as `list` (one of the two)");
@@ -60,26 +62,33 @@ export function wallTools(k: Kit): void {
       const b = baskets.find((x) => x.id === a.list!.trim()) ?? baskets.find((x) => same(x.name, a.list!));
       if (!b) throw new Error(`no saved basket is called "${a.list}": saved_lists has them`);
       tickers = b.tickers.map(upper);
-      // A basket's own button (components/BasketManager): the basket, live.
-      source = { kind: "basket", id: b.id };
+      // A basket's own button (components/BasketManager): the basket, live. Its pairs: the Walls page's "pairs of a
+      // basket" source (pages/Walls setSource), the basket's members as legs, which the page keeps up with the basket.
+      source = a.pairs ? { kind: "pairs", legs: normalizeLegs(b.tickers), basketId: b.id } : { kind: "basket", id: b.id };
       from = { basket: b.name, live: true };
     } else {
       tickers = [...new Set(a.tickers!.map(upper))];
       const bad = tickers.filter((t) => !okTicker(t));
       if (bad.length) throw new Error(`not tickers: ${bad.join(", ")}`);
+      // Every pair of hand-picked names: the Book's pairs wall (components/book/BookFind), the legs in order.
+      if (a.pairs) source = { kind: "pairs", legs: normalizeLegs(tickers) };
       from = { names: tickers.length };
     }
+    const legs = source?.kind === "pairs" ? source.legs : null;
+    if (legs && legs.length < 2) throw new Error("a pairs wall needs two names at least");
+    if (legs && legs.length > 40) throw new Error(`${legs.length} names make ${(legs.length * (legs.length - 1)) / 2} pairs: give 40 names at most`);
     const walls = await storedWalls(api, need);
     const twin = walls.find((w) => same(w.name, name));
     if (twin) return { saved: false, already_there: wallShown(twin), note: "a wall of this name is saved: pick another name, or delete it first (delete_saved, kind wall) if the person asked to replace it" };
     const mode = String(need(await api.get("/api/data-mode"), "the site's data source")?.active ?? "bloomberg");
     const now = Date.now();
-    const { next, stamped } = withUpsertedWall(walls, wallFromTickers(name, tickers, { metric, ...(source ? { source } : {}), layout: a.layout }, now, newWallId()), now, mode);
+    // A pairs wall is made as the Book makes one: no names of its own, the pairs its source's.
+    const { next, stamped } = withUpsertedWall(walls, wallFromTickers(name, legs ? [] : tickers, { metric, ...(source ? { source } : {}), layout: a.layout }, now, newWallId()), now, mode);
     need(await api.post(wallsPrefPath, { value: { walls: next } }), "saving the wall");
     const held = new Map(book.map((n) => [upper(n.ticker), n.metrics ?? []]));
     const without = metric === "close" ? [] : tickers.filter((t) => !(held.get(t) ?? []).includes(metric));
     return {
-      saved: true, id: stamped.id, name: stamped.name, ...from, series: metric, layout: a.layout, tiles: tickers.length,
+      saved: true, id: stamped.id, name: stamped.name, ...from, series: metric, layout: a.layout, ...(legs ? { pairs: true, tiles: pairKeysFromLegs(legs).length } : { tiles: tickers.length }),
       ...(without.length ? { without_the_series: without } : {}),
       ...(d.origin ? { open_it: `${d.origin}/#/wall/${encodeURIComponent(stamped.id)}/overview` } : { open_it: "Chart Walls: it is listed there" }), walls_now: next.length,
     };

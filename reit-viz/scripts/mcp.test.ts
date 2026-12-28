@@ -3732,6 +3732,25 @@ test("the tools that change something: only with the box ticked, each as the sit
   const wallsThen = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
   assert.deepEqual([wallsThen.length, wallsThen[2].source, wallsThen[2].template, wallsThen[2].layout], [3, { kind: "basket", id: "b1" }, { metrics: ["P/FFO FY2"], sync: true }, "3x3"], "a basket's own button: the basket, live");
   assert.deepEqual([basketWall.basket, basketWall.live, basketWall.tiles, basketWall.walls_now], ["My Office", true, 2, 3]);
+  // A pairs wall: every A/B pair of the names, as the Book's makes one (no names of its own, the legs in order), or
+  // of a basket's members, live, as the Walls page's "pairs of a basket" source.
+  assert.match((await run("save_wall", { name: "P", tickers: ["AAA", "aaa"], pairs: true })).error!, /a pairs wall needs two names at least/);
+  assert.match((await run("save_wall", { name: "P", tickers: Array.from({ length: 41 }, (_, i) => `N${i}`), pairs: true })).error!, /41 names make 820 pairs: give 40 names at most/);
+  const pairsWall = (await run("save_wall", { name: "Office pairs", tickers: ["ccc", "AAA", "BBB"], pairs: true, metric: "Dividend Yield" })).data;
+  const wallsPairs = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+  assert.deepEqual(wallsPairs[3], withUpsertedWall(wallsThen as never, wallFromTickers("Office pairs", [], { metric: "Dividend Yield", source: { kind: "pairs", legs: ["CCC", "AAA", "BBB"] }, layout: "4x2" }, wallsPairs[3].createdAt, wallsPairs[3].id), wallsPairs[3].createdAt, "bloomberg").stamped);
+  assert.deepEqual([pairsWall.pairs, pairsWall.tiles, pairsWall.names, pairsWall.without_the_series], [true, 3, 3, ["CCC"]], "CCC/AAA, CCC/BBB, AAA/BBB: CCC has no yield");
+  const basketPairs = (await run("save_wall", { name: "Office basket pairs", list: "My Office", pairs: true })).data;
+  const wallsBp = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+  const office = (site.baskets as { id: string; tickers: string[] }[]).find((x) => x.id === "b1")!;
+  assert.deepEqual(wallsBp[4].source, { kind: "pairs", legs: office.tickers.map((t) => t.toUpperCase()), basketId: "b1" });
+  assert.deepEqual([basketPairs.pairs, basketPairs.basket, basketPairs.live, basketPairs.tiles], [true, "My Office", true, 1]);
+  {
+    const book = fs.readFileSync("client/src/components/book/BookFind.tsx", "utf8"), page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8");
+    assert.ok(book.includes('createWallFromTickers(`Book · ${side === "short" ? `longs ÷ ${r.t}` : `${r.t} ÷ shorts`}`, [], {') && book.includes('source: { kind: "pairs", legs: legsOrder, excluded },'), "the Book's pairs wall");
+    assert.ok(page.includes('else if (v.startsWith("pairs-basket:")) source = { kind: "pairs", legs: src.kind === "pairs" ? src.legs : [], basketId: v.slice("pairs-basket:".length) };'), "the Walls page's pairs of a basket");
+  }
+  site.prefs.set(wallsKey, { walls: wallsThen });
   site.prefs.set(wallsKey, { walls: "broken" });
   assert.match((await run("save_wall", { name: "X", tickers: ["AAA"] })).error!, /the walls aren't a list: left as they are/);
   site.prefs.set(wallsKey, { walls: wallsThen });
