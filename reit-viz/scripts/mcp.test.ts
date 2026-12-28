@@ -9746,7 +9746,7 @@ test("research tools, Oscillators widened: a metric, projected bars, pairs and (
 
   // The runs hand the page's own code its Input Series, its basket, and a pair in the page's own spelling or mode.
   const research = fs.readFileSync("server/alerts/research.ts", "utf8");
-  for (const line of ["await eng.fetchOscTickerData(meta.pairA && meta.pairB ? `__PAIR__:${meta.pairA}:${meta.pairB}` : meta.ticker, allDates, { pairTickerA: \"\", pairTickerB: \"\", dateRange, ...(metric ? { metric } : {}) });",
+  for (const line of ["await evl.oscFetchTickerData(meta.pairA && meta.pairB ? `__PAIR__:${meta.pairA}:${meta.pairB}` : meta.ticker, allDates, { hourlyRun: s.hourly === true, pairTickerA: \"\", pairTickerB: \"\", dateRange, runMetric: metric });",
     "? await basketOhlc.getBasketOhlc(basket, dateRange).then((d: any) => (d ? { closes: d.closes, highs: d.highs, lows: d.lows, volumes: d.volumes, priceDates: d.priceDates, globalIndices: [] } : null))",
     '...(meta.pairA && meta.pairB ? { mode: "pair", pairTickerA: meta.pairA, pairTickerB: meta.pairB, selectedTicker: "" } : { mode: "single", pairTickerA: "", pairTickerB: "", selectedTicker: ticker }),',
     "dateRange, frequency: s.frequency, ht: s.ht, hourlyRun: s.hourlyRun === true, runMetric: s.runMetric ?? null, closeOnlyRun: s.closeOnlyRun,"]) assert.ok(research.includes(line), line);
@@ -10671,7 +10671,7 @@ test("research tools, ROC widened: a metric, projected bars, pairs and the names
   const research = fs.readFileSync("server/alerts/research.ts", "utf8");
   assert.ok(research.includes("const slot = await eng.runRocItem(m, settings, { dates, combinedBasket: spec.combinedBasket ?? null, sweep: async (p) => sw.runRocSweep(p) });"));
   assert.ok(research.includes('...(evaluateScope(spec, ticker, meta, "mode") as { mode: string; pairTickerA: string; pairTickerB: string; selectedTicker: string; basketTickers: string[]; basketMode: string }),\n    filteredByUniverse: [], userBaskets: [],'));
-  assert.ok(research.includes('inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, timeframeMode: s.timeframeMode, hourlyRun: false,'));
+  assert.ok(research.includes('inputSelection: s.inputMetric ? { kind: "workbook", metric: s.inputMetric } : input.defaultInputSelection, dateRange, frequency: s.frequency, timeframeMode: s.timeframeMode, hourlyRun: s.hourlyRun === true,'));
 
   // research_pages: the setting, the bars and what else each run takes.
   const pg = JSON.parse(((await c.callTool({ name: "research_pages", arguments: { page: "roc" } })) as { content: { text: string }[] }).content[0].text);
