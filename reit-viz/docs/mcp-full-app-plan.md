@@ -507,7 +507,9 @@ for either (`optimizerSubjects({ basketDaily: true })`). Z-Score and Momentum re
 have, in their Optimize run and their Evaluate, and were changed the same day (`pairInRange`, the one rule); Combo
 already clips a pair by its range. TVA read a pair's ratio on every day both legs have with leg A's volume
 loaded inside the range only (no volume on the bars before it): changed the same day, ratio and volume on the
-range's days (`pairInRange`). Dual MA has no date range (a pair and a name both run on every bar). Range loads
+range's days (`pairInRange`). TVA also read a pair's first-leg volume from the workbook alone (most names have
+none there, so nearly every pair was skipped): it now falls back to the price store's, as a name's does. Dual MA
+has no date range (a pair and a name both run on every bar). Range loads
 its pairs and baskets inside the page component: that code moves to a module before its tools are widened.
 Z-Score and Momentum then took the projected bars on their four tools, and pairs and a basket on Optimize and
 Evaluate (2026-12-28). Their Screens (the Evaluate tabs' "Screen this config") need a single-name scope on the

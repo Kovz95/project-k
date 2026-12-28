@@ -54,7 +54,15 @@ export async function tvaEvaluateRun(a: TvaEvaluateInput): Promise<TvaEvaluateOu
     const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);
     if (inRange.closes.length < MIN_HISTORY_DAILY) { return null; }
     dates = inRange.priceDates;
-    const volArr = dates.map((d: string) => volMap.get(d) ?? 0);
+    let volArr = dates.map((d: string) => volMap.get(d) ?? 0);
+    const sumOf = (arr: number[]) => arr.reduce((a: number, v: number) => a + v, 0);
+    if (sumOf(volArr) <= 0) {
+      // As a name's bars do below: the first leg's volume falls back to the alert price store's, by date.
+      const ym = await fetchYahooVolumesByDate(pairTickerA);
+      volArr = dates.map((d: string) => ym.get(String(d).slice(0, 10)) ?? 0);
+    }
+    // Neither source has any: say so, as a name's Evaluate does, in place of a record with no signal in it.
+    if (sumOf(volArr) <= 0) { return { note: `No daily volume for ${pairTickerA} — TVA needs the first leg's volume (neither the workbook nor the alert price store has any).` }; }
     prices = inRange.closes; volumes = volArr;
     highs = prices.slice(); lows = prices.slice(); globalIndices = inRange.globalIndexMap;
   } else if (runMode === "basket") {

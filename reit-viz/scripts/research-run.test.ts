@@ -66,8 +66,11 @@ g.fetch = async (u: any, init?: { body?: unknown }) => {
     return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99),
       // A multiple, a yield and an estimate, for the pages that read a metric.
       "P/FFO LTM": c.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5), "Dividend Yield": c.map((v, k) => 0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900), "FFO FY2": c.map((v, k) => 5 + Math.sin(k / 45) * 0.8 + (v % 3) / 40),
-      Volume: c.map((v, k) => (t === "NOVOL" ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
+      Volume: c.map((v, k) => (t === "NOVOL" || noWorkbookVolume.has(t) ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
   }
+  // The alert price store's daily bars (server/yahooPrices.ts): the volume a name's workbook lacks.
+  const sv = /^\/api\/yahoo-prices\/([A-Z0-9]+)$/.exec(p)?.[1];
+  if (sv && storeVolumes[sv]) return json({ dates: axis.slice(-storeVolumes[sv].length), volumes: storeVolumes[sv] });
   // A name against its peers (server/routes.ts peerRelativeSeries): the name's series, and the median of the other
   // names of its class on each day.
   if (p === "/api/peer-relative") {
@@ -87,6 +90,10 @@ g.fetch = async (u: any, init?: { body?: unknown }) => {
   return json({ error: "not stubbed" }, 404);
 };
 const macroSeries: Record<string, { data: { time: string; value: number }[]; meta: Record<string, unknown> }> = {};
+/** The price store's daily volume by name, and the names whose workbook carries none: a test fills them, and takes
+ *  them away again. */
+const storeVolumes: Record<string, number[]> = {};
+const noWorkbookVolume = new Set<string>();
 
 /** The settings the connector's research_optimize sends for MA Cross (server/mcp/researchTools.ts): the page's defaults with what was asked. */
 const settingsFor = (over: Record<string, unknown> = {}) => ({
@@ -7037,6 +7044,81 @@ test("Combo on projected bars, on pairs and on the names as one basket: the trig
   assert.ok(page.includes('runMode === "pair" || runMode === "pairCombo" ? ["daily"] : undefined);') && page.includes("Screen needs a single-ticker scope"));
 });
 
+// ── TVA on a pair: the first leg's volume from the price store where the workbook has none (2026-12-28: the page read
+// the workbook alone for a pair, so nearly every pair was skipped, while a name fell back to the store) ──
+test("TVA on a pair: the first leg's volume is the price store's where the workbook has none, as a name's is", async () => {
+  const from10 = axis.findIndex((d) => d >= (createDateRangeFromPreset("10y").start as string));
+  const from3 = axis.findIndex((d) => d >= (createDateRangeFromPreset("3y").start as string)), to3 = axis.length - 300;
+  const ranges: [string, unknown, number, number][] = [["ten years", createDateRangeFromPreset("10y"), from10, axis.length], ["a range that ends early", { start: axis[from3], end: axis[to3 - 1] }, from3, to3]];
+  const volA = series.AAA.map((v, k) => Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))));
+  // TSV: no workbook volume, the store has one a day. AAA: the store has another volume than the workbook's.
+  series.TSV = series.SOLO.map((v, k) => v * (1 + 0.1 * Math.sin(k / 40)));
+  storeVolumes.TSV = axis.map((_, k) => Math.round(2e6 + 1e6 * Math.sin(k / 11)));
+  noWorkbookVolume.add("TSV").add("TSG");
+  storeVolumes.AAA = axis.map(() => 7e6);
+  // TSG: the store's volume starts late (no bar before), so the earlier days have none.
+  series.TSG = series.T1.map((v, k) => v * (1 + 0.1 * Math.cos(k / 33)));
+  const gapFrom = axis.length - 900;
+  storeVolumes.TSG = axis.map((_, k) => (k < gapFrom ? 0 : Math.round(3e6 + 1e6 * Math.sin(k / 7))));
+  const st = (runMode: string, dateRange: unknown, over: Record<string, unknown> = {}) => ({ runMode, resampleMode: "daily", frequency: "daily", dateRange, pairTickerA: "", pairTickerB: "", variant: null, ...over }) as any;
+  const row = (label: string) => ({ ticker: label, name: label, pairA: label.split("/")[0], pairB: label.split("/")[1] });
+  const load = (label: string, dateRange: unknown) => TVA_WORK(row(label), st("pairCombo", dateRange), { globalDates: axis.slice(), combinedBasketDef: null }) as Promise<any>;
+  try {
+    const ratio = series.TSV.map((v, i) => v / series.BBB[i]);
+    // ── The Optimize load (the Screen's and the nightly screen's too).
+    for (const [what, dateRange, lo, hi] of ranges) {
+      const w = await load("TSV/BBB", dateRange);
+      assert.ok(!("skip" in w), `${what}: ${w.skip}`);
+      assert.deepEqual([w.workDates[0], w.workDates.at(-1), w.workPrices, w.workVolumes], [axis[lo], axis[hi - 1], ratio.slice(lo, hi), storeVolumes.TSV.slice(lo, hi)], `tva ${what}: the store's volume on the ratio's days`);
+      const paged = await TVA_WORK({ ticker: "TSV/BBB", name: "TSV/BBB" }, st("pair", dateRange, { pairTickerA: "TSV", pairTickerB: "BBB" }), { globalDates: axis.slice(), combinedBasketDef: null }) as any;
+      assert.deepEqual(paged.workVolumes, storeVolumes.TSV.slice(lo, hi), `tva ${what}, the page's Pair mode`);
+      // The store's volume by its day: a day it lacks has none, and the others keep theirs.
+      const g = await load("TSG/BBB", dateRange);
+      assert.deepEqual(g.workVolumes, storeVolumes.TSG.slice(lo, hi), `tva ${what}: a store volume that starts late`);
+    }
+    // A first leg whose workbook has a volume keeps the workbook's, whatever the store says.
+    const own = await load("AAA/BBB", ranges[0][1]);
+    assert.deepEqual(own.workVolumes, volA.slice(from10), "the workbook's volume comes first");
+    // Neither source: skipped with the page's reason. The second leg's volume is never read.
+    assert.deepEqual([await load("NOVOL/BBB", ranges[0][1]), "skip" in (await load("AAA/NOVOL", ranges[0][1]))], [{ skip: "no leg A volume (NOVOL)" }, false]);
+    // A name as before: its own fallback, and its own reason.
+    const name = await TVA_WORK({ ticker: "TSV", name: "TSV" }, st("basket", ranges[1][1]), { globalDates: [], combinedBasketDef: null }) as any;
+    assert.deepEqual([name.workVolumes, await TVA_WORK({ ticker: "NOVOL", name: "NOVOL" }, st("basket", ranges[1][1]), { globalDates: [], combinedBasketDef: null })], [storeVolumes.TSV.slice(from3, to3), { skip: "no volume (workbook or alert price store)" }]);
+
+    // ── Evaluate, the page's Pair mode: the oscillator on the ratio and the store's volume, its crossings counted here.
+    const tEval = (a: string, b: string, dateRange: unknown, evalSide = "long") => TVA_EVALUATE({ runMode: "pair", pairTickerA: a, pairTickerB: b, selectedTicker: "", filteredAllTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+      inputSelection: defaultInputSelection, dateRange, resampleMode: "daily", length: 15, smo: 3, mult: 5, threshold: 0, signalType: "regime", evalSide, targetReturn: 0.05, minHold: 0 } as any);
+    let signals = 0;
+    for (const [what, dateRange, lo, hi] of ranges) for (const side of ["long", "short"]) {
+      const out = (await tEval("TSV", "BBB", dateRange, side)) as any, c = ratio.slice(lo, hi), v = storeVolumes.TSV.slice(lo, hi), ds = axis.slice(lo, hi);
+      assert.ok(out && !("note" in out), `tva evaluate ${what}: ${out?.note}`);
+      assert.deepEqual([out.priceContext.prices, out.priceContext.volumes], [c, v], `tva evaluate ${what}: the ratio and the store's volume`);
+      const os = doorTva(c, v, 15, 3, 5).os as number[], want: number[] = [];
+      for (let x = 16; x < os.length; x++) {
+        if (!Number.isFinite(os[x - 1]) || !Number.isFinite(os[x])) continue;
+        if (side === "long" ? os[x - 1] <= 0 && os[x] > 0 : !(os[x - 1] <= 0 && os[x] > 0) && os[x - 1] >= 0 && os[x] < 0) want.push(x);
+      }
+      assert.deepEqual(out.result.signals.map((x: any) => x.date), want.map((i) => ds[i]), `tva evaluate ${what} ${side}: each signal's bar`);
+      signals += want.length;
+    }
+    assert.ok(signals >= 40, `${signals} signals counted again`);
+    // Neither source: the page says so, as it does for a name, in place of a record with no signal in it.
+    assert.deepEqual(await tEval("NOVOL", "BBB", ranges[0][1]), { note: "No daily volume for NOVOL — TVA needs the first leg's volume (neither the workbook nor the alert price store has any)." });
+    assert.ok(!("note" in ((await tEval("AAA", "NOVOL", ranges[0][1])) as any)), "the second leg's volume is never read");
+
+    // ── Through the connector's runs: a pair that was skipped runs, and one with no volume anywhere says why.
+    const list = ["TSV/BBB", "NOVOL/BBB"].map(row);
+    const opt = await (RESEARCH["research-tva"] as (x: any) => Promise<any>)({ list, datePreset: "10y", top: 2, settings: { runMode: "pairCombo", resampleMode: "daily", frequency: "daily", pairTickerA: "", pairTickerB: "" }, enabledSignalTypes: ["regime"], targetReturn: 0.05 });
+    assert.deepEqual(opt.rows.map((r: any) => [r.ticker, r.why ?? null, r.bars ?? null]), [["TSV/BBB", null, axis.length - from10], ["NOVOL/BBB", "no leg A volume (NOVOL)", null]]);
+    const ev = await RESEARCH["research-tva-evaluate"]({ list, datePreset: "10y", settings: { resampleMode: "daily", signalType: "regime", length: 15, smo: 3, mult: 5, threshold: 0, evalSide: "long", targetReturn: 0.05, minHold: 0 } }) as { rows: any[] };
+    assert.ok(ev.rows[0].signals > 10 && !ev.rows[0].none, `${ev.rows[0].signals} signals on the store's volume`);
+    assert.deepEqual([ev.rows[1].none, ev.rows[1].why], [true, "No daily volume for NOVOL — TVA needs the first leg's volume (neither the workbook nor the alert price store has any)."]);
+  } finally { delete series.TSV; delete series.TSG; delete storeVolumes.TSV; delete storeVolumes.TSG; delete storeVolumes.AAA; noWorkbookVolume.clear(); }
+
+  // One loader for both: the pair's fallback is the name's.
+  for (const file of ["client/src/lib/tvaEngine.ts", "client/src/lib/tvaEvaluate.ts"]) assert.equal(fs.readFileSync(file, "utf8").split("await fetchYahooVolumesByDate(").length - 1, 2, `${file}: the name's fallback and the pair's`);
+});
+
 // ── TVA on pairs and on the names as one basket ──
 test("TVA on pairs and on the names as one basket: the oscillator on that series and its volume, each signal counted again", async () => {
   const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from), n = dates.length;
@@ -7084,7 +7166,8 @@ test("TVA on pairs and on the names as one basket: the oscillator on that series
         holdRecord(p.row(label), recountRecord(x, ds, p.c.side === "long" ? f.long : f.short, p.c.side, p.c.targetPct, p.c.minHold), `tva on a pair ${period} ${what} ${label}`);
         counted += p.row(label).signals; seen.pairs = (seen.pairs ?? 0) + p.row(label).signals;
       }
-      assert.deepEqual([p.row("AAA/NEW").none, p.row("NOVOL/BBB").signals], [true, 0], "a leg with too few days has no record; a first leg without volume has no reading");
+      assert.deepEqual([p.row("AAA/NEW").none, p.row("NOVOL/BBB").none], [true, true], "a leg with too few days has no record; nor has a first leg without volume");
+      assert.match(p.row("NOVOL/BBB").why, /^No daily volume for NOVOL — TVA needs the first leg's volume \(neither the workbook nor the alert price store has any\)\.$/);
     }
     // The names as one basket: the index and its volume, on daily bars and on weekly ones scored on the daily closes.
     const x = indexOf(BASKET), v = basketVol();
