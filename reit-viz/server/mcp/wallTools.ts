@@ -10,6 +10,7 @@ import { wallHasSlots, wallLaidOut, wallPageSize, wallPageSized, wallPatched, wa
 import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTickers, wallsWithout, withUpsertedWall } from "@/lib/wallDefs";
 import type { Wall } from "@/lib/walls";
 import { normalizeLegs, pairKeysFromLegs } from "@/lib/wallPairs";
+import { MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import { tryKit, type Kit } from "./siteTools";
 import type { Api, ApiAnswer, Ctx } from "./tools";
 
@@ -99,7 +100,7 @@ export const groupShown = (sc: SavedScope): Record<string, unknown> => {
 };
 
 /** What the Walls page's resolution reads a group wall as (server/alerts/research.ts research-wall-tiles). */
-type WallTilesRun = GroupPool & { tickers: string[]; priceOnly: string[] };
+type WallTilesRun = GroupPool & { tickers: string[]; priceOnly: string[]; legs?: string[]; total?: number };
 
 export function wallTools(k: Kit): void {
   const { tool, d, api, need, upper, okTicker, workbook } = k;
@@ -108,8 +109,9 @@ export function wallTools(k: Kit): void {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()))];
 
-  /** A group wall: its group read the Walls page's way, in the screens' worker, then held to what the pool holds. */
-  const groupWall = async (name: string, metric: string, layout: GridLayout, g: WallGroupAsk, ctx: Ctx) => {
+  /** A group wall: its group read the Walls page's way, in the screens' worker, then held to what the pool holds. With
+   *  `pairs`, a group pairs wall: its legs the group editor's (the largest names first, up to MAX_PAIR_LEGS). */
+  const groupWall = async (name: string, metric: string, layout: GridLayout, g: WallGroupAsk, ctx: Ctx, pairs = false) => {
     const levels = groupLevelsAsked(g);
     const manual = uniq((g.names ?? []).map(upper));
     if (!levels.length && !g.countries && !g.exchanges && !manual.length) {
@@ -117,7 +119,7 @@ export function wallTools(k: Kit): void {
     }
     const bad = manual.filter((t) => !okTicker(t));
     if (bad.length) throw new Error(`not tickers: ${bad.join(", ")}`);
-    const wallOf = (scope: SavedScope) => wallFromTickers(name, [], { metric, source: { kind: "class", scope }, layout }, 0, "ask");
+    const wallOf = (scope: SavedScope) => wallFromTickers(name, [], { metric, source: pairs ? { kind: "pairs", legs: [], scope } : { kind: "class", scope }, layout }, 0, "ask");
     const read = async (scope: SavedScope): Promise<WallTilesRun | null> => {
       // Read fresh: a classification or a hidden name can change within the data day.
       const run = await tryRun("research-wall-tiles", { wall: wallOf(scope), levels: levels.map(([k2]) => k2), geo: !!(g.countries || g.exchanges) }, true, ctx);
@@ -131,13 +133,18 @@ export function wallTools(k: Kit): void {
     const scope = wallGroupScope(g, words.levels, words.nations, words.exchanges, manual);
     const r = JSON.stringify(scope) === JSON.stringify(asked) ? first : await read(scope);
     if (!r) return null;
+    if (pairs) {
+      // The group editor's pool joins the Global Universe's geography to the workbook too (lib/groupScope mergeScopePool).
+      if ((r.total ?? 0) < 2) throw new Error(`${r.total ? "one name is" : "no name is"} in that group in the ${pool}: a pairs wall needs two at least, so nothing was saved`);
+      return { scope, tickers: r.tickers, priceOnly: r.priceOnly, legs: r.legs ?? [], total: r.total ?? 0 };
+    }
     if (!r.tickers.length) throw new Error(`no name is in that group in the ${pool}${g.from === "workbook" && (g.countries || g.exchanges) ? " (a workbook group's countries and exchanges are the workbook's own: from global reads the Global Universe's)" : ""}: nothing was saved`);
-    return { scope, tickers: r.tickers, priceOnly: r.priceOnly };
+    return { scope, tickers: r.tickers, priceOnly: r.priceOnly, legs: [] as string[], total: r.tickers.length };
   };
 
   tool("save_wall", {
     title: "Make a chart wall",
-    description: "Make a wall on Chart Walls, as the pages' \"wall\" buttons do (Weekly Ranks, Ranking, a basket's): one tile a name, each plotting `metric` (P/FFO FY2 unless given: a stored series by its exact name, list_metrics has them, or close for the price), `layout` tiles a window (4x2 unless given), in the list's order. `tickers` freezes a list of names; `list` follows a saved basket's members, as a basket's own button does. With `pairs: true` the tiles are every A/B pair of the names (or of the basket's members, live), each plotting A's series ÷ B's, as the Book's and the Walls page's pairs walls do. `group` makes a group wall, live as the Walls page's Group source is: `from` global (the default) or workbook, `levels` (economy, sector, subsector, industryGroup, industry, subindustry: values, spelt as the Global Universe spells them), `countries`, `exchanges`, `largest` (the N biggest by market cap) and `names`. It opens at its overview (open_it), and each page is a window of its own. A name without the series shows an empty tile, and the answer names them. A wall of the same name is kept: give another name, or delete_saved (kind `wall`) deletes one.",
+    description: "Make a wall on Chart Walls, as the pages' \"wall\" buttons do (Weekly Ranks, Ranking, a basket's): one tile a name, each plotting `metric` (P/FFO FY2 unless given: a stored series by its exact name, list_metrics has them, or close for the price), `layout` tiles a window (4x2 unless given), in the list's order. `tickers` freezes a list of names; `list` follows a saved basket's members, as a basket's own button does. With `pairs: true` the tiles are every A/B pair of the names (or of the basket's members, or of a group's largest " + MAX_PAIR_LEGS + ", live), each plotting A's series ÷ B's, as the Book's and the Walls page's pairs walls do. `group` makes a group wall, live as the Walls page's Group source is: `from` global (the default) or workbook, `levels` (economy, sector, subsector, industryGroup, industry, subindustry: values as the pool spells them), `countries`, `exchanges`, `largest` (the N biggest by market cap) and `names`. It opens at its overview (open_it), and each page is a window of its own. A name without the series shows an empty tile, and the answer names them. A wall of the same name is kept: give another name, or delete_saved (kind `wall`) deletes one.",
     inputSchema: {
       name: z.string().min(1).max(80),
       tickers: z.array(z.string().min(1).max(40)).min(1).max(500).optional(), list: z.string().min(1).max(120).optional(),
@@ -149,7 +156,6 @@ export function wallTools(k: Kit): void {
     const name = a.name.trim(), metric = a.metric.trim();
     if (!name) throw new Error("the wall needs a name");
     if ((a.tickers ? 1 : 0) + (a.list ? 1 : 0) + (a.group ? 1 : 0) !== 1) throw new Error("give the names as `tickers`, a saved basket as `list` or a classification `group` (one of the three)");
-    if (a.group && a.pairs) throw new Error("a group's pairs wall is the Walls page's own (its editor picks the largest 40 of the group as the legs): make a group wall, or give the pair's names as `tickers`");
     const book = await workbook(api);
     if (metric !== "close" && !book.some((n) => (n.metrics ?? []).includes(metric))) throw new Error(`no workbook name has a series called "${metric}": list_metrics has the exact names`);
     let tickers: string[];
@@ -160,14 +166,28 @@ export function wallTools(k: Kit): void {
       const walls0 = await storedWalls(api, need);
       const twin0 = walls0.find((w) => same(w.name, name));
       if (twin0) return { saved: false, already_there: wallShown(twin0), note: "a wall of this name is saved: pick another name, or delete it first (delete_saved, kind wall) if the person asked to replace it" };
-      const got = await groupWall(name, metric, a.layout, a.group, ctx);
+      const got = await groupWall(name, metric, a.layout, a.group, ctx, a.pairs);
       if (!got) return { saved: false, running: true, note: "the site is busy with another run: call save_wall again with the same arguments" };
-      // The Walls page's Group source (pages/Walls setSource "class"), the group as its editor stores it: live, so the
-      // wall follows the group and the universe.
-      source = { kind: "class", scope: got.scope };
-      tickers = got.tickers;
       priceOnly = got.priceOnly;
-      from = { group: groupShown(got.scope), live: true };
+      if (a.pairs) {
+        // The Walls page's "pairs of a group" source (pages/Walls setSource "pairs-class"), the group as its editor
+        // stores it, and the legs its editor publishes (onMembers), which the page puts in again as the group changes.
+        source = { kind: "pairs", legs: got.legs, scope: got.scope };
+        tickers = got.legs;
+        const pairsOf = (n: number) => ((n * (n - 1)) / 2).toLocaleString("en-US");
+        from = {
+          group: groupShown(got.scope), live: true, legs: got.legs.length, names_in_group: got.total,
+          note: got.total > MAX_PAIR_LEGS
+            ? `${got.total.toLocaleString("en-US")} names in the group: pairing the largest ${MAX_PAIR_LEGS} by market cap (${pairsOf(MAX_PAIR_LEGS)} pairs). Narrow the group to pair them all.`
+            : `${got.total} names → ${pairsOf(got.total)} pairs (every unordered A/B).`,
+        };
+      } else {
+        // The Walls page's Group source (pages/Walls setSource "class"), the group as its editor stores it: live, so the
+        // wall follows the group and the universe.
+        source = { kind: "class", scope: got.scope };
+        tickers = got.tickers;
+        from = { group: groupShown(got.scope), live: true };
+      }
     } else if (a.list) {
       const baskets = (need(await api.get("/api/baskets"), "the baskets")?.baskets ?? []) as { id: string; name: string; tickers: string[] }[];
       const b = baskets.find((x) => x.id === a.list!.trim()) ?? baskets.find((x) => same(x.name, a.list!));
@@ -187,7 +207,7 @@ export function wallTools(k: Kit): void {
     }
     const legs = source?.kind === "pairs" ? source.legs : null;
     if (legs && legs.length < 2) throw new Error("a pairs wall needs two names at least");
-    if (legs && legs.length > 40) throw new Error(`${legs.length} names make ${(legs.length * (legs.length - 1)) / 2} pairs: give 40 names at most`);
+    if (legs && !a.group && legs.length > 40) throw new Error(`${legs.length} names make ${(legs.length * (legs.length - 1)) / 2} pairs: give 40 names at most`);
     const walls = await storedWalls(api, need);
     const twin = walls.find((w) => same(w.name, name));
     if (twin) return { saved: false, already_there: wallShown(twin), note: "a wall of this name is saved: pick another name, or delete it first (delete_saved, kind wall) if the person asked to replace it" };

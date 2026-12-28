@@ -3865,7 +3865,6 @@ test("the tools that change something: only with the box ticked, each as the sit
     site.tryData["research-wall-tiles"] = tilesOf();
     const wallsBefore = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
     assert.match((await run("save_wall", { name: "G", tickers: ["AAA"], group: { levels: { sector: ["Real Estate"] } } })).error!, /one of the three/);
-    assert.match((await run("save_wall", { name: "G", group: { levels: { sector: ["Real Estate"] } }, pairs: true })).error!, /a group's pairs wall is the Walls page's own/);
     assert.match((await run("save_wall", { name: "G", group: {} })).error!, /a blank group has no names/);
     assert.ok((await run("save_wall", { name: "G", group: { levels: { sector: [] } } })).error, "a level with no values");
     assert.ok((await run("save_wall", { name: "G", group: { levels: { region: ["Europe"] } } })).error, "a level the page doesn't have");
@@ -3904,6 +3903,33 @@ test("the tools that change something: only with the box ticked, each as the sit
     assert.deepEqual(made2.source, { kind: "class", scope: pageScope("workbook", { subindustry: ["Retail REITs"] }, [], [], null, []) });
     assert.deepEqual([site.tryPosts.length, g2.tiles, g2.without_the_series, g2.group], [1, 3, undefined, { from: "workbook", levels: { subindustry: ["Retail REITs"] } }]);
     assert.deepEqual((await run("save_wall", { name: "retail BOOK", group: { levels: { sector: ["Utilities"] } } })).data.already_there.id, made2.id, "a twin is kept before the group is read");
+    // A group's pairs wall: the page's "pairs of a group" source, its group as the editor stores it and the legs the
+    // editor publishes (the run's, which page-runs holds to the editor's own pool and members).
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: ["AAA/BBB", "AAA/OFF1", "BBB/OFF1"], priceOnly: ["OFF1"], legs: ["AAA", "BBB", "OFF1"], total: 3 });
+    site.tryPosts.length = 0;
+    const wallsP = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls;
+    const gpRun = await run("save_wall", { name: "Office group pairs", pairs: true, group: { levels: { subindustry: ["office reits"] } } });
+    assert.equal(gpRun.error, null);
+    const gp = gpRun.data;
+    const madeP = (site.prefs.get(wallsKey) as { walls: Record<string, any>[] }).walls.find((w) => w.name === "Office group pairs")!;
+    const scopeP = pageScope("global", { subindustry: ["Office REITs"] }, [], [], null, []);
+    // The page's way: the source switch (setSource "pairs-class": no legs, a blank global group), the editor's onChange
+    // ({ ...src, scope }), then its onMembers ({ ...src, legs }).
+    let srcP: Record<string, unknown> = { kind: "pairs", legs: [], scope: { source: "global", filters: {} } };
+    srcP = { ...srcP, scope: scopeP };
+    srcP = { ...srcP, legs: ["AAA", "BBB", "OFF1"] };
+    assert.deepEqual(madeP, withUpsertedWall(wallsP as never, wallFromTickers("Office group pairs", [], { metric: "P/FFO FY2", source: srcP as never, layout: "4x2" }, madeP.createdAt, madeP.id), madeP.createdAt, "bloomberg").stamped, "the wall as the page stores it");
+    assert.deepEqual((site.tryPosts as { screenId: string; spec: Record<string, any> }[]).map((x) => [x.screenId, x.spec.wall.source.kind, x.spec.wall.source.legs, x.spec.wall.source.scope.filters.subindustry]), [
+      ["research-wall-tiles", "pairs", [], ["office reits"]], ["research-wall-tiles", "pairs", [], ["Office REITs"]],
+    ], "read as a pairs group, then again with the pool's spelling");
+    assert.deepEqual([gp.saved, gp.pairs, gp.tiles, gp.legs, gp.names_in_group, gp.note, gp.live], [true, true, 3, 3, 3, "3 names → 3 pairs (every unordered A/B).", true], "the editor's note on the legs");
+    assert.deepEqual(gp.without_the_series, { without_the_series: 1, of_them_price_only: 1, names: ["OFF1"] }, "a leg off the workbook plots prices only");
+    const big = Array.from({ length: 90 }, (_, i) => `N${i}`);
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [], legs: big, total: 120 });
+    const gp2 = (await run("save_wall", { name: "Big pairs", pairs: true, metric: "close", group: { levels: { sector: ["Real Estate"] } } })).data;
+    assert.deepEqual([gp2.tiles, gp2.legs, gp2.note], [4005, 90, "120 names in the group: pairing the largest 90 by market cap (4,005 pairs). Narrow the group to pair them all."], "the page pairs the largest 90; the tool's own 40-name cap is for names it is given");
+    site.tryData["research-wall-tiles"] = tilesOf({ tickers: [], priceOnly: [], legs: ["AAA"], total: 1 });
+    assert.match((await run("save_wall", { name: "One pair", pairs: true, group: { levels: { sector: ["Real Estate"] } } })).error!, /one name is in that group in the Global Universe: a pairs wall needs two at least, so nothing was saved/);
     delete site.tryData["research-wall-tiles"];
     const page = fs.readFileSync("client/src/pages/Walls.tsx", "utf8"), hook = fs.readFileSync("client/src/lib/useGroupScope.ts", "utf8");
     for (const line of [
@@ -3911,6 +3937,13 @@ test("the tools that change something: only with the box ticked, each as the sit
       "if (saved) hydrate({ ...saved, nations: saved.nations ?? [], exchanges: saved.exchanges ?? [], limit: saved.limit ?? null, manual: saved.manual ?? [], start: \"blank\" });",
       "const next: SavedScope = { source: s.source, filters: s.filters as Record<string, string[]>, nations: s.nations, exchanges: s.exchanges, limit: s.limit, ...(s.manual.length ? { manual: s.manual } : {}) };",
       "{wall.source.kind === \"class\" && <WallGroupEditor wall={wall} metas={metas} tileCount={tickers.length} metric={metric} onChange={(scope) => patch({ source: { kind: \"class\", scope }, slots: undefined })} />}",
+      'else if (v === "pairs-class") source = { kind: "pairs", legs: [], scope: src.kind === "class" ? src.scope : src.kind === "pairs" && src.scope ? src.scope : { source: "global", filters: {} } };',
+      "onChange={(scope) => patch({ source: { ...src, scope }, slots: undefined })}",
+      "onMembers={(legs) => patch({ source: { ...src, legs }, slots: undefined })} />",
+      "return wallGroupPairLegs(group.members);",
+      "if (ranked.legs.join(\" \") !== pairsLegs.join(\" \")) onMembers(ranked.legs);",
+      "const group = useGroupScope(metas as ScopeRow[], `wall-${wall.id}`);",
+      "useEffect(() => { getTickers().then(setMetas).catch(() => setMetas([])); }, []);",
     ]) assert.ok(page.includes(line), line);
     for (const line of ["filters: serializeClassFilters(filters),", "setFilters(emptyClassFilters());\n    setNations(new Set());\n    setExchanges(new Set());\n  }, []);", "if (s) setManual((m) => new Set(m).add(s));"]) {
       assert.ok(hook.replace(/\r\n/g, "\n").includes(line), line);

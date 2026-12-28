@@ -17,7 +17,8 @@ import { DEFAULT_WALL_METRIC, WALLS_PREF_KEY, newWallId, seedWalls, wallFromTick
 import { postWall, onWall } from "@/lib/wallChannel";
 import { normalizeLegs, pairKeysFromLegs, splitPairKey } from "@/lib/wallPairs";
 import { BOOT_DATA_MODE } from "@/lib/dataModeBoot";
-import { resolveSavedScope, type SavedScope } from "@/lib/scopeResolve";
+import { resolveSavedScope, scopeSymbolOf, type SavedScope } from "@/lib/scopeResolve";
+import { MAX_PAIR_LEGS } from "@/lib/pairValuation";
 import type { ScopeRow } from "@/lib/groupScope";
 import { useReclassificationOverrides, type OverridesMap } from "@/lib/reclassificationOverrides";
 import { applyClassOverrides, effectiveGlobalRows } from "@/lib/classOverrideApply";
@@ -224,6 +225,17 @@ export function resolveWallTickers(wall: Wall, baskets: Basket[], metas: TickerM
   }
   const seen = new Set<string>();
   return out.map((t) => t.toUpperCase()).filter((t) => t && !seen.has(t) && seen.add(t));
+}
+
+/** A group pairs wall's legs (pages/Walls WallGroupEditor's `ranked`): the group's members, the largest by market cap
+ *  first, once each, the first MAX_PAIR_LEGS of them; `total` is how many names the group has. */
+export function wallGroupPairLegs(members: ScopeRow[]): { legs: string[]; total: number } {
+  const seen = new Set<string>();
+  const syms = [...members]
+    .sort((a, b) => (Number(b.marketCapMM) || 0) - (Number(a.marketCapMM) || 0))
+    .map((r) => (scopeSymbolOf(r) ?? "").toUpperCase())
+    .filter((t) => t && !seen.has(t) && seen.add(t));
+  return { legs: syms.slice(0, MAX_PAIR_LEGS), total: syms.length };
 }
 
 /** The workbook rows a wall reads (useWallTickers): every workbook name, with the reclassifications from Universe ›

@@ -2860,6 +2860,21 @@ test("research-wall-tiles: a wall's names as the Walls page reads them (lib/wall
     assert.deepEqual((await run({ wall: wallOf(scope("global", {})) })).tickers, [], "a blank group has no names");
     const list = await run({ wall: WD.wallFromTickers("L", ["up1", "DN1"], {}, 0, "w2") });
     assert.deepEqual([list.tickers, "levels" in list], [["UP1", "DN1"], false], "a list wall's names as listed");
+    // A group pairs wall, as its group editor reads it (pages/Walls WallGroupEditor): useGroupScope's pool on the page's
+    // getTickers and the Global rows still listed (no names hidden: the editor has none), from blank, then the legs.
+    const GS = await import("@/lib/groupScope"), CF = await import("@/lib/classFilterCore"), SR = await import("@/lib/scopeResolve");
+    const pairsOf = (sc: unknown) => WD.wallFromTickers("P", [], { metric: "close", source: { kind: "pairs", legs: [], scope: sc as never } }, 0, "w3");
+    const sc = scope("global", { sector: ["REIT"] });
+    const p = await run({ wall: pairsOf(sc), levels: ["sector"], geo: true });
+    const pool = GS.mergeScopePool("global", (await DS.getTickers()) as any[], recs as any[]);
+    const members = GS.applyScope(pool, { filters: CF.deserializeClassFilters(sc.filters) as any, nations: new Set(), exchanges: new Set(), manual: new Set(), limit: null, start: "blank" });
+    const byHand = [...members].sort((a, b) => (Number(b.marketCapMM) || 0) - (Number(a.marketCapMM) || 0)).map((r) => (SR.scopeSymbolOf(r) ?? "").toUpperCase());
+    assert.deepEqual(p.legs, byHand, "the editor's legs");
+    assert.deepEqual([p.legs, p.total, p.priceOnly], [["OFF1", "OFF3", "UP1", "UP2", "MID", "DN1", "DN2", "FLAT", "SHORT"], 9, ["OFF1", "OFF3"]],
+      "FLAT, hidden on the workbook, is a leg: the group editor reads no hidden names");
+    assert.deepEqual([p.tickers.length, p.tickers.slice(0, 2), p.values], [36, ["OFF1/OFF3", "OFF1/UP1"], { sector: ["REIT"] }], "every unordered A/B pair of the legs");
+    const wp = await run({ wall: pairsOf(scope("workbook", { subsector: ["Office"] }, { nations: ["United States"] })), levels: ["subsector"], geo: true });
+    assert.deepEqual([wp.legs, wp.nations], [[], []], "a workbook group's countries come from the Global rows joined to it (none here)");
   } finally { hiddenWb = []; }
 });
 

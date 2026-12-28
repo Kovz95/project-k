@@ -374,7 +374,8 @@
     {"what": "A pairs wall: every A/B pair of a set of names, or of a basket's members", "is": "tool", "tools": ["save_wall"]},
     {"what": "A group wall: a classification group (levels, countries, exchanges, the largest N, names typed in), live", "is": "tool", "tools": ["save_wall"]},
     {"what": "A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort, a tile's own series", "is": "tool", "tools": ["edit_wall"]},
-    {"what": "A wall's tiles arranged by hand or given indicators, a tile's own settings cleared; a group's pairs wall", "is": "todo", "step": "A1"},
+    {"what": "A group's pairs wall: every A/B pair of a group's largest names, as its editor picks them", "is": "tool", "tools": ["save_wall"]},
+    {"what": "A wall's tiles arranged by hand or given indicators, a tile's own settings cleared", "is": "todo", "step": "A1"},
     {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
     {"nightly": "wall-scan"},
     {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}
