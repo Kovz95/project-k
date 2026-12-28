@@ -60,6 +60,17 @@ function switchIndicators(sw: SavedChartSpec["switches"]): HandoffIndicator[] {
   return out;
 }
 
+/** The expressions Charts would draw as one of its indicators that it draws on candles alone, so on a line (a metric's
+ *  pane, a wall's tile: closes only) not at all. ChartPane draws a registry indicator on a pane without candles only
+ *  when it `worksOnCloseOnly`, or reads the bars it is given (`ownCandles`: the Alert indicator). */
+export function onCandlesOnlyOf(expressions: readonly string[]): string[] {
+  return expressions.filter((e) => conditionIndicators([e]).indicators.some((d) => {
+    if (d.kind !== "registry") return false;
+    const def = getIndicatorDef(d.id);
+    return !(def?.worksOnCloseOnly || def?.ownCandles);
+  }));
+}
+
 export function buildSavedChart(spec: SavedChartSpec): BuiltSavedChart {
   const ticker = spec.ticker.trim();
   if (!ticker) throw new Error("a chart needs a ticker");
@@ -83,12 +94,7 @@ export function buildSavedChart(spec: SavedChartSpec): BuiltSavedChart {
     const r = conditionIndicators(pi.expressions);
     const a = applyHandoffIndicators(indicatorsMap[target.id] ?? {}, r.indicators);
     if (a.applied) indicatorsMap[target.id] = a.ind;
-    const onCandlesOnly = pi.expressions.filter((e) => conditionIndicators([e]).indicators.some((d) => {
-      if (d.kind !== "registry") return false;
-      const def = getIndicatorDef(d.id);
-      return !(def?.worksOnCloseOnly || def?.ownCandles);
-    }));
-    onPanes.push({ metric: pi.metric, drawn: a.labels, engine: r.engine, omitted: r.omitted, valuations: r.valuations ?? [], onCandlesOnly });
+    onPanes.push({ metric: pi.metric, drawn: a.labels, engine: r.engine, omitted: r.omitted, valuations: r.valuations ?? [], onCandlesOnly: onCandlesOnlyOf(pi.expressions) });
   }
   // Names compared, each as "+ Add stock" adds it to the chart as it stands, with the ids the page would hand out: the
   // next pane id, and a series id no other series has (Dashboard uniqueSeriesId). The data is Charts' to fetch.
