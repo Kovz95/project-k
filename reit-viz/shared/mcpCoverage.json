@@ -23,9 +23,14 @@
     {"what": "Create an alert from what is on the chart", "is": "tool", "tools": ["create_alerts"]},
     {"what": "Build a chart (a name, its bar size, indicators, Heikin-Ashi and the other switches, metric panes) and save it to My Charts to open", "is": "tool", "tools": ["save_chart"]},
     {"what": "The saved charts; delete one", "is": "tool", "tools": ["list_charts", "delete_chart"]},
-    {"what": "A saved chart of a pair, of two names compared, or with indicators on a metric pane; rename one", "is": "todo", "step": "A1"},
-    {"what": "A view template (label and metric panes)", "is": "todo", "step": "A1"},
-    {"what": "The session as it stands saved as a named workspace; the saved workspaces", "is": "todo", "step": "A1"},
+    {"what": "A link that opens a saved chart (?chart=<id>), as the My Charts menu opens one", "is": "tool", "tools": ["save_chart", "list_charts"]},
+    {"what": "A saved chart of a pair (A ÷ B: its candles, its indicators and its series)", "is": "tool", "tools": ["save_chart"]},
+    {"what": "A saved chart of names compared (+ Add stock: a pane below, or overlaid as Compare %)", "is": "tool", "tools": ["save_chart"]},
+    {"what": "A saved chart with indicators on a metric pane", "is": "tool", "tools": ["save_chart"]},
+    {"what": "Rename a saved chart", "is": "tool", "tools": ["rename_chart"]},
+    {"what": "A view template (label and metric panes), saved or deleted", "is": "tool", "tools": ["save_chart_view", "delete_saved"]},
+    {"what": "The session as it stands saved as a named workspace, written over one, or opened", "is": "off", "why": "a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there"},
+    {"what": "The saved workspaces listed, renamed, filed in folders (a folder renamed or cleared) or deleted", "is": "tool", "tools": ["list_workspaces", "edit_workspace", "delete_saved"]},
     {"what": "Live quote and the session so far", "is": "tool", "tools": ["price_bars"]},
     {"what": "The Similar Setups panel: the past bars most like today, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "The Patterns panel: the chart patterns found, and the most relevant", "is": "tool", "tools": ["run_page", "page_runs"]},
@@ -77,6 +82,7 @@
     {"what": "The list's Track record and Over time tabs", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Sizes from the ranks", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Save or change a list; rank it now", "is": "tool", "tools": ["save_daily_ranks_list", "run_now"]},
+    {"what": "Build a list's group (levels, countries, exchanges, Top N, names typed in), held to the editor's counts", "is": "tool", "tools": ["save_daily_ranks_list"]},
     {"what": "Delete a Daily Ranks list", "is": "tool", "tools": ["delete_saved"]}
   ] },
   { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [
@@ -156,7 +162,9 @@
     {"what": "Drivers: which macro series or lists move with a name or a list's close", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"what": "Dislocation scan: pairs that have come apart", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "corr-dislocation"},
-    {"what": "Save a matrix list, a pair template, a scan preset", "is": "todo", "step": "A2"}
+    {"what": "Save a matrix list (its series, by name), or update or delete one", "is": "tool", "tools": ["save_matrix_list", "delete_saved"]},
+    {"what": "Save a pair template (what the Pairwise tab puts on the pair that is open), or delete one", "is": "tool", "tools": ["save_pair_template", "delete_saved"]},
+    {"what": "Save a scan preset", "is": "todo", "step": "A2"}
   ] },
   { "group": "Pairs", "page": "Liquidity and Capacity", "at": ["/liquidity-capacity"], "does": [
     {"what": "Dollar volume a name trades", "is": "tool", "tools": ["liquidity"]},
@@ -206,7 +214,8 @@
   ] },
   { "group": "Macro", "page": "Macro Sensitivity", "at": ["/macro-sensitivity"], "does": [
     {"research": "macrosens"},
-    {"nightly": "macro-sensitivity"}
+    {"nightly": "macro-sensitivity"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Macro", "page": "Market Hours", "at": ["/market-hours"], "does": [
     {"what": "Each exchange's hours and whether it is open", "is": "tool", "tools": ["listings", "alert_monitoring"]},
@@ -238,6 +247,7 @@
   { "group": "Research", "page": "MA Slope", "at": ["/ma-slope"], "does": [
     {"research": "maslope"},
     {"nightly": "ma-slope"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]},
     {"what": "Shootout between configurations", "is": "todo", "step": "B5"}
   ] },
   { "group": "Research", "page": "Trend Template", "at": ["/trend-template"], "does": [
@@ -309,11 +319,13 @@
   ] },
   { "group": "Research", "page": "Pattern Screener", "at": ["/pattern-screener"], "does": [
     {"research": "pattern"},
-    {"nightly": "pattern-screener"}
+    {"nightly": "pattern-screener"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Levels and Trendlines", "at": ["/levels"], "does": [
     {"research": "levels"},
-    {"nightly": "levels-breakouts"}
+    {"nightly": "levels-breakouts"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Fractal Trendline backtest", "at": ["/auto-trendline-backtest"], "does": [
     {"research": "autotl"},
@@ -321,22 +333,25 @@
   ] },
   { "group": "Research", "page": "Fibonacci", "at": ["/fib-analysis"], "does": [
     {"research": "fib"},
-    {"nightly": "fib-levels"}
+    {"nightly": "fib-levels"},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Gap Analysis", "at": ["/gap-analysis", "/gap-fill"], "does": [
     {"research": "gapfill"},
-    {"nightly": "gap-fill"}
+    {"nightly": "gap-fill"},
+    {"what": "Save a template on Open gaps' Templates bar (/gap-fill), or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Universal Hit-Rate", "at": ["/universal-screener"], "does": [
     {"research": "universal"},
     {"nightly": "universal-screener"},
     {"what": "Live signal rank", "is": "tool", "tools": ["run_page", "page_runs"]},
-    {"what": "Save a screen", "is": "todo", "step": "A2"}
+    {"what": "Save a screen (its Saved screens: the settings and names, applied in one click), or delete one", "is": "tool", "tools": ["save_universal_screen", "delete_saved"]}
   ] },
   { "group": "Research", "page": "Stock Screener", "at": ["/screener"], "does": [
     {"research": "stock"},
     {"nightly": "stock-screener"},
-    {"what": "Save a screener preset, or delete one", "is": "tool", "tools": ["save_screener_preset", "delete_saved"]}
+    {"what": "Save a screener preset, or delete one", "is": "tool", "tools": ["save_screener_preset", "delete_saved"]},
+    {"what": "Save a template on its Templates bar, or delete one", "is": "tool", "tools": ["save_page_template", "delete_saved"]}
   ] },
   { "group": "Setups", "page": "Setups Screener", "at": ["/setups", "/setups-screener"], "does": [
     {"what": "Names whose setup today looks like a chosen one", "is": "tool", "tools": ["run_page", "page_runs"]},
@@ -348,14 +363,22 @@
   { "group": "Setups", "page": "MTF Setups", "at": ["/mtf-setups"], "does": [
     {"what": "Names meeting a set of tests on several timeframes", "is": "todo", "step": "B4"},
     {"nightly": "mtf-setups"},
-    {"what": "Save an MTF setup; bookmark a name", "is": "todo", "step": "A2"}
+    {"what": "Save an MTF setup on its Templates bar", "is": "todo", "step": "A2"},
+    {"what": "Bookmark a name", "is": "off", "why": "kept in the browser alone (localStorage), so nothing on the server can read or write it"}
   ] },
   { "group": "Setups", "page": "Analogs", "at": ["/analogs"], "does": [
     {"what": "Past stretches most like a name's now, ranked, and what followed", "is": "tool", "tools": ["run_page", "page_runs"]},
     {"nightly": "analogs"}
   ] },
   { "group": "Walls", "page": "Walls", "at": ["/walls", "/wall/:wallId/overview", "/wall/:wallId/:page"], "does": [
-    {"what": "Make a wall of charts from a list and save it to open", "is": "todo", "step": "A1"},
+    {"what": "Make a wall of charts from a list or a basket and save it to open, or delete one", "is": "tool", "tools": ["save_wall", "delete_saved"]},
+    {"what": "A pairs wall: every A/B pair of a set of names, or of a basket's members", "is": "tool", "tools": ["save_wall"]},
+    {"what": "A group wall: a classification group (levels, countries, exchanges, the largest N, names typed in), live", "is": "tool", "tools": ["save_wall"]},
+    {"what": "A wall's settings changed: its name, series, + close, axis sync, crosshair, layout, tiles a page, sort, a tile's own series", "is": "tool", "tools": ["edit_wall"]},
+    {"what": "A group's pairs wall: every A/B pair of a group's largest names, as its editor picks them", "is": "tool", "tools": ["save_wall"]},
+    {"what": "A tile's own settings cleared (the tile overrides row's ×)", "is": "tool", "tools": ["edit_wall"]},
+    {"what": "A wall's tiles arranged by hand (the Arrange grid's drags), or back to automatic", "is": "tool", "tools": ["arrange_wall"]},
+    {"what": "A wall's tiles given indicators of their own, or every tile (the Indicators panel's apply to all)", "is": "tool", "tools": ["set_wall_indicators"]},
     {"what": "Scan a wall's names for a condition", "is": "todo", "step": "B4"},
     {"nightly": "wall-scan"},
     {"what": "Arrange windows, sync tiles, pick a bar", "is": "view"}
@@ -384,7 +407,8 @@
   { "page": "Add Alert", "at": ["/alerts/add"], "does": [
     {"what": "Create alerts: any condition, a ratio, timeframe groups, a valuation", "is": "tool", "tools": ["create_alerts", "list_indicators"]},
     {"what": "How did this do before?", "is": "tool", "tools": ["condition_history"]},
-    {"what": "Indicator Response's past legs", "is": "tool", "tools": ["condition_history"]}
+    {"what": "Indicator Response's past legs", "is": "tool", "tools": ["condition_history"]},
+    {"what": "Save a Pullback in trend setup by name, or delete one (its builder, here and on the Scanner)", "is": "tool", "tools": ["save_pullback_setup", "delete_saved"]}
   ] },
   { "page": "Nightly Screens", "at": ["/alerts/screens"], "does": [
     {"what": "What the screens found, night by night", "is": "tool", "tools": ["nightly_hits", "list_nightly_scans"]},
@@ -436,7 +460,7 @@
     {"what": "Alerts from a scan; a nightly scan alert", "is": "tool", "tools": ["create_alerts", "save_nightly_scan"]},
     {"what": "Save a Scanner template, or delete one you saved", "is": "tool", "tools": ["save_scan_setup", "delete_saved"]},
     {"what": "Save a preset with its list and filters, or delete one", "is": "tool", "tools": ["save_scanner_preset", "delete_saved"]},
-    {"what": "A scan's own view on Charts, saved to open", "is": "todo", "step": "A1"},
+    {"what": "A scan's own view on Charts, as a link that opens it (the chart icon's view, carried whole in the link)", "is": "tool", "tools": ["scan_view_link"]},
     {"nightly": "alert-scanner"}
   ] },
   { "page": "Breadth", "at": ["/breadth"], "does": [
@@ -587,10 +611,10 @@
   "POST /api/batch-trailing": {"is": "tool", "tools": ["metric_cross_section", "valuation_snapshot"]},
   "POST /api/batch-trailing-multi": {"is": "same", "tools": ["metric_cross_section"]},
   "GET /api/chart-bars/:ticker": {"is": "tool", "tools": ["price_bars"]},
-  "GET /api/chart-view-templates": {"is": "raw", "step": "A1"},
-  "POST /api/chart-view-templates": {"is": "todo", "step": "A1"},
-  "DELETE /api/chart-view-templates/:id": {"is": "todo", "step": "A1"},
-  "POST /api/chart-view-templates/:id/delete": {"is": "todo", "step": "A1"},
+  "GET /api/chart-view-templates": {"is": "tool", "tools": ["save_chart_view", "delete_saved"]},
+  "POST /api/chart-view-templates": {"is": "tool", "tools": ["save_chart_view"]},
+  "DELETE /api/chart-view-templates/:id": {"is": "same", "tools": ["delete_saved"]},
+  "POST /api/chart-view-templates/:id/delete": {"is": "tool", "tools": ["save_chart_view", "delete_saved"]},
   "GET /api/classification-overrides": {"is": "tool", "tools": ["tags", "set_classification"]},
   "POST /api/classification-overrides/:ticker": {"is": "tool", "tools": ["set_classification"]},
   "POST /api/classification-overrides/:ticker/delete": {"is": "tool", "tools": ["set_classification"]},
@@ -603,7 +627,7 @@
   "GET /api/custom-charts/:id": {"is": "raw"},
   "PUT /api/custom-charts/:id": {"is": "same", "tools": ["save_chart"]},
   "POST /api/custom-charts/:id/delete": {"is": "tool", "tools": ["delete_chart"]},
-  "POST /api/custom-charts/:id/rename": {"is": "todo", "step": "A1"},
+  "POST /api/custom-charts/:id/rename": {"is": "tool", "tools": ["rename_chart"]},
   "POST /api/custom-charts/:id/update": {"is": "tool", "tools": ["save_chart"]},
   "GET /api/daily-ranks": {"is": "tool", "tools": ["daily_ranks"]},
   "GET /api/daily-ranks/places": {"is": "raw"},
@@ -782,16 +806,16 @@
   "POST /api/workbook-prices/decision": {"is": "off", "why": "the workbook-price decisions"},
   "GET /api/workbook/data": {"is": "raw"},
   "GET /api/workbook/series": {"is": "raw"},
-  "POST /api/workspace-folders/delete": {"is": "todo", "step": "A1"},
-  "POST /api/workspace-folders/rename": {"is": "todo", "step": "A1"},
-  "GET /api/workspaces": {"is": "raw", "step": "A1"},
-  "POST /api/workspaces": {"is": "todo", "step": "A1"},
-  "DELETE /api/workspaces/:id": {"is": "todo", "step": "A1"},
-  "GET /api/workspaces/:id": {"is": "raw", "step": "A1"},
-  "PUT /api/workspaces/:id": {"is": "todo", "step": "A1"},
-  "POST /api/workspaces/:id/delete": {"is": "todo", "step": "A1"},
-  "POST /api/workspaces/:id/move": {"is": "todo", "step": "A1"},
-  "POST /api/workspaces/:id/update": {"is": "todo", "step": "A1"},
+  "POST /api/workspace-folders/delete": {"is": "tool", "tools": ["edit_workspace"]},
+  "POST /api/workspace-folders/rename": {"is": "tool", "tools": ["edit_workspace"]},
+  "GET /api/workspaces": {"is": "tool", "tools": ["list_workspaces", "edit_workspace", "delete_saved"]},
+  "POST /api/workspaces": {"is": "off", "why": "a workspace is every page's state in the browser's tab, which the server never sees: the Workspaces menu saves it, and opening one reloads the app there"},
+  "DELETE /api/workspaces/:id": {"is": "same", "tools": ["delete_saved"]},
+  "GET /api/workspaces/:id": {"is": "raw"},
+  "PUT /api/workspaces/:id": {"is": "same", "tools": ["edit_workspace"]},
+  "POST /api/workspaces/:id/delete": {"is": "tool", "tools": ["delete_saved"]},
+  "POST /api/workspaces/:id/move": {"is": "tool", "tools": ["edit_workspace"]},
+  "POST /api/workspaces/:id/update": {"is": "tool", "tools": ["edit_workspace"]},
   "GET /api/yahoo-prices/:ticker": {"is": "same", "tools": ["price_bars"]},
   "POST /api/yahoo-prices/bars": {"is": "same", "tools": ["price_bars"]},
   "POST /api/yahoo-prices/closes": {"is": "same", "tools": ["price_bars"]},
@@ -886,9 +910,9 @@
   "inbox-actions.setInboxRoute": {"is": "tool", "tools": ["route_inbox"]},
   "inbox-actions.starInboxNotification": {"is": "tool", "tools": ["mark_inbox"]},
   "inbox-actions.updateInboxChannel": {"is": "tool", "tools": ["edit_inbox_channel"]},
-  "mtf-setup-actions.deleteMtfSetup": {"is": "todo", "step": "A2"},
-  "mtf-setup-actions.listMtfSetups": {"is": "todo", "step": "A2"},
-  "mtf-setup-actions.saveMtfSetup": {"is": "todo", "step": "A2"},
+  "mtf-setup-actions.deleteMtfSetup": {"is": "tool", "tools": ["delete_saved"]},
+  "mtf-setup-actions.listMtfSetups": {"is": "tool", "tools": ["save_pullback_setup", "delete_saved"]},
+  "mtf-setup-actions.saveMtfSetup": {"is": "tool", "tools": ["save_pullback_setup"]},
   "portfolio-actions.addStocksToPortfolio": {"is": "tool", "tools": ["edit_list"]},
   "portfolio-actions.listPortfolios": {"is": "tool", "tools": ["saved_lists", "edit_list"]},
   "portfolio-actions.removeStocksFromPortfolio": {"is": "tool", "tools": ["edit_list"]},

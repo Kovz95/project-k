@@ -16,6 +16,8 @@
 
 import {
   SETUP_TEMPLATES,
+  builtinTrendRules,
+  builtinTriggerRules,
   mirrorRule,
   ruleExpression,
   validateRule,
@@ -190,6 +192,47 @@ export function applySetupTemplate(setup: PullbackSetup, template: SetupTemplate
     trendRows: structuredClone(template.trend),
     triggerRows: structuredClone(template.trigger),
     name: template.name(higher.toLowerCase(), lower.toLowerCase()),
+  };
+}
+
+/**
+ * The builder's own choices (PullbackPresetBuilder's update, chooseTrend and chooseTrigger), moved here as they
+ * stood so that the connector's save_pullback_setup makes the setup the builder would. A new direction or built-in
+ * pullback rule resets that rule's threshold to its default for the direction (RSI 40 long / 60 short, etc.). A new
+ * pair renames a template's setup ("Strong weekly, …" → "Strong daily, …").
+ */
+export function updateSetup(prev: PullbackSetup, patch: Partial<PullbackSetup>): PullbackSetup {
+  const next = { ...prev, ...patch };
+  if ((patch.direction !== undefined || patch.pullbackRule !== undefined) && next.pullbackRule !== "custom") {
+    next.level = pullbackRuleInfo(next.pullbackRule).defaultLevel[next.direction];
+  }
+  if (patch.pair !== undefined && patch.pair !== prev.pair) {
+    next.name = renameForPair(prev.name, prev.pair, patch.pair);
+  }
+  return next;
+}
+
+/** The trend list's choice: Custom starts from the built-in that was selected. */
+export function chooseSetupTrend(prev: PullbackSetup, value: string): PullbackSetup {
+  return value === "custom"
+    ? {
+        ...prev,
+        trendRule: "custom",
+        trendRows: prev.trendRule === "custom" ? prev.trendRows : builtinTrendRules(prev.trendRule, prev.direction),
+      }
+    : { ...prev, trendRule: value as PullbackTrendRule };
+}
+
+/** The trigger list's choice: a built-in goes through updateSetup, Custom starts from the built-in's rows. */
+export function chooseSetupTrigger(prev: PullbackSetup, value: string): PullbackSetup {
+  if (value !== "custom") return updateSetup(prev, { pullbackRule: value as PullbackRule });
+  if (prev.pullbackRule === "custom") return prev;
+  const info = pullbackRuleInfo(prev.pullbackRule);
+  const level = Number.isFinite(prev.level) ? prev.level : info.defaultLevel[prev.direction];
+  return {
+    ...prev,
+    pullbackRule: "custom",
+    triggerRows: builtinTriggerRules(prev.pullbackRule, prev.direction, level),
   };
 }
 

@@ -1,4 +1,5 @@
 import { formatEventTime } from "@/lib/timeFormat";
+import { chartViewToSave } from "@/lib/chartViews";
 import { useTimeView } from "@/lib/timeZone";
 import { useGridSplits } from "@/lib/useGridSplits";
 import { useClassTaxonomy } from "@/lib/classLevels";
@@ -103,8 +104,8 @@ import {
 import { Button } from "@/components/ui/button";
 import { DrawToolControls, RangeButtons } from "@/components/DrawToolbar";
 import { consumeResearchOrigin, goBackToResearch } from "@/lib/researchReturn";
-import { consumeIndicatorHandoff, writeIndicatorHandoff, handoffSeriesLabel } from "@/lib/chartIndicatorHandoff";
-import { applyHandoffIndicators } from "@/lib/handoffApply";
+import { consumeIndicatorHandoff, writeIndicatorHandoff } from "@/lib/chartIndicatorHandoff";
+import { applyHandoffIndicators, handoffTargetPane, seriesByPaneOf } from "@/lib/handoffApply";
 import { nextIid } from "@/lib/indicatorInstances";
 import { closeRatioPair } from "@/lib/ratioCandles";
 import { requestOverlaySource, withoutOverlay } from "@/lib/indicatorLines";
@@ -508,11 +509,9 @@ export default function ChartArea({
   }, [pendingPairsPreset, pendingRelValPreset, onLoadPairsPreset, onLoadRelativeValuePreset]);
 
   const handleSaveView = useCallback(() => {
-    const name = newViewName.trim();
-    if (!name || currentMetrics.length === 0) return;
-    // Deduplicate metrics while preserving order
-    const unique = [...new Set(currentMetrics)];
-    onSaveCustomView(name, unique);
+    const view = chartViewToSave(newViewName, currentMetrics);
+    if (!view) return;
+    onSaveCustomView(view.label, view.metrics);
     setNewViewName("");
     setShowViewSaveInput(false);
   }, [newViewName, currentMetrics, onSaveCustomView]);
@@ -1214,21 +1213,8 @@ export default function ChartArea({
   const canPageNext = panesVisible !== "all" && typeof panesVisible === "number" && paneOffset + panesVisible < panes.length;
 
   // Group series by pane
-  const seriesByPane = useMemo(() => {
-    const map: Record<number, PlottedSeries[]> = {};
-    for (const p of panes) {
-      map[p.id] = [];
-    }
-    for (const s of plottedSeries) {
-      if (map[s.paneIndex] !== undefined) {
-        map[s.paneIndex].push(s);
-      } else if (panes.length > 0) {
-        // Fallback to first pane
-        map[panes[0].id]?.push(s);
-      }
-    }
-    return map;
-  }, [plottedSeries, panes]);
+  // The panes' series by pane (lib/handoffApply seriesByPaneOf, which a chart saved for the connector reads too).
+  const seriesByPane = useMemo(() => seriesByPaneOf(panes, plottedSeries), [plottedSeries, panes]);
 
   // Daily view: macro overlays onto the shared trading-day axis (the same axis
   // ChartPane's spacer draws). FRED dates (1st-of-month weekends, history back
@@ -1302,20 +1288,8 @@ export default function ChartArea({
     const handoff = consumeIndicatorHandoff(activeTicker);
     if (!handoff || !handoff.indicators.length) return;
     const upper = activeTicker.toUpperCase();
-    const closeTicker = (p: PaneInfo) => (p.ticker || (seriesByPane[p.id] || []).find((s) => s.metric === "close")?.ticker || "").toUpperCase();
-    const hasClose = (p: PaneInfo) => (seriesByPane[p.id] || []).some((s) => s.metric === "close");
-    // Only THIS ticker's pane for the researched series — never another
-    // ticker's pane that happens to have loaded first. Price research targets
-    // the close pane; a metric (P/FFO…) targets that metric's pane; a ratio
-    // targets the A/B ratio pane. Wait (bounded) for it to appear.
-    const hs = handoff.series;
-    // Derived (RSI of price…) and price-variant (HL/2, Log…) panes are named series.
-    const derivedName = hs?.kind === "derived" || (hs?.kind === "price" && hs.variant && hs.variant !== "close") ? handoffSeriesLabel(hs) : null;
-    const target = hs?.kind === "metric" || derivedName
-      ? panes.find((p) => (p.ticker || "").toUpperCase() === upper && (seriesByPane[p.id] || []).some((s) => s.metric === (derivedName ?? (hs as { metric: string }).metric)))
-      : hs?.kind === "ratio"
-      ? panes.find((p) => (seriesByPane[p.id] || []).some((s) => s.metric === "ratio"))
-      : panes.find((p) => closeTicker(p) === upper && hasClose(p));
+    // The pane for the researched series (lib/handoffApply handoffTargetPane). Wait (bounded) for it to appear.
+    const target = handoffTargetPane(panes, seriesByPane, activeTicker, handoff.series);
     if (!target) {
       const retries = Number((handoff as any)._retries ?? 0);
       if (retries < 40) writeIndicatorHandoff({ ...(handoff as any), _retries: retries + 1 });

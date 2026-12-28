@@ -618,8 +618,9 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
 - Most read. The ones that change something (`create_alerts`, `edit_alert`, `delete_alerts`, `save_nightly_scan`,
   `save_research_screen`, `set_nightly_scan`, `delete_nightly_scan`, `edit_list`, `save_list`, `delete_list`, `merge_lists`, `save_daily_ranks_list`,
   `pause_alerts`, `mark_inbox`, `mark_nightly_read`, `edit_inbox_channel`, `route_inbox`, `set_signal_read`, `run_now`, and the pages' own saves `set_tag`, `set_tag_column`, `set_classification`,
-  `add_chart_note`, `edit_chart_note`, `save_chart`, `delete_chart`, `exclude_names`, `book_snapshot`, `restore_book`, `set_my_ranking`, `set_rank_calls`, `save_pair_composite`, `save_pair_judge`, `save_scan_setup`,
-  `save_scanner_preset`, `save_ranking_template`, `save_screener_preset`, `save_page_template`, `delete_saved`, `log_setup`, `set_setups_log`) are registered with `writes`: a connection has them only
+  `add_chart_note`, `edit_chart_note`, `save_chart`, `rename_chart`, `delete_chart`, `save_chart_view`, `edit_workspace`, `save_wall`, `edit_wall`, `arrange_wall`, `set_wall_indicators`, `exclude_names`, `book_snapshot`, `restore_book`, `set_my_ranking`, `set_rank_calls`, `save_pair_composite`, `save_pair_judge`, `save_scan_setup`,
+  `save_scanner_preset`, `save_ranking_template`, `save_screener_preset`, `save_page_template`,
+  `save_pullback_setup`, `save_matrix_list`, `save_pair_template`, `save_universal_screen`, `delete_saved`, `log_setup`, `set_setups_log`) are registered with `writes`: a connection has them only
   when the box on the consent page was ticked (`viz:write`), and none runs as a job. Another one goes behind that
   scope too, and the consent page's box (`consentPage`) has to name what it does.
 - A tool that writes sends what the site's own page would (the alert update whole, the Scanner's nightly scan
@@ -813,13 +814,20 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   name's own. The benchmark handed in must be on those daily bars: `benchmarkOnBars` (`lib/peerBenchmark.ts`). A
   date preset (`createDateRangeFromPreset`) is calendar time: 10Y is ten years to the day. Tests:
   `forward-returns`, and `research-run` for MA Cross and ROC on daily, weekly and monthly bars.
+- **Links into Charts** (`client/src/lib/chartLinks.ts`): `?chart=<id>` opens a saved chart (`save_chart` and
+  `list_charts` answer it), `?scanview=` a scan's own view carried whole (`scan_view_link`, built by the page's
+  `scanChartSpec`). Charts reads both when it mounts and takes them out of the address.
 - **A chart saved to open** (`save_chart`): one of Charts' own saved charts (My Charts, `/api/custom-charts`), never a
   workspace, which reloads the app with every page it doesn't carry at its defaults. Its state is built in the
   screens' worker (`research-chart-state`, `client/src/lib/savedChart.ts`) from the page's own pieces: a view's
   layout (`lib/chartViewLayout.ts`, which `Dashboard`'s loader reads too), Open in Charts' rule for each indicator
   (`viz/condition-indicators.ts`), and the hand-off's apply (`lib/handoffApply.ts`, which `ChartArea` calls; the
   moving-average helpers are `lib/maLines.ts`, re-exported by `ChartPane`). A change to how Charts keeps a pane's
-  indicators goes in those modules, not in a second place. Tests: `saved-chart`, and `mcp.test.ts`.
+  indicators goes in those modules, not in a second place. A pair is Charts' pair target `A/B` (`lib/pairSymbol.ts`
+  `parsePairTicker`, the page's rule, re-exported by `Dashboard`): its indicators are checked on the legs' ratio candles
+  (`lib/ratioCandles.ts`), and every series is A's over B's. Names compared are "+ Add stock"'s layout
+  (`lib/comparedLayout.ts`, moved out of `Dashboard` addComparedStock, which calls it). Tests: `saved-chart`, and
+  `mcp.test.ts`.
 - Pairs (`pair_readings`) and screens (`screen`) are the alert engine's, so they need the alert stack. A long run goes
   through `start_job` / `job_status` / `job_result` (`jobs.ts`, in memory: a deploy forgets them).
 - **What it covers** is one list, `reit-viz/shared/mcpCoverage.json` (the plan's §8 is its table): every page, Research
