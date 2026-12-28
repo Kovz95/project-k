@@ -291,6 +291,9 @@ page's "Alert me" builds a spec inside its component; as phase B moves those bui
 that page's kind. There are 43 kinds; `run_screen` already runs any one saved on its page.
 Under way (2026-12-26): `save_research_screen` saves the screen of any page `research_screen` runs (six so far): a
 page that joins `SCREENS` gets both.
+Taken over (2026-12-28, the owner's call) by the session that built B6, C, A4, A1 and A2, so the other one can
+leave it: every "save one: ☐ A3" line left in §8 (eighteen nightly kinds), with B4's two below. The other session
+keeps B5 and PCA.
 
 **A4. The small saves, deletes and refreshes left.** What the inventory found beside tools that exist: change or
 remove a chart note; delete a ranking template, a Scanner template, a Daily Ranks list, a Setups log; rename or
@@ -458,6 +461,8 @@ screen (`server/alerts/adapters.ts`, 43 kinds); what is missing is the page's sp
 the names and one configuration, builds the spec the page's "Alert me" saves and tries the page's nightly kind. A
 page joins with one entry in `SCREENS`. Done: RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum,
 Z-Score, Combo, Dual MA.
+What is left of B4 (MTF Setups' names on several timeframes, a wall's names scanned for a condition) was taken over
+on 2026-12-28 with A3's last kinds (above).
 
 **B5. Widen each run**: pairs and ratios, a combined basket, a metric as the input series, the projected
 frequencies (W/D, M/D) and hourly bars, MA Cross's other signals (slope, combo, triple, indicator). Settings of
