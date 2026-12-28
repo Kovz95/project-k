@@ -8,7 +8,7 @@
 // stochOscillator (EWO values), Ft = detectSignals, Kt = computeForwardProfileOsc
 // (Stoch K/D), wo = summarizeSignalsOsc (Stoch signals) — kept as-is.)
 import { stochOscillator, detectSignals, computeForwardProfileOsc, summarizeSignalsOsc } from "@/lib/oscillatorMath";
-import { filterByDateRange } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, pairInRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { weeklyDownsample, weeklyDownsamplePrices, expandWeeklyToDaily } from "@/lib/weeklyDownsample";
@@ -112,14 +112,17 @@ export async function fetchOscTickerData(
       : [pairTickerA, pairTickerB];
     const ratio = await (getYahooPairsRatio as any)(legA, legB, allDates);
     if (!ratio || ratio.indices.length < 252) return null;
-    const priceDates = ratio.indices.map((g: number) => allDates[g] ?? "");
+    // Inside the date range, as a name's bars are below (the page read a pair on every day both legs have,
+    // whatever range was picked, until 2026-12-28); a range with under a year of days is skipped as a name is.
+    const inRange = pairInRange(ratio.indices, ratio.prices, allDates, dateRange);
+    if (inRange.closes.length < 252) return null;
     return {
-      closes: ratio.prices,
-      highs: ratio.prices.slice(),
-      lows: ratio.prices.slice(),
+      closes: inRange.closes,
+      highs: inRange.closes.slice(),
+      lows: inRange.closes.slice(),
       volumes: [],
-      priceDates,
-      globalIndices: ratio.indices.slice(),
+      priceDates: inRange.priceDates,
+      globalIndices: inRange.globalIndexMap,
     };
   }
   try {

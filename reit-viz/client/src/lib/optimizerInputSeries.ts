@@ -107,6 +107,16 @@ export function filterByDateRange(
   return { dates, closes, adjCloses, highs, lows, opens, volumes, dailyIndexMap };
 }
 
+/** A pair's ratio inside a page's date range: its days cut by the rule a name's bars are cut by (filterByDateRange
+ *  above; no range, or "All", keeps every day). `idxs`: each day's place on the date axis. The ROC and Oscillators
+ *  pages read a pair on every day both legs have, whatever range was picked, until 2026-12-28. */
+export function pairInRange(idxs: number[], prices: number[], dates: string[], dateRange: any): { closes: number[]; priceDates: string[]; globalIndexMap: number[] } {
+  const days = idxs.map((j) => dates[j] ?? "");
+  const kept = filterByDateRange({ dates: days, closes: prices }, dateRange ?? null);
+  const at = new Map(days.map((d, k) => [d, idxs[k]] as const));
+  return { closes: kept.closes, priceDates: kept.dates, globalIndexMap: kept.dates.map((d) => at.get(d) ?? -1) };
+}
+
 /**
  * Resamples daily data to weekly (Friday-ending).
  * Accepts OHLCVBar[] or a parallel-arrays object.

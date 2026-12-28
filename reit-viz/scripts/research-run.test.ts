@@ -5949,3 +5949,76 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
     && page.includes(': ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]);'));
   assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
 });
+
+// ── Oscillators on a pair: inside the date range (the page read every day both legs have until 2026-12-28) ──
+import { fetchOscTickerData as OSC_FETCH } from "@/lib/oscillatorsEngine";
+import { oscEvaluateRun as OSC_EVALUATE } from "@/lib/oscillatorsEvaluate";
+import { pairInRange as SHARED_PAIR_RANGE } from "@/lib/optimizerInputSeries";
+
+test("Oscillators on a pair: the ratio inside the date range in its fetch, its Screen and its Evaluate", async () => {
+  const ratio = series.AAA.map((v, i) => v / series.BBB[i]);
+  const tenY = createDateRangeFromPreset("10y"), from10 = axis.findIndex((d) => d >= (tenY.start as string));
+  const from3 = axis.findIndex((d) => d >= (createDateRangeFromPreset("3y").start as string)), to3 = axis.length - 300;
+  const fetchPair = (dateRange: unknown, ticker = "__PAIR__:AAA:BBB", legs = ["", ""]) => OSC_FETCH(ticker, axis, { pairTickerA: legs[0], pairTickerB: legs[1], dateRange });
+  // The fetch every run of the page goes through: the range's days, each at its place on the date axis.
+  for (const [what, dateRange, lo, hi] of [["ten years", tenY, from10, axis.length], ["a range that ends early", { start: axis[from3], end: axis[to3 - 1] }, from3, to3], ["All", { start: null, end: null }, 0, axis.length], ["no range", null, 0, axis.length]] as [string, unknown, number, number][]) {
+    const got = (await fetchPair(dateRange))!;
+    assert.deepEqual([got.closes.length, got.priceDates[0], got.priceDates.at(-1), got.globalIndices[0], got.globalIndices.at(-1)], [hi - lo, axis[lo], axis[hi - 1], lo, hi - 1], what);
+    assert.deepEqual([got.closes, got.highs, got.lows, got.volumes], [ratio.slice(lo, hi), ratio.slice(lo, hi), ratio.slice(lo, hi), []], `${what}: the ratio, its own high and low`);
+  }
+  // The page's Pair mode names its legs beside the ticker; under a year of days in the range is skipped, as a name is.
+  assert.deepEqual((await fetchPair(tenY, "__PAIR__", ["AAA", "BBB"]))!.closes, ratio.slice(from10));
+  assert.deepEqual([await fetchPair({ start: axis[axis.length - 200], end: axis.at(-1) }), await OSC_FETCH("AAA", axis, { pairTickerA: "", pairTickerB: "", dateRange: { start: axis[axis.length - 200], end: axis.at(-1) } }), await fetchPair(tenY, "__PAIR__:AAA:NEW")], [null, null, null]);
+  // A name's bars are as they were.
+  assert.deepEqual((await OSC_FETCH("AAA", axis, { pairTickerA: "", pairTickerB: "", dateRange: tenY }))!.closes, series.AAA.slice(from10));
+  // One rule for both pages: ROC's is this one.
+  assert.equal(ROC_PAIR_RANGE, SHARED_PAIR_RANGE);
+  const engine = fs.readFileSync("client/src/lib/oscillatorsEngine.ts", "utf8");
+  assert.ok(engine.includes("const inRange = pairInRange(ratio.indices, ratio.prices, allDates, dateRange);") && engine.includes("if (inRange.closes.length < 252) return null;") && !engine.includes("closes: ratio.prices,"));
+
+  // %K of the ratio (its high and low are the ratio) crossing up out of oversold or down out of overbought.
+  const crossings = (c: number[], k: number, sk: number, sd: number, os: number, ob: number, start: number) => {
+    const line = stochSeries(c, c, c, k, sd, sk).k, out: { at: number; dir: number }[] = [];
+    for (let i = Math.max(1, start); i < c.length; i++) {
+      const [cur, prev] = [line[i], line[i - 1]];
+      if (cur == null || prev == null) continue;
+      if (prev <= os && cur > os) out.push({ at: i, dir: 1 }); else if (prev >= ob && cur < ob) out.push({ at: i, dir: -1 });
+    }
+    return out;
+  };
+  // ── The Screen (the nightly kind): the last crossing inside the range, counted from the range's last bar.
+  const sc = SCREENS.find((x) => x.key === "oscillators")!, pairs = [["AAA", "BBB"], ["BBB", "AAA"], ["T1", "SOLO"], ["SOLO", "AAA"]];
+  const rows = pairs.map(([a, b]) => ({ ticker: `__PAIR__:${a}:${b}`, name: `${a}/${b}`, pairA: a, pairB: b }));
+  const base = JSON.parse(JSON.stringify(sc.spec({ frequency: "daily", period: "10y", firingFilter: "recent", firingBars: 3000 }, sc.settings.parse({}), rows)));
+  let held = 0;
+  for (const [what, lo, hi] of [["ten years", from10, axis.length], ["a range that ends early", from3, to3]] as [string, number, number][]) {
+    const spec = { ...base, datePreset: undefined, dateRange: { start: axis[lo], end: axis[hi - 1] } };
+    const hits = await ADAPTERS[sc.kind](spec), ds = axis.slice(lo, hi);
+    assert.equal(hits.length, 4, `${what}: every pair crossed inside it`);
+    for (const h of hits) {
+      const [a, b] = String(h.subject).split("/"), c = series[a].slice(lo, hi).map((v, i) => v / series[b].slice(lo, hi)[i]), last = crossings(c, 14, 3, 3, 20, 80, 1).at(-1)!, ago = c.length - 1 - last.at;
+      assert.deepEqual([h.date, h.direction, h.detail], [ds[last.at], last.dir, ago === 0 ? "fired on the latest bar" : `fired ${ago} bar${ago === 1 ? "" : "s"} ago`], `${what} ${h.subject}`);
+      assert.ok(h.date! <= axis[hi - 1], "no crossing from after the range");
+      held++;
+    }
+  }
+  assert.equal(held, 8);
+  assert.deepEqual(await ADAPTERS[sc.kind]({ ...base, datePreset: undefined, dateRange: { start: axis[axis.length - 200], end: axis.at(-1) } }), [], "under a year of days: no pair is read");
+
+  // ── Evaluate, the page's Pair mode: each crossing up out of oversold inside the range, from its warm-up on.
+  const D = OSC_SCREEN_DEFAULTS;
+  for (const [what, lo, hi] of [["ten years", from10, axis.length], ["a range that ends early", from3, to3]] as [string, number, number][]) {
+    const out = await OSC_EVALUATE({ mode: "pair", pairTickerA: "AAA", pairTickerB: "BBB", selectedTicker: "", filteredAllTickers: [], dateRange: { start: axis[lo], end: axis[hi - 1] }, frequency: "daily", ht: "daily", hourlyRun: false,
+      runMetric: null, closeOnlyRun: false, subMode: "stoch", stochSignalMode: "cross_out_of_band", stochK: D.stochK, stochSmoothK: D.stochSmoothK, stochSmoothD: D.stochSmoothD, stochOS: D.stochOS, stochOB: D.stochOB,
+      ewoFast: D.ewoFast, ewoSlow: D.ewoSlow, ewoThreshPct: D.ewoThreshPct, evalSide: "long", targetReturn: 0.05, minHold: 0 }) as { result: any; priceContext: any };
+    const c = ratio.slice(lo, hi), ds = axis.slice(lo, hi), want = crossings(c, D.stochK, D.stochSmoothK, D.stochSmoothD, D.stochOS, D.stochOB, D.stochK + D.stochSmoothK + D.stochSmoothD + 5).filter((x) => x.dir === 1);
+    assert.deepEqual([out.priceContext.mode, out.priceContext.dates.length, out.priceContext.dates[0], out.priceContext.dates.at(-1), out.priceContext.globalIndices[0]], ["pair", hi - lo, axis[lo], axis[hi - 1], lo], `${what}: the bars read`);
+    assert.deepEqual(out.result.signals.map((x: any) => x.date), want.map((x) => ds[x.at]), `${what}: each signal's bar`);
+    assert.ok(want.length >= 10, `${want.length} crossings`);
+    for (const [i, x] of want.entries()) near(out.result.signals[i].entryPrice, c[x.at], `${what}: signal ${i + 1}'s entry is the ratio`);
+  }
+  const short = await OSC_EVALUATE({ mode: "pair", pairTickerA: "AAA", pairTickerB: "BBB", selectedTicker: "", filteredAllTickers: [], dateRange: { start: axis[axis.length - 200], end: axis.at(-1) }, frequency: "daily", ht: "daily", hourlyRun: false,
+    runMetric: null, closeOnlyRun: false, subMode: "stoch", stochSignalMode: "cross_out_of_band", stochK: D.stochK, stochSmoothK: D.stochSmoothK, stochSmoothD: D.stochSmoothD, stochOS: D.stochOS, stochOB: D.stochOB,
+    ewoFast: D.ewoFast, ewoSlow: D.ewoSlow, ewoThreshPct: D.ewoThreshPct, evalSide: "long", targetReturn: 0.05, minHold: 0 });
+  assert.ok(short && "note" in short, "under a year of days: the page's own note");
+});
