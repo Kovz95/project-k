@@ -28,6 +28,9 @@ export interface SavedChartSpec {
    *  pane of their own (with the price pane's indicators when `copyIndicators`), or `overlay` on the price pane, which
    *  then reads as Compare %. `label` is the page's label for the name ("AAA · Its name"). None by default. */
   compared?: { ticker: string; mode: "below" | "overlay"; copyIndicators: boolean; label: string }[];
+  /** Alert-engine expressions drawn on a metric's pane (one of `metrics` after the price), as Charts' hand-off puts a
+   *  research run's indicators on the metric it ran on (components/ChartArea → lib/handoffApply). None by default. */
+  paneIndicators?: { metric: string; expressions: string[] }[];
 }
 
 /** A fresh Charts page's own settings, the price alone. */
