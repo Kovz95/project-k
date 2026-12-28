@@ -17,6 +17,7 @@ import { MA_CROSS_DEFAULTS, MA_INDICATOR_SOURCES, MA_SIGNAL_FAMILIES, MA_SIGNAL_
 import { RSI_REGIME_DEFAULTS } from "../client/src/lib/rsiRegimeDefaults";
 import { OSCILLATORS_DEFAULTS } from "../client/src/lib/oscillatorsDefaults";
 import { JUDGE_PRESETS } from "../client/src/lib/pairRankPresets";
+import { DAILY_METHODS } from "../client/src/lib/dailyRank";
 import { NEW_PIPE, pipeJudgeSpec, withAddedStep, withStepInd, withUse } from "../client/src/lib/pairRankJudgeBuild";
 import { SCREENER_TEMPLATES, screenerPresetBody, stockScreenCondition, stockScreenIndicator, stockScreenTemplateConditions } from "../client/src/lib/stockScreenerDefaults";
 import { STARTER_JUDGES } from "../client/src/lib/pairRankPipe";
@@ -464,7 +465,7 @@ function mountSite(app: express.Express) {
   app.get("/api/abs-direction", (_req, res) => void res.json({ computedAt: "2026-12-23T22:40:00Z", rows: { AAA: [3, "++0+-", 12, "2026-12-23", 1] } }));
   app.get("/api/abs-direction/symbols", (req, res) => void res.json({ rows: String(req.query.s).includes("OFF") ? { OFF: [-5, "-----", 1, "2026-12-23", 0] } : {} }));
   app.get("/api/daily-ranks", (_req, res) => void res.json({ setups: [{
-    id: 1, name: "Office", list: ["AAA", "BBB"], spec: { groupLabel: "Office REITs", judging: { label: "Trend" }, within: null }, enabled: true,
+    id: 1, name: "Office", list: ["AAA", "BBB"], spec: { group: { kind: "workbook" }, groupLabel: "Office REITs", judging: { id: "trend", label: "Trend" }, within: null }, enabled: true,
     date: "2026-12-23", lists: 40, live: 12, last: { at: "2026-12-23T23:06:00Z", ok: true, status: "ranked 3", ms: 900 },
   }], big: "x".repeat(10) }));
   app.get("/api/daily-ranks/setups/:id/latest", (req, res) => (req.params.id !== "1" ? void res.status(404).json({ error: "unknown setup" }) : void res.json({
@@ -3201,19 +3202,37 @@ test("the tools that change something: only with the box ticked, each as the sit
   assert.match((await run("save_list", { action: "rename", name: "nope", new_name: "x" })).error!, /no list named "nope"/);
 
   // ── save_daily_ranks_list: the spec the page's editor sends; a change of name alone sends none ──
+  // The group's members, as the nightly job's resolver reads them (research-daily-group, run for real in page-runs).
+  const member = (t: string, inWorkbook = true, sub = "Office REITs") => ({ t, name: t, inWorkbook, levels: { sector: "Real Estate", subindustry: sub } });
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("OFF1", false)] };
   site.runs.length = 0;
+  site.tryPosts.length = 0;
   const dr = (await run("save_daily_ranks_list", { name: "Watch ranked", group: "basket:watchlist", judging: "cheap", within: "subindustry", average_days: 1 })).data;
   assert.deepEqual(site.runs[0], { path: "/api/daily-ranks/setups", body: { name: "Watch ranked", spec: { group: { kind: "basket", id: watch.id }, groupLabel: "Watchlist", judging: { id: "cheap" }, within: "subindustry", smooth: 1 } } });
-  assert.deepEqual(dr, { saved: true, id: 2, name: "Watch ranked", on: true, group: "Watchlist", judging: "Cheaper outright", within: "subindustry", average_days: 1, ranking: "started now; daily_ranks reads it in a few minutes", running_now: 2 });
+  assert.deepEqual(site.tryPosts, [{ screenId: "research-daily-group", spec: { group: { kind: "basket", id: watch.id }, levels: [], geo: false }, fresh: true }], "the group's members read before the save, as the editor's preview reads them");
+  assert.deepEqual(dr, { saved: true, id: 2, name: "Watch ranked", on: true, group: "Watchlist", judging: "Cheaper outright", within: "subindustry", average_days: 1, names: 3, pairs: 3, within_groups: 1, note: "1 outside your workbook have no multiples or estimates, so this way of judging can't rank them", ranking: "started now; daily_ranks reads it in a few minutes", running_now: 2 });
   await run("save_daily_ranks_list", { name: "Book", group: "book:long", judging: "trend" });
-  assert.deepEqual(site.runs[1].body.spec, { group: { kind: "book", side: "long" }, groupLabel: "Long/Short Book: longs", judging: { id: "trend" }, within: null, smooth: 5 });
+  assert.deepEqual(site.runs[1].body.spec, { group: { kind: "book", side: "long" }, groupLabel: "Long/Short Book · Longs", judging: { id: "trend" }, within: null, smooth: 5 }, "the editor's own name for the group");
   const off = (await run("save_daily_ranks_list", { name: "Office", list: "office", on: false })).data;
   assert.deepEqual(site.runs[2], { path: "/api/daily-ranks/setups/1", body: { name: "Office", enabled: false } }, "nothing about the ranking changes, so no spec is sent and its history goes on");
   assert.deepEqual([off.on, off.changed, "history" in off], [false, true, false]);
   const rejudged = (await run("save_daily_ranks_list", { name: "Office", list: "Office", judging: "cheap" })).data;
   assert.deepEqual(site.runs[3].body.spec.judging, { id: "cheap" });
   assert.match(rejudged.history, /a new history starts/);
-  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook" })).error!, /a new list needs its `group` and its `judging`/);
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook" })).error!, /a new list needs its `group` \(or a `built_group`\) and its `judging`/);
+  // The editor's Save is held to its preview's counts.
+  const runsBefore = site.runs.length;
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB")] };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "trend" })).error!, /the group has 2 names: a list needs at least 3, so nothing was saved/);
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("CCC", true, "Retail REITs"), member("HELD", true, "Retail REITs")] };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "trend", within: "subindustry" })).error!, /the group has 4 names, 0 of them in subindustry groups of 3 or more: a list needs at least 3/);
+  site.tryData["research-daily-group"] = { members: Array.from({ length: 1001 }, (_, i) => member(`N${i}`)) };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "trend" })).error!, /the group has 1,001 names: the limit is 1,000; narrow it or give largest \(the page's Top N\), so nothing was saved/);
+  const harsiMax = DAILY_METHODS.find((m) => m.id === "harsi")!.maxNames!;
+  site.tryData["research-daily-group"] = { members: Array.from({ length: harsiMax + 1 }, (_, i) => member(`N${i}`)) };
+  assert.match((await run("save_daily_ranks_list", { name: "x", group: "workbook", judging: "harsi" })).error!, new RegExp(`the limit is ${harsiMax.toLocaleString("en-US")} for .*, which reads every pair's own chart`));
+  assert.equal(site.runs.length, runsBefore, "nothing sent for a refusal");
+  site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("OFF1", false)] };
   assert.match((await run("save_daily_ranks_list", { name: "x", group: "basket:nope", judging: "trend" })).error!, /no saved list "nope"/);
   assert.match((await run("save_daily_ranks_list", { name: "x", group: "tickers:AAA", judging: "trend" })).error!, /group is one of: workbook, book:all/);
   assert.match((await run("save_daily_ranks_list", { name: "x", list: "nope", on: true })).error!, /no Daily Ranks list "nope"/);
@@ -3245,6 +3264,77 @@ test("the tools that change something: only with the box ticked, each as the sit
   await run("save_daily_ranks_list", { name: "By mix", group: "workbook", composite: "mix" });
   assert.deepEqual(site.runs[0].body.spec, { group: { kind: "workbook" }, groupLabel: "Whole workbook", judging: { id: "saved", label: "Mix", specs: [{ id: "mom", weight: 2, sign: -1, params: { l1: 21 } }, { id: "rsi", weight: 1, sign: 1 }], combine: { rule: "vote", minAgree: 0.5, voteTau: 0.1 }, confMin: 0.5, tau: 0.1 }, within: null, smooth: 5 },
     "the editor's judging by a composite: the list's own copy of its judges");
+  // ── save_daily_ranks_list's built_group: the editor's Build a group (the group control from blank, its serialize, then
+  // lib/dailySetupChecks builtDailyGroup), each word held to what the group's pool holds ──
+  {
+    const GS = await import("@/lib/groupScope"), CF = await import("@/lib/classFilterCore");
+    const pool = (over: Record<string, unknown> = {}) => ({
+      members: [member("AAA"), member("BBB"), member("OFF1", false)],
+      levels: [{ key: "sector", label: "Sector" }, { key: "industry", label: "Industry" }, { key: "subindustry", label: "Subindustry" }],
+      values: { sector: ["Real Estate"], subindustry: ["Office REITs", "Retail REITs"] }, nations: ["United Kingdom", "United States"], exchanges: ["LSE", "NYSE"], ...over,
+    });
+    // The editor's way, by hand: the control's blank start (initialScopeState), its source switch (which clears the
+    // levels and the geography), each pick, typed names as addManual keeps them, serialize, and the editor's group memo.
+    const editorGroup = (src: "global" | "workbook", picks: Record<string, string[]>, nations: string[], exchanges: string[], limit: number | null, manual: string[]) => {
+      let st = GS.initialScopeState();
+      if (src !== st.source) st = { ...st, source: src, filters: CF.emptyClassFilters(), nations: new Set(), exchanges: new Set() };
+      for (const [k, v] of Object.entries(picks)) st.filters = { ...st.filters, [k]: new Set(v) };
+      st.nations = new Set(nations); st.exchanges = new Set(exchanges); st.limit = limit; st.manual = new Set(manual.map((m) => m.trim().toUpperCase()));
+      const ser = { source: st.source, filters: CF.serializeClassFilters(st.filters), nations: [...st.nations], exchanges: [...st.exchanges], manual: [...st.manual], limit: st.limit };
+      const filters = Object.fromEntries(Object.entries(ser.filters as Record<string, string[]>).filter(([, v]) => v.length));
+      return { kind: "filter", source: ser.source, filters, nations: ser.nations, exchanges: ser.exchanges, manual: ser.manual, limit: ser.limit };
+    };
+    site.tryData["research-daily-group"] = pool();
+    const runsAt = site.runs.length;
+    assert.match((await run("save_daily_ranks_list", { name: "G", group: "workbook", built_group: { levels: { sector: ["Real Estate"] } }, judging: "trend" })).error!, /give group or built_group, one of the two/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: {}, judging: "trend" })).error!, /a built group needs values at a level, countries, exchanges or names: the page's Build starts empty/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { names: ["A/B"] }, judging: "trend" })).error!, /not tickers: A\/B/);
+    assert.ok((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { region: ["Europe"] } }, judging: "trend" })).error, "a level the page doesn't have");
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { economy: ["Finance"] } }, judging: "trend" })).error!, /the workbook's levels are sector \(Sector\), industry \(Industry\), subindustry \(Subindustry\): not economy/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { subindustry: ["Office"] } }, judging: "trend" })).error!, /no name in the workbook has the subindustry "Office": "Office REITs" is close/);
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { from: "global", countries: ["France"] }, judging: "trend" })).error!, /no name in the Global Universe has the country "France"$/);
+    site.tryData["research-daily-group"] = pool({ members: [member("AAA")] });
+    assert.match((await run("save_daily_ranks_list", { name: "G", built_group: { levels: { sector: ["Real Estate"] } }, judging: "trend" })).error!, /the group has 1 names: a list needs at least 3/);
+    assert.equal(site.runs.length, runsAt, "nothing sent for a refusal");
+    // Another spelling is read as the pool spells it, and the group read again with it.
+    site.tryData["research-daily-group"] = pool();
+    site.tryPosts.length = 0;
+    const b1 = (await run("save_daily_ranks_list", { name: "Office build", built_group: { from: "global", levels: { sector: ["real estate"], subindustry: ["Office REITs", "Retail REITs"] }, countries: ["united states"], largest: 50, names: [" off9 "] }, judging: "trend" })).data;
+    const g1 = editorGroup("global", { sector: ["Real Estate"], subindustry: ["Office REITs", "Retail REITs"] }, ["United States"], [], 50, ["OFF9"]);
+    assert.deepEqual(site.runs.at(-1), { path: "/api/daily-ranks/setups", body: { name: "Office build", spec: { group: g1, groupLabel: "Real Estate +3 and 1 typed", judging: { id: "trend" }, within: null, smooth: 5 } } }, "the editor's group and its name for it");
+    const posts = site.tryPosts as { screenId: string; spec: Record<string, any> }[];
+    assert.deepEqual(posts.map((x) => [x.screenId, x.spec.group.filters.sector, x.spec.group.nations, x.spec.levels, x.spec.geo]), [
+      ["research-daily-group", ["real estate"], ["united states"], ["sector", "subindustry"], true],
+      ["research-daily-group", ["Real Estate"], ["United States"], [], false],
+    ], "read once as asked, then again with the pool's spellings");
+    assert.deepEqual(posts[1].spec.group, g1);
+    assert.deepEqual([b1.saved, b1.group, b1.names, b1.pairs, "note" in b1], [true, "Real Estate +3 and 1 typed", 3, 3, false], "trend reads no multiples, so the name off the workbook is ranked");
+    // Exact words: read once. Names alone.
+    site.tryPosts.length = 0;
+    await run("save_daily_ranks_list", { name: "Typed", built_group: { names: ["aaa", "BBB", "OFF1", "OFF9"] }, judging: "cheap" });
+    assert.deepEqual([site.tryPosts.length, site.runs.at(-1)!.body.spec.group, site.runs.at(-1)!.body.spec.groupLabel], [1, editorGroup("workbook", {}, [], [], null, ["aaa", "BBB", "OFF1", "OFF9"]), "AAA, BBB +2"]);
+    // Changing a list's group to a built one.
+    site.tryPosts.length = 0;
+    const rebuiltRun = await run("save_daily_ranks_list", { name: "Office", list: "Office", built_group: { levels: { subindustry: ["Retail REITs"] } } });
+    assert.equal(rebuiltRun.error, null);
+    const rebuilt = rebuiltRun.data;
+    assert.deepEqual([site.runs.at(-1)!.path, site.runs.at(-1)!.body.spec.group, site.runs.at(-1)!.body.spec.groupLabel], ["/api/daily-ranks/setups/1", editorGroup("workbook", { subindustry: ["Retail REITs"] }, [], [], null, []), "Retail REITs"]);
+    assert.match(rebuilt.history, /a new history starts/);
+    const editor = fs.readFileSync("client/src/components/dailyRanks/SetupEditor.tsx", "utf8");
+    for (const line of [
+      "return builtDailyGroup(scope.serialize());",
+      "const groupLabel = useMemo(() => dailyGroupLabel(group, basketName, was), [group, basketName, was]);",
+      "const basketName = useMemo(() => dailyBasketNames(baskets), [baskets]);",
+      "const inGroups = useMemo(() => dailyInGroups(members, within, members.length), [within, members]);",
+      "const { n, outside, readsWorkbook, pairs, limit, tooFew, tooMany } = dailyGroupFit(members, within, judging, preview.state === \"ok\", inGroups);",
+      "const canSave = !!spec && preview.state === \"ok\" && !tooFew && !tooMany && !saving;",
+      "resolveDailyGroup(JSON.parse(key))",
+      "useEffect(() => { if (scope.start !== \"blank\") scope.setStart(\"blank\"); }, [scope.start, scope.setStart]);",
+    ]) assert.ok(editor.replace(/\r\n/g, "\n").includes(line), `the Daily Ranks editor still reads: ${line}`);
+    assert.ok(fs.readFileSync("client/src/lib/useGroupScope.ts", "utf8").includes("const s = symbol.trim().toUpperCase();"), "typed names as addManual keeps them");
+    site.tryData["research-daily-group"] = { members: [member("AAA"), member("BBB"), member("OFF1", false)] };
+  }
+
   const compsListed = (await run("delete_saved", { kind: "pair_composite" })).data;
   assert.deepEqual(compsListed.saved.map((x: Record<string, unknown>) => [x.name, x.judges, x.combine]), [["Mix", 2, "vote"], ["Fade", JUDGE_PRESETS.find((p) => p.id === "reversion")!.specs.length, "mean"]]);
   const compGone = (await run("delete_saved", { kind: "pair_composite", which: "fade" })).data;

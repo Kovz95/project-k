@@ -2863,6 +2863,29 @@ test("research-wall-tiles: a wall's names as the Walls page reads them (lib/wall
   } finally { hiddenWb = []; }
 });
 
+test("research-daily-group: a Daily Ranks group's members by the nightly job's own resolver (lib/dailyGroup), and what a built group can be", async () => {
+  const run = async (spec: unknown) => (await import("../server/alerts/research")).RESEARCH["research-daily-group"](spec as any) as Promise<any>;
+  const DG = await import("@/lib/dailyGroup");
+  const built = (source: "global" | "workbook", filters: Record<string, string[]>, more: Record<string, unknown> = {}) => ({ kind: "filter", source, filters, nations: [], exchanges: [], manual: [], limit: null, ...more });
+  hiddenWb = ["FLAT"];
+  try {
+    const g = built("global", { sector: ["REIT"] });
+    const r = await run({ group: g, levels: ["sector", "subsector", "subindustry"], geo: true });
+    assert.deepEqual(r.members, await DG.resolveDailyGroup(g as never, true), "the nightly job's own members");
+    assert.deepEqual(r.members.map((m: any) => [m.t, m.inWorkbook]), [["OFF1", false], ["OFF3", false], ["UP1", true], ["UP2", true], ["MID", true], ["DN1", true], ["DN2", true], ["SHORT", true]],
+      "the Global rows first, then the workbook's; OFF2 no longer listed, FLAT hidden");
+    assert.deepEqual(r.levels.map((l: { key: string }) => l.key), ["economy", "sector", "subsector", "industryGroup", "industry", "subindustry"]);
+    assert.deepEqual(r.values, { sector: ["REIT"], subsector: ["Office", "Retail"], subindustry: ["Office"] }, "what the pool holds at each level asked (the hidden name's level is not in it)");
+    assert.deepEqual([r.nations, r.exchanges], [[], []]);
+    const w = await run({ group: { kind: "workbook" } });
+    assert.deepEqual([w.members.map((m: { t: string }) => m.t), "levels" in w], [["UP1", "UP2", "MID", "DN1", "DN2", "SHORT"], false], "the whole workbook, less the hidden name; no pool for a group that isn't built");
+    const ws = await run({ group: built("workbook", { subsector: ["Office"] }), levels: ["subsector"] });
+    assert.deepEqual([ws.members.map((m: { t: string }) => m.t), "nations" in ws, ws.values], [["UP1", "MID", "DN1", "SHORT"], false, { subsector: ["Office", "Retail"] }], "a workbook group reads the workbook alone");
+    assert.deepEqual((await run({ group: built("global", {}, { manual: ["OFF1", "ZZZ"] }) })).members.map((m: any) => [m.t, m.inWorkbook]), [["OFF1", false], ["ZZZ", false]], "typed names alone are the group");
+    assert.deepEqual((await run({ group: built("workbook", { sector: ["REIT"] }, { limit: 2 }) })).members.map((m: { t: string }) => m.t), ["UP1", "UP2"], "Top N");
+  } finally { hiddenWb = []; }
+});
+
 test("global_universe: Universe › Global's rows with their report columns, its filters, sort and group headers, by the page's own code", async () => {
   const run = (spec: unknown) => pageRun("research-global-universe", spec);
   const [MC, FP] = await Promise.all([import("@/lib/metricCatalog"), import("@/lib/fundamentalPeriods")]);

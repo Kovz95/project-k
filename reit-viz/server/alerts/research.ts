@@ -427,6 +427,28 @@ const momentum: ResearchRun = async (spec) => {
 // spec: lib/savedChart SavedChartSpec.
 const chartState: ResearchRun = async (spec) => (await import("@/lib/savedChart")).buildSavedChart(spec);
 
+// ── A Daily Ranks group's members (Daily Ranks › New list / Change): the nightly job's own resolver (lib/dailyGroup
+// resolveDailyGroup, read fresh as the job reads it), which the editor's preview runs too. For a built group also the
+// levels its pool shows and what the pool holds at each asked level, country and exchange (the workbook and the Global
+// rows the resolver reads), which the connector's save_daily_ranks_list holds a group's words to. Nothing is saved.
+// spec: { group: DailyGroup, levels?: string[], geo?: boolean }.
+const dailyGroupRun: ResearchRun = async (spec) => {
+  const [DG, WT, GS, CT] = await Promise.all([import("@/lib/dailyGroup"), import("@/lib/fetchWorkbookTickers"), import("@/lib/groupScope"), import("@/lib/classTaxonomy")]);
+  const group = spec.group;
+  if (!group?.kind) throw new Error("a group is needed");
+  const members = await DG.resolveDailyGroup(group, true);
+  const out: Record<string, unknown> = { members };
+  if (group.kind === "filter") {
+    const pool = GS.mergeScopePool(group.source, (await WT.fetchWorkbookTickers()) as any[], await DG.dailyFilterGlobal(group));
+    const tax = CT.computeClassTaxonomy(pool as any[]);
+    const distinct = (k: string) => [...new Set(pool.map((r: any) => String(r[k] ?? "").trim()).filter(Boolean))].sort();
+    out.levels = tax.keys.map((k) => ({ key: k, label: tax.label(k) }));
+    out.values = Object.fromEntries(((spec.levels ?? []) as string[]).map((k) => [k, distinct(k)]));
+    if (spec.geo) { out.nations = distinct("nation"); out.exchanges = distinct("exchange"); }
+  }
+  return out;
+};
+
 // ── A wall's names (Chart Walls): what its tiles are, read as the Walls page reads them (lib/walls useWallTickers'
 // pieces and resolveWallTickers): the workbook rows with the reclassifications, a global group's Global rows, and the
 // names hidden on the workbook and, for a global group, on the Global Universe. Also what its group can be: the levels
@@ -1188,4 +1210,5 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-pca": pcaRun,
   "research-chart-state": chartState,
   "research-wall-tiles": wallTiles,
+  "research-daily-group": dailyGroupRun,
 };

@@ -81,6 +81,7 @@
     {"what": "The list's Track record and Over time tabs", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Sizes from the ranks", "is": "tool", "tools": ["daily_ranks"]},
     {"what": "Save or change a list; rank it now", "is": "tool", "tools": ["save_daily_ranks_list", "run_now"]},
+    {"what": "Build a list's group (levels, countries, exchanges, Top N, names typed in), held to the editor's counts", "is": "tool", "tools": ["save_daily_ranks_list"]},
     {"what": "Delete a Daily Ranks list", "is": "tool", "tools": ["delete_saved"]}
   ] },
   { "group": "Ranks", "page": "Pair Rank", "at": ["/pair-rank", "/pair-ratios"], "does": [

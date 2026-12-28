@@ -41,15 +41,44 @@ export const wallShown = (w: Wall): Record<string, unknown> => {
  *  at the classification levels (OR within a level, AND across), countries and exchanges, the largest N by market cap,
  *  and names typed in. */
 const groupLevels = Object.fromEntries(ALL_CLASS_KEYS.map((k) => [k, z.array(z.string().min(1).max(120)).min(1).max(60).optional()])) as Record<ClassKey, z.ZodOptional<z.ZodArray<z.ZodString>>>;
-export const wallGroupArg = z.object({
-  from: z.enum(["global", "workbook"]).default("global"),
+export const groupArgOf = (from: "global" | "workbook") => z.object({
+  from: z.enum(["global", "workbook"]).default(from),
   levels: z.object(groupLevels).strict().optional(),
   countries: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
   exchanges: z.array(z.string().min(1).max(60)).min(1).max(60).optional(),
   largest: z.number().int().min(1).max(10000).optional(),
   names: z.array(z.string().min(1).max(40)).min(1).max(200).optional(),
 }).strict();
+/** A wall's group starts from the Global Universe (pages/Walls setSource "class"). */
+export const wallGroupArg = groupArgOf("global");
 export type WallGroupAsk = z.infer<typeof wallGroupArg>;
+
+/** A group's values as given: each level with values, its values once each. */
+export const groupLevelsAsked = (g: WallGroupAsk): [ClassKey, string[]][] =>
+  Object.entries(g.levels ?? {}).filter(([, v]) => v?.length).map(([k, v]) => [k as ClassKey, [...new Set(v!.map((x) => x.trim()))]] as [ClassKey, string[]]);
+
+/** What a group's pool holds, as a worker run answers it (research-wall-tiles, research-daily-group). */
+export type GroupPool = { levels?: { key: ClassKey; label: string }[]; values?: Record<string, string[]>; nations?: string[]; exchanges?: string[] };
+
+/** A group's words read against what its pool holds: an exact value as it is, another spelling of one as the pool spells
+ *  it, and anything else refused with the values that contain it; a level the pool doesn't show is refused with the
+ *  ones it does. */
+export function groupWordsRead(levels: [ClassKey, string[]][], nations: string[], exchanges: string[], got: GroupPool, pool: string): { levels: [ClassKey, string[]][]; nations: string[]; exchanges: string[] } {
+  const shown = (got.levels ?? []).map((l) => l.key);
+  const off = levels.filter(([k]) => !shown.includes(k)).map(([k]) => k);
+  if (off.length) throw new Error(`the ${pool}'s levels are ${(got.levels ?? []).map((l) => `${l.key} (${l.label})`).join(", ")}: not ${off.join(", ")}`);
+  const spelt = (asked: string[], have: string[], what: string): string[] => asked.map((v) => {
+    if (have.includes(v)) return v;
+    const hit = have.find((h) => h.trim().toLowerCase() === v.trim().toLowerCase());
+    if (hit) return hit;
+    const near = have.filter((h) => h.toLowerCase().includes(v.trim().toLowerCase())).slice(0, 8);
+    throw new Error(`no name in the ${pool} has ${what} "${v}"${near.length ? `: ${near.map((x) => `"${x}"`).join(", ")} ${near.length > 1 ? "are" : "is"} close` : ""}`);
+  });
+  return {
+    levels: levels.map(([k, v]) => [k, spelt(v, got.values?.[k] ?? [], `the ${k}`)] as [ClassKey, string[]]),
+    nations: spelt(nations, got.nations ?? [], "the country"), exchanges: spelt(exchanges, got.exchanges ?? [], "the exchange"),
+  };
+}
 
 /** The scope the group editor stores for a group (WallGroupEditor's onChange: `{ source, filters, nations, exchanges,
  *  limit, manual? }`, the filters as useGroupScope serializes them, every level), from its values as given. */
@@ -70,7 +99,7 @@ export const groupShown = (sc: SavedScope): Record<string, unknown> => {
 };
 
 /** What the Walls page's resolution reads a group wall as (server/alerts/research.ts research-wall-tiles). */
-type WallTilesRun = { tickers: string[]; priceOnly: string[]; levels?: { key: ClassKey; label: string }[]; values?: Record<string, string[]>; nations?: string[]; exchanges?: string[] };
+type WallTilesRun = GroupPool & { tickers: string[]; priceOnly: string[] };
 
 export function wallTools(k: Kit): void {
   const { tool, d, api, need, upper, okTicker, workbook } = k;
@@ -79,19 +108,9 @@ export function wallTools(k: Kit): void {
   const same = (a: string, b: string) => a.trim().toLowerCase() === b.trim().toLowerCase();
   const uniq = (xs: string[]) => [...new Set(xs.map((x) => x.trim()))];
 
-  /** A group's words read against what the wall's own pool holds: an exact value as it is, another spelling of one
-   *  as the pool spells it, and anything else refused with the values that contain it. */
-  const spelt = (asked: string[], have: string[], what: string, pool: string): string[] => asked.map((v) => {
-    if (have.includes(v)) return v;
-    const hit = have.find((h) => same(h, v));
-    if (hit) return hit;
-    const near = have.filter((h) => h.toLowerCase().includes(v.trim().toLowerCase())).slice(0, 8);
-    throw new Error(`no name in the ${pool} has ${what} "${v}"${near.length ? `: ${near.map((x) => `"${x}"`).join(", ")} ${near.length > 1 ? "are" : "is"} close` : ""}`);
-  });
-
   /** A group wall: its group read the Walls page's way, in the screens' worker, then held to what the pool holds. */
   const groupWall = async (name: string, metric: string, layout: GridLayout, g: WallGroupAsk, ctx: Ctx) => {
-    const levels = Object.entries(g.levels ?? {}).filter(([, v]) => v?.length).map(([k2, v]) => [k2 as ClassKey, uniq(v!)] as [ClassKey, string[]]);
+    const levels = groupLevelsAsked(g);
     const manual = uniq((g.names ?? []).map(upper));
     if (!levels.length && !g.countries && !g.exchanges && !manual.length) {
       throw new Error("a group needs values at a level, countries, exchanges or names: a wall's group starts blank, and a blank group has no names");
@@ -100,18 +119,16 @@ export function wallTools(k: Kit): void {
     if (bad.length) throw new Error(`not tickers: ${bad.join(", ")}`);
     const wallOf = (scope: SavedScope) => wallFromTickers(name, [], { metric, source: { kind: "class", scope }, layout }, 0, "ask");
     const read = async (scope: SavedScope): Promise<WallTilesRun | null> => {
-      const run = await tryRun("research-wall-tiles", { wall: wallOf(scope), levels: levels.map(([k2]) => k2), geo: !!(g.countries || g.exchanges) }, false, ctx);
+      // Read fresh: a classification or a hidden name can change within the data day.
+      const run = await tryRun("research-wall-tiles", { wall: wallOf(scope), levels: levels.map(([k2]) => k2), geo: !!(g.countries || g.exchanges) }, true, ctx);
       return run.status === "running" ? null : (run.data as WallTilesRun);
     };
     const asked = wallGroupScope(g, levels, uniq(g.countries ?? []), uniq(g.exchanges ?? []), manual);
     const first = await read(asked);
     if (!first) return null;
     const pool = g.from === "global" ? "Global Universe" : "workbook";
-    const shown = (first.levels ?? []).map((l) => l.key);
-    const off = levels.filter(([k2]) => !shown.includes(k2)).map(([k2]) => k2);
-    if (off.length) throw new Error(`the ${pool}'s levels are ${(first.levels ?? []).map((l) => `${l.key} (${l.label})`).join(", ")}: not ${off.join(", ")}`);
-    const lv = levels.map(([k2, v]) => [k2, spelt(v, first.values?.[k2] ?? [], `the ${k2}`, pool)] as [ClassKey, string[]]);
-    const scope = wallGroupScope(g, lv, spelt(asked.nations ?? [], first.nations ?? [], "the country", pool), spelt(asked.exchanges ?? [], first.exchanges ?? [], "the exchange", pool), manual);
+    const words = groupWordsRead(levels, asked.nations ?? [], asked.exchanges ?? [], first, pool);
+    const scope = wallGroupScope(g, words.levels, words.nations, words.exchanges, manual);
     const r = JSON.stringify(scope) === JSON.stringify(asked) ? first : await read(scope);
     if (!r) return null;
     if (!r.tickers.length) throw new Error(`no name is in that group in the ${pool}${g.from === "workbook" && (g.countries || g.exchanges) ? " (a workbook group's countries and exchanges are the workbook's own: from global reads the Global Universe's)" : ""}: nothing was saved`);

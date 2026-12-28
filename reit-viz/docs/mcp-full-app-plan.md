@@ -336,6 +336,16 @@ Items 1 to 11 and 13 are live (2026-12-27, #286 to #299); 12, the judge builder,
    build a heavy one, so `run_now` doesn't take them: the connector starts no job a person can't start on a page.
    Nor does the Alerts page pause every alert a filter matches: it pauses one at a time, and `pause_alerts` already
    takes 50 ids a call from `list_alerts`' filters, so that line needs nothing.
+14. **Daily Ranks' Build a group** (2026-12-28): `save_daily_ranks_list` takes `built_group`, the editor's "Build a
+   group" (levels, countries, exchanges, Top N, names typed in; from the workbook, as the editor's group control opens,
+   or the Global Universe), each word held to what the group's pool holds as `save_wall`'s group is (`groupWordsRead`,
+   now shared). Every list it saves is held to the editor's counts first: the group's members read with the nightly
+   job's own resolver (`research-daily-group`, `lib/dailyGroup` `resolveDailyGroup`, read fresh), at least three (in
+   "within" groups of three), at most the judging's limit, and the answer says how many names and pairs, with the
+   editor's note on names off the workbook. Before, a list of two names or of 1,500 was saved and failed at night. The
+   editor's build, the group's name, the basket names and the counts moved as they stood into `lib/dailySetupChecks.ts`,
+   run against the old code on 4,000 random cases (20,000 checks: the same; 7 of 7 changes caught). The group's name is now the editor's
+   ("Long/Short Book · Longs", not the tool's own "Long/Short Book: longs").
 
 ### B. Run what the pages compute (in progress)
 
@@ -904,7 +914,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 278: 226 covered, 18 partly, 13 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 279: 227 covered, 18 partly, 13 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 39 covered, 0 partly, 1 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -981,6 +991,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | The list's Track record and Over time tabs | ✅ `daily_ranks` |
 |  | Sizes from the ranks | ✅ `daily_ranks` |
 |  | Save or change a list; rank it now | ✅ `save_daily_ranks_list`, `run_now` |
+|  | Build a list's group (levels, countries, exchanges, Top N, names typed in), held to the editor's counts | ✅ `save_daily_ranks_list` |
 |  | Delete a Daily Ranks list | ✅ `delete_saved` |
 | **Pair Rank** `/pair-rank` `/pair-ratios` | Rank a group by comparing every pair, with any judges | ✅ `run_page`, `page_runs` |
 |  | Validate the judges (walk-forward) | ✅ `run_page`, `page_runs` |

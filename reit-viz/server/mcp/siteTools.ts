@@ -40,7 +40,11 @@ import { getMaLines, MA_KEYS } from "@/lib/maLines";
 import { PRICE_METRIC } from "@/lib/chartViewLayout";
 import { BUILT_IN_VIEW_LABELS, chartViewToSave } from "@/lib/chartViews";
 import { savedWorkspaces, workspaceShown, type WorkspaceRow } from "./workspaces";
-import { wallKind } from "./wallTools";
+import { groupArgOf, groupLevelsAsked, groupWordsRead, wallKind, type GroupPool, type WallGroupAsk } from "./wallTools";
+import { deserializeClassFilters, serializeClassFilters } from "@/lib/classFilterCore";
+import { DAILY_METHODS, GROUP_LEVEL_LABEL, MAX_NAMES, MIN_NAMES, judgingOf, type DailyGroup, type DailyJudging, type DailySetupSpec, type GroupLevel } from "@/lib/dailyRank";
+import type { GroupMember } from "@/lib/dailyGroup";
+import { builtDailyGroup, dailyBasketNames, dailyGroupFit, dailyGroupLabel, dailyInGroups } from "@/lib/dailySetupChecks";
 import { pairTemplateKind } from "./corrTemplates";
 import { universalScreenKind } from "./universalScreens";
 import { SAVED_CHART_DEFAULTS, SAVED_CHART_FREQUENCIES, SAVED_CHART_HA_SMOOTH, SAVED_CHART_TYPES, type SavedChartSpec } from "@/lib/savedChartDefaults";
@@ -3400,40 +3404,70 @@ export function siteWriteTools(k: Kit): void {
   tool("save_daily_ranks_list", {
     title: "Save a Daily Ranks list",
     description: [
-      "Save a Daily Ranks list, or change one (`list` names it): a group of names the site ranks 1…N every trading night by comparing every pair. `group`: workbook, book:all, book:long, book:short, or basket:<saved list> (make a fixed set of names a saved list first).",
-      "`judging` is how a pair is decided: trend (ride relative strength), breakout, reversion (fade the extreme), valhist (cheap against its own history), cheap (the lower P/FFO), revisions (estimates rising), strengthrev (strength and estimates), balanced (strength, value and estimates) or harsi (the HARSI pullback). The valuation and estimate ones rank workbook names only.",
-      "Or `composite`: a composite of judges saved on Pair Rank (save_pair_composite), by name or id; the list keeps its own copy of the judges, as the page's editor does. "
+      "Save a Daily Ranks list, or change one (`list` names it): a group of names the site ranks 1…N every trading night by comparing every pair. `group`: workbook, book:all, book:long, book:short or basket:<saved list>; or `built_group`, the page's Build a group (as save_wall's `group`, from the workbook unless `from` is global). It is held to the editor's counts.",
+      "`judging`: trend (ride relative strength), breakout, reversion (fade the extreme), valhist (cheap against its own history), cheap (the lower P/FFO), revisions (estimates rising), strengthrev (strength and estimates), balanced (strength, value and estimates) or harsi (the HARSI pullback). The valuation and estimate ones rank workbook names only.",
+      "Or `composite`: one saved on Pair Rank (save_pair_composite), by name or id; the list keeps its own copy of its judges. "
         + "`within` compares a name only with others of its own sector or sub-industry. A new list is ranked at once (minutes); changing an existing one's group, judging, `within` or averaging starts a new history for it. " + NOT_A_FORECAST,
     ].join(" "),
     inputSchema: {
       name: z.string().min(1).max(80), list: z.string().max(80).optional().describe("The existing list to change; left out, a new one is made."),
-      group: z.string().max(160).optional(), judging: z.enum(DAILY_JUDGINGS).optional(), composite: z.string().min(1).max(120).optional(),
+      group: z.string().max(160).optional(), built_group: groupArgOf("workbook").optional(), judging: z.enum(DAILY_JUDGINGS).optional(), composite: z.string().min(1).max(120).optional(),
       within: z.enum([...DAILY_WITHIN, "everyone"]).optional(),
       average_days: z.union([z.literal(1), z.literal(5)]).optional().describe("Sessions the pair verdicts are averaged over: 5 (the site's default) or 1."), on: z.boolean().optional(),
     },
     annotations: { ...CHANGES, title: "Save a Daily Ranks list" },
-  }, (async (a: { name: string; list?: string; group?: string; judging?: (typeof DAILY_JUDGINGS)[number]; composite?: string; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }) => {
+  }, (async (a: { name: string; list?: string; group?: string; built_group?: WallGroupAsk; judging?: (typeof DAILY_JUDGINGS)[number]; composite?: string; within?: (typeof DAILY_WITHIN)[number] | "everyone"; average_days?: 1 | 5; on?: boolean }, ctx: Ctx) => {
     type Setup = { id: number; name: string; enabled: boolean; spec: Record<string, any> };
     if (a.judging && a.composite) throw new Error("give judging or composite, one of the two");
+    if (a.group?.trim() && a.built_group) throw new Error("give group or built_group, one of the two");
     const setups: Setup[] = need(await api.get("/api/daily-ranks"), "Daily Ranks")?.setups ?? [];
     const old = a.list?.trim() ? setups.find((s) => same(s.name, a.list!)) : undefined;
     if (a.list?.trim() && !old) throw new Error(`no Daily Ranks list "${a.list}" (there are: ${listed(setups)})`);
-    if (!old && (!a.group?.trim() || !(a.judging || a.composite))) throw new Error("a new list needs its `group` and its `judging` (or a `composite`)");
+    if (!old && (!(a.group?.trim() || a.built_group) || !(a.judging || a.composite))) throw new Error("a new list needs its `group` (or a `built_group`) and its `judging` (or a `composite`)");
     // components/dailyRanks/SetupEditor: a composite saved on Pair Rank, copied into the list's judging.
     const composite = a.composite ? findComposite(offeredComposites(need(await api.get(COMPOSITES_PATH), "Pair Rank's composites")?.value), a.composite) : null;
-    let group: Record<string, unknown> | undefined, groupLabel: string | undefined;
+    let group: DailyGroup | undefined, groupLabel: string | undefined;
+    // The editor's group name (lib/dailySetupChecks dailyGroupLabel), with the basket names as its menu holds them.
+    const labelOf = async (g: DailyGroup) => dailyGroupLabel(g, dailyBasketNames(g.kind === "basket" ? need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [] : []), (old?.spec as DailySetupSpec | undefined) ?? null);
     if (a.group?.trim()) {
       const g = a.group.trim(), book = /^book:(all|long|short)$/.exec(g), basket = /^basket:(.+)$/i.exec(g);
-      if (g === "workbook") { group = { kind: "workbook" }; groupLabel = "Whole workbook"; }
-      else if (book) { group = { kind: "book", side: book[1] }; groupLabel = book[1] === "all" ? "Long/Short Book" : `Long/Short Book: ${book[1]}s`; }
+      if (g === "workbook") group = { kind: "workbook" };
+      else if (book) group = { kind: "book", side: book[1] as "all" | "long" | "short" };
       else if (basket) {
         const lists: { id: string; name: string }[] = need(await api.get("/api/baskets"), "the saved lists")?.baskets ?? [];
         const l = lists.find((x) => x.id === basket[1].trim() || same(x.name, basket[1]));
         if (!l) throw new Error(`no saved list "${basket[1].trim()}" (there are: ${listed(lists)}): save_list makes one`);
         group = { kind: "basket", id: l.id };
-        groupLabel = l.name;
       } else throw new Error("group is one of: workbook, book:all, book:long, book:short, basket:<saved list>");
     }
+    // The editor's Build: the group control's state as a filter group (lib/dailySetupChecks builtDailyGroup), each word
+    // held to what the group's pool holds (the nightly job's own resolver reads it, research-daily-group).
+    const groupRun = async (g: DailyGroup, levels: string[] = [], geo = false): Promise<(GroupPool & { members: GroupMember[] }) | null> => {
+      // Read fresh: a list's members or a classification can change within the data day.
+      const run = await tryRun("research-daily-group", { group: g, levels, geo }, true, ctx);
+      return run.status === "running" ? null : (run.data as GroupPool & { members: GroupMember[] });
+    };
+    const BUSY_NOTE = { saved: false, running: true, note: "the site is busy with another run: call save_daily_ranks_list again with the same arguments" };
+    let preview: { members: GroupMember[] } | null = null;
+    if (a.built_group) {
+      const b = a.built_group, levels = groupLevelsAsked(b);
+      const manual = [...new Set((b.names ?? []).map((t) => upper(t.trim())))];
+      if (!levels.length && !b.countries && !b.exchanges && !manual.length) throw new Error("a built group needs values at a level, countries, exchanges or names: the page's Build starts empty");
+      const bad = manual.filter((t) => !okTicker(t));
+      if (bad.length) throw new Error(`not tickers: ${bad.join(", ")}`);
+      const built = (lv: [string, string[]][], nations: string[], exchanges: string[]) => builtDailyGroup({
+        source: b.from, filters: serializeClassFilters(deserializeClassFilters(Object.fromEntries(lv))), nations, exchanges, manual, limit: b.largest ?? null,
+      });
+      const asked = built(levels, [...new Set((b.countries ?? []).map((x) => x.trim()))], [...new Set((b.exchanges ?? []).map((x) => x.trim()))]);
+      const first = await groupRun(asked, levels.map(([k2]) => k2), !!(b.countries || b.exchanges));
+      if (!first) return BUSY_NOTE;
+      const ask = asked as Extract<DailyGroup, { kind: "filter" }>;
+      const words = groupWordsRead(levels, ask.nations ?? [], ask.exchanges ?? [], first, b.from === "global" ? "Global Universe" : "workbook");
+      group = built(words.levels, words.nations, words.exchanges);
+      preview = JSON.stringify(group) === JSON.stringify(asked) ? first : await groupRun(group);
+      if (!preview) return BUSY_NOTE;
+    }
+    if (group) groupLabel = await labelOf(group);
     // The spec whole, as the page's editor sends it; the route makes the judging from its id (normalizeSetupSpec)
     // and keeps the saved sizing settings. Left out when only the name or the switch changes.
     const respec = !!(group || a.judging || composite || a.within || a.average_days);
@@ -3443,11 +3477,28 @@ export function siteWriteTools(k: Kit): void {
       within: a.within ? (a.within === "everyone" ? null : a.within) : old?.spec.within ?? null,
       smooth: a.average_days ?? old?.spec.smooth ?? 5,
     } : undefined;
+    // The editor's Save is held to its preview's counts (lib/dailySetupChecks): the group's members read with the nightly
+    // job's own resolver, at least MIN_NAMES of them (in "within" groups of that many), at most the judging's limit.
+    let fit: ReturnType<typeof dailyGroupFit> | null = null, inGroups: ReturnType<typeof dailyInGroups> = null;
+    if (spec) {
+      preview ??= await groupRun(spec.group as DailyGroup);
+      if (!preview) return BUSY_NOTE;
+      // A way of judging by its id (as this tool sends it) is the page's method, as the server reads it (normalizeSetupSpec).
+      const method = DAILY_METHODS.find((m) => m.id === (spec.judging as { id: string }).id);
+      const judging = method ? judgingOf(method) : (spec.judging as DailyJudging);
+      const within = (spec.within ?? "") as GroupLevel | "";
+      inGroups = dailyInGroups(preview.members, within, preview.members.length);
+      fit = dailyGroupFit(preview.members, within, judging, true, inGroups);
+      const inG = inGroups ? `, ${inGroups.names} of them in ${GROUP_LEVEL_LABEL[within as GroupLevel]} groups of ${MIN_NAMES} or more` : "";
+      if (fit.tooFew) throw new Error(`the group has ${fit.n} names${inG}: a list needs at least ${MIN_NAMES}, so nothing was saved`);
+      if (fit.tooMany) throw new Error(`the group has ${fit.n.toLocaleString("en-US")} names: the limit is ${fit.limit.toLocaleString("en-US")}${fit.limit < MAX_NAMES ? ` for ${judging.label}, which reads every pair's own chart` : ""}; narrow it or give largest (the page's Top N), so nothing was saved`);
+    }
     const r = need(await api.post(old ? `/api/daily-ranks/setups/${old.id}` : "/api/daily-ranks/setups", { name: a.name.trim(), ...(spec ? { spec } : {}), ...(a.on === undefined ? {} : { enabled: a.on }) }), "saving the list");
     const s = r.setup as Setup & { hash?: string };
     const restarted = !!old && respec && (old as Setup & { hash?: string }).hash !== s.hash;
     return {
       saved: true, id: s.id, name: s.name, on: s.enabled, group: s.spec.groupLabel || s.spec.group?.kind, judging: s.spec.judging?.label ?? s.spec.judging?.id, within: s.spec.within ?? "everyone", average_days: s.spec.smooth,
+      ...(fit ? { names: fit.n, pairs: fit.pairs, ...(inGroups ? { within_groups: inGroups.groups } : {}), ...(fit.outside > 0 && fit.readsWorkbook ? { note: `${fit.outside} outside your workbook have no multiples or estimates, so this way of judging can't rank them` } : {}) } : {}),
       ...(old ? { changed: true, ...(restarted ? { history: "a new history starts: the old lists are kept under the old settings" } : {}) } : { ranking: "started now; daily_ranks reads it in a few minutes" }),
       running_now: r.state?.running ?? null,
     };
