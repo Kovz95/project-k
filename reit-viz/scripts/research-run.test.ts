@@ -6528,6 +6528,83 @@ test("Z-Score and Momentum on a pair: the ratio inside the date range, in the Op
 // ── Z-Score and Momentum widened (the plan's B5): the projected bars, pairs and the names as one basket ──
 import { subjectSettled as SETTLED } from "../server/mcp/researchSubject";
 
+// ── TVA on a pair: the ratio and leg A's volume inside the date range (the page read the ratio on every day both
+// legs have, with no volume before the range, until 2026-12-28) ──
+import { loadTvaWork as TVA_WORK } from "@/lib/tvaEngine";
+import { tvaEvaluateRun as TVA_EVALUATE } from "@/lib/tvaEvaluate";
+import { MIN_HISTORY_DAILY as TVA_MIN_DAILY } from "@/lib/tvaSweep";
+
+test("TVA on a pair: the ratio and leg A's volume inside the date range, in the Optimize load and in Evaluate", async () => {
+  const ratio = series.AAA.map((v, i) => v / series.BBB[i]);
+  // Leg A's volume as the site answers it (the fixture's own formula).
+  const volA = series.AAA.map((v, k) => Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))));
+  const from10 = axis.findIndex((d) => d >= (createDateRangeFromPreset("10y").start as string));
+  const from3 = axis.findIndex((d) => d >= (createDateRangeFromPreset("3y").start as string)), to3 = axis.length - 300;
+  const ranges: [string, unknown, number, number][] = [
+    ["ten years", createDateRangeFromPreset("10y"), from10, axis.length], ["a range that ends early", { start: axis[from3], end: axis[to3 - 1] }, from3, to3], ["All", { start: null, end: null }, 0, axis.length],
+  ];
+  const short = { start: axis[axis.length - 200], end: axis.at(-1) };
+  assert.ok(TVA_MIN_DAILY > 200 && TVA_MIN_DAILY <= 300, "the page's floor is about a year of days");
+  const st = (runMode: string, dateRange: unknown, over: Record<string, unknown> = {}) => ({ runMode, resampleMode: "daily", frequency: "daily", dateRange, pairTickerA: "", pairTickerB: "", variant: null, ...over }) as any;
+  const pairRow = { ticker: "AAA/BBB", name: "AAA/BBB", pairA: "AAA", pairB: "BBB" };
+  const heldWork = (w: any, lo: number, hi: number, what: string) => {
+    assert.ok(!("skip" in w), `${what}: ${w.skip}`);
+    assert.deepEqual([w.freq, w.workDates.length, w.workDates[0], w.workDates.at(-1), w.workGlobalIndices[0], w.workGlobalIndices.at(-1), w.workGlobalIndices.length], ["daily", hi - lo, axis[lo], axis[hi - 1], lo, hi - 1, hi - lo], `${what}: the bars read`);
+    assert.deepEqual([w.workPrices, w.dailyPrices], [ratio.slice(lo, hi), ratio.slice(lo, hi)], `${what}: the ratio`);
+    assert.deepEqual(w.workVolumes, volA.slice(lo, hi), `${what}: leg A's volume on those days`);
+    assert.ok(w.workVolumes.every((v: number) => v > 0), `${what}: no bar without volume`);
+  };
+
+  // ── Optimize: the page's load, for a Pair Combo row and for the page's Pair mode.
+  for (const [what, dateRange, lo, hi] of ranges) {
+    heldWork(await TVA_WORK(pairRow, st("pairCombo", dateRange), { globalDates: axis.slice(), combinedBasketDef: null }), lo, hi, `tva ${what}`);
+    heldWork(await TVA_WORK({ ticker: "AAA/BBB", name: "AAA/BBB" }, st("pair", dateRange, { pairTickerA: "AAA", pairTickerB: "BBB" }), { globalDates: axis.slice(), combinedBasketDef: null }), lo, hi, `tva ${what}, the page's Pair mode`);
+  }
+  // Under the page's floor inside the range: skipped as a name is, each with the page's reason; a leg without volume too.
+  assert.deepEqual([await TVA_WORK(pairRow, st("pairCombo", short), { globalDates: axis.slice(), combinedBasketDef: null }), await TVA_WORK({ ticker: "AAA", name: "AAA" }, st("basket", short), { globalDates: [], combinedBasketDef: null })],
+    [{ skip: "insufficient pair history" }, { skip: "insufficient history" }]);
+  assert.deepEqual(await TVA_WORK({ ticker: "NOVOL/BBB", name: "NOVOL/BBB", pairA: "NOVOL", pairB: "BBB" }, st("pairCombo", ranges[0][1]), { globalDates: axis.slice(), combinedBasketDef: null }), { skip: "no leg A volume (NOVOL)" });
+  // A second leg listed later: the pair's days are the ones both legs have, and leg A's volume is read by its day.
+  const lateFrom = axis.length - 1500;
+  series.TLATE = series.BBB.map((v, i) => (i < lateFrom ? NaN : v));
+  try {
+    const late = await TVA_WORK({ ticker: "AAA/TLATE", name: "AAA/TLATE", pairA: "AAA", pairB: "TLATE" }, st("pairCombo", ranges[2][1]), { globalDates: axis.slice(), combinedBasketDef: null }) as any;
+    assert.deepEqual([late.workDates[0], late.workPrices, late.workVolumes], [axis[lateFrom], ratio.slice(lateFrom), volA.slice(lateFrom)], "a later second leg");
+  } finally { delete series.TLATE; }
+  // A name's bars are as they were.
+  const name = await TVA_WORK({ ticker: "AAA", name: "AAA" }, st("basket", ranges[1][1]), { globalDates: [], combinedBasketDef: null }) as any;
+  assert.deepEqual([name.workPrices, name.workVolumes, name.workDates[0], name.workDates.at(-1)], [series.AAA.slice(from3, to3), volA.slice(from3, to3), axis[from3], axis[to3 - 1]]);
+
+  // ── Evaluate, the page's Pair mode: the oscillator on the ratio and leg A's volume inside the range (the engine's
+  // line on those bars), its crossings of 0 counted here.
+  const tEval = (dateRange: unknown, evalSide = "long") => TVA_EVALUATE({ runMode: "pair", pairTickerA: "AAA", pairTickerB: "BBB", selectedTicker: "", filteredAllTickers: [], basketTickers: [], basketMode: "separate", baskets: [],
+    inputSelection: defaultInputSelection, dateRange, resampleMode: "daily", length: 15, smo: 3, mult: 5, threshold: 0, signalType: "regime", evalSide, targetReturn: 0.05, minHold: 0 } as any);
+  let signals = 0;
+  for (const [what, dateRange, lo, hi] of ranges) for (const side of ["long", "short"]) {
+    const out = (await tEval(dateRange, side)) as any, c = ratio.slice(lo, hi), v = volA.slice(lo, hi), ds = axis.slice(lo, hi);
+    assert.ok(out && !("note" in out), `tva evaluate ${what}`);
+    const ctx = out.priceContext;
+    assert.deepEqual([ctx.mode, ctx.pairLegA, ctx.pairLegB, ctx.prices.length, ctx.dates[0], ctx.dates.at(-1), ctx.globalIndices[0], ctx.globalIndices.at(-1)], ["pair", "AAA", "BBB", hi - lo, axis[lo], axis[hi - 1], lo, hi - 1], `tva evaluate ${what}: the bars read`);
+    assert.deepEqual([ctx.prices, ctx.volumes], [c, v], `tva evaluate ${what}: the ratio and leg A's volume`);
+    const os = doorTva(c, v, 15, 3, 5).os as number[], want: number[] = [];
+    for (let x = 16; x < os.length; x++) {
+      if (!Number.isFinite(os[x - 1]) || !Number.isFinite(os[x])) continue;
+      if (side === "long" ? os[x - 1] <= 0 && os[x] > 0 : !(os[x - 1] <= 0 && os[x] > 0) && os[x - 1] >= 0 && os[x] < 0) want.push(x);
+    }
+    assert.deepEqual(out.result.signals.map((x: any) => x.date), want.map((i) => ds[i]), `tva evaluate ${what} ${side}: each signal's bar`);
+    for (const [k, i] of want.entries()) near(out.result.signals[k].entryPrice, c[i], `tva evaluate ${what}: signal ${k + 1}'s entry is the ratio`);
+    signals += want.length;
+  }
+  assert.ok(signals >= 60, `${signals} signals counted again`);
+  assert.equal(await tEval(short), null, "under the page's floor inside the range: no record, as its other pair exits answer");
+
+  // One rule: the pages that had none read a pair through it.
+  for (const file of ["client/src/lib/tvaEngine.ts", "client/src/lib/tvaEvaluate.ts"]) {
+    const src = fs.readFileSync(file, "utf8");
+    assert.ok(src.includes("const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);") && !src.includes("ratio.prices.slice()") && !src.includes("ratio.indices.slice()"), file);
+  }
+});
+
 test("Z-Score and Momentum on projected bars, on pairs and on the names as one basket: the reading of that series, each signal counted again", async () => {
   const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from), n = dates.length;
   const priceOf = (t: string) => series[t].slice(from), metricOf = (t: string) => series[t].map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5).slice(from);

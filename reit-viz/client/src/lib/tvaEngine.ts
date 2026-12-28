@@ -3,7 +3,7 @@
 // page and its nightly alert (server/alerts/adapters.ts) run the same code.
 // The page records firing only when its sweep (the config's signal type)
 // returns a result, so the alert runs that sweep too.
-import { filterByDateRange } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, pairInRange } from "@/lib/optimizerInputSeries";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, type PriceVariant } from "@/lib/priceVariant";
 import { getBasketOhlc } from "@/lib/basketOhlc";
@@ -77,13 +77,19 @@ export async function loadTvaWork(
       const v = filteredA.volumes[i];
       if (Number.isFinite(v) && v > 0) volMap.set(filteredA.dates[i], v);
     }
-    workDates = ratio.indices.map((idx: number) => globalDates[idx] || "");
+    // The ratio inside the date range, as a name's bars are (and as leg A's volume above is): it used to run on
+    // every day both legs have, whatever range was picked, with no volume on the days before the range.
+    const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);
+    if (inRange.closes.length < MIN_HISTORY_DAILY) {
+      return { skip: "insufficient pair history" };
+    }
+    workDates = inRange.priceDates;
     const volArr = workDates.map((d: string) => volMap.get(d) ?? 0);
     if (volArr.reduce((a: number, v: number) => a + v, 0) <= 0) {
       return { skip: `no leg A volume (${legA})` };
     }
-    workPrices = ratio.prices.slice(); workVolumes = volArr;
-    dailyPrices = workPrices; workGlobalIndices = ratio.indices.slice();
+    workPrices = inRange.closes; workVolumes = volArr;
+    dailyPrices = workPrices; workGlobalIndices = inRange.globalIndexMap;
   } else if (combinedBasketDef) {
     const data = await (getBasketOhlc as any)(combinedBasketDef, dateRange);
     if (!data || data.closes.length < MIN_HISTORY_DAILY) {

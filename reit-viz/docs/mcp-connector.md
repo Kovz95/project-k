@@ -332,6 +332,11 @@ With `viz:write`:
       now cuts the ratio by `pairInRange`, as ROC and Oscillators do. Under a year of days in the range is skipped
       as a name is (Z-Score's Evaluate keeps its own floor of fifty days, on the days it reads). Combo already
       clipped a pair by its range.
+    - **TVA: a pair follows the date range** (the page changed, 2026-12-28). TVA read a pair's ratio on every
+      day both legs have while it loaded leg A's volume inside the date range only, so the bars before the range
+      were read with no volume. Its Optimize load (`loadTvaWork`, which its Screen and nightly screen read too)
+      and its Evaluate now cut the ratio by `pairInRange`: the ratio and leg A's volume are on the same days.
+      Under the page's floor of daily bars inside the range a pair is skipped, as a name is.
     - **Combo** (2026-12-28) takes the projected bars on the four tools, and pairs and the names as one basket on
       Optimize and Evaluate; its Screen needs a single-name scope on the page, so those tools take names alone.
       On projected bars the triggers and filters read the finished weeks' or months' readings carried onto the

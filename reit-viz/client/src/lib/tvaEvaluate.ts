@@ -5,7 +5,7 @@
 import { getDates } from "@/lib/dataService";
 import { fetchTickerOHLCV } from "@/lib/fetchTickerOHLCV";
 import { withPriceVariant, priceVariantOf } from "@/lib/priceVariant";
-import { filterByDateRange } from "@/lib/optimizerInputSeries";
+import { filterByDateRange, pairInRange } from "@/lib/optimizerInputSeries";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
@@ -50,10 +50,13 @@ export async function tvaEvaluateRun(a: TvaEvaluateInput): Promise<TvaEvaluateOu
       const v = filteredA.volumes[i];
       if (Number.isFinite(v) && v > 0) volMap.set(filteredA.dates[i], v);
     }
-    dates = ratio.indices.map((idx: number) => globalDates[idx] || "");
+    // The ratio inside the date range, as a name's bars are (and as leg A's volume above is).
+    const inRange = pairInRange(ratio.indices, ratio.prices, globalDates, dateRange);
+    if (inRange.closes.length < MIN_HISTORY_DAILY) { return null; }
+    dates = inRange.priceDates;
     const volArr = dates.map((d: string) => volMap.get(d) ?? 0);
-    prices = ratio.prices.slice(); volumes = volArr;
-    highs = prices.slice(); lows = prices.slice(); globalIndices = ratio.indices.slice();
+    prices = inRange.closes; volumes = volArr;
+    highs = prices.slice(); lows = prices.slice(); globalIndices = inRange.globalIndexMap;
   } else if (runMode === "basket") {
     if (basketTickers.length === 0) { return null; }
     if (basketMode === "combined") {
