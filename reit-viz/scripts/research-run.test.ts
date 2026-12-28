@@ -5977,7 +5977,7 @@ test("ROC on a metric, on projected bars, on pairs and on the names as one baske
   const page = fs.readFileSync("client/src/pages/ROCOptimizer.tsx", "utf8");
   assert.ok(page.includes('mode === "pair" || mode === "pairCombo" ? ["daily"]') && page.includes(': (mode === "basket" && basketMode === "combined") || inputMetricOf(inputSelection) ? undefined')
     && page.includes(': ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]);'));
-  assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
+  assert.deepEqual([op.frequencies, sc.frequencies], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"]]);
 });
 
 // ── Oscillators on a pair: inside the date range (the page read every day both legs have until 2026-12-28) ──
@@ -6249,7 +6249,7 @@ test("Oscillators on a metric, on projected bars, on pairs and on the names as o
   assert.ok(page.includes('mode === "pair" || mode === "pairCombo" ? ["daily"]') && page.includes(": priceOnlyMode || pickedMetric ? undefined") && page.includes(': ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"]'));
   assert.ok(page.includes("const closeOnlyRun = stochCloseOnly || !!runMetric;") && page.includes("const runMetric = priceOnlyMode ? null : pickedMetric;"));
   assert.ok(evalMod.includes('mode === "pair" ? "__PAIR__" : mode === "single" ? selectedTicker : filteredAllTickers[0]?.ticker ?? "";') && !/basket/i.test(evalMod.slice(evalMod.indexOf("export async function oscEvaluateRun"))));
-  assert.deepEqual([op.frequencies, sc.frequencies, Object.keys(e.subjects ?? {}), Object.keys(sc.subjects ?? {})], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["pairs"], ["pairs", "basket"]]);
+  assert.deepEqual([op.frequencies, sc.frequencies, Object.keys(e.subjects ?? {}), Object.keys(sc.subjects ?? {})], [["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily", "hourly"], ["daily", "weekly", "monthly", "weekly_on_daily", "monthly_on_daily"], ["pairs"], ["pairs", "basket"]]);
 });
 
 // ── Slow Stochastic and HARSI widened (the plan's B5): a metric as the input, pairs and the names as one basket ──
@@ -6436,7 +6436,8 @@ test("Slow Stochastic and HARSI on a metric, on pairs and on the names as one ba
     const evalMod = fs.readFileSync(page === "harsi" ? "client/src/lib/harsiEvaluate.ts" : "client/src/lib/slowStochEvaluate.ts", "utf8");
     assert.ok(evalMod.includes(`${m} === "pair"`) && evalMod.includes('basketMode === "combined"') && evalMod.includes("getBasketOhlc("), `${page}: Evaluate's pair and combined basket`);
     for (const entry of [op, sc, e]) {
-      assert.deepEqual([entry.frequencies, Object.keys(entry.subjects ?? {})], [undefined, ["pairs", "basket"]], `${page}: daily, weekly and monthly bars; pairs and a basket`);
+      // Optimize lists hourly bars too (single names on the price); the Screen and Evaluate keep the three.
+      assert.deepEqual([entry.frequencies, Object.keys(entry.subjects ?? {})], [entry === op ? ["daily", "weekly", "monthly", "hourly"] : undefined, ["pairs", "basket"]], `${page}: daily, weekly and monthly bars; pairs and a basket`);
       assert.match(entry.subjects!.basket!.refuse({ frequency: "weekly" } as never, {}) ?? "", /a basket runs on daily bars here/);
       assert.equal(entry.subjects!.basket!.refuse({ frequency: "daily" } as never, {}), undefined);
     }
