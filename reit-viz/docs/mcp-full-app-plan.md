@@ -300,7 +300,7 @@ Under way (2026-12-26): `save_research_screen` saves the screen of any page `res
 page that joins `SCREENS` gets both.
 Taken over (2026-12-28, the owner's call) by the session that built B6, C, A4, A1 and A2, so the other one can
 leave it: every "save one: ☐ A3" line left in §8 (eighteen nightly kinds), with B4's two below. The other session
-keeps B5 and PCA.
+keeps B5 and PCA (B5's rest and PCA taken over too, later the same day: see B5).
 Under way (2026-12-28): `page_screen` tries a page's own nightly screen and `save_page_screen` saves it, one entry a
 page in `server/mcp/pageScreens.ts`; the spec is the page's own builder, run in the screens' worker where it reads
 what the page has loaded (`server/alerts/pageScreenSpecs.ts`). So far: Ranking, Fundamental prints, Heatmap conviction,
@@ -532,6 +532,10 @@ of "twelve pages with projected bars" counted pages whose code names them but wh
   single names, as the pages' do; TVA's input is a price series, so it has no metric).
 
 Next: Range (its pair and basket loads move out of the page first), then a metric on Momentum and Combo.
+Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
+that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
+the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
+run (B6).
 
 **B6. The pages outside Research that compute in the browser**: Weekly Ranks, Pair Rank, Rank Matrix,
 Correlation, PCA, Similar Setups, Analogs, Sigma move, Price Action, the walls. Each needs its own run in a worker
