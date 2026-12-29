@@ -284,6 +284,7 @@ func (u *Updater) refreshDaily(ctx context.Context, exchange string, tickers []s
 		if dups := weekendDuplicateDates(exchange, r.rows); len(dups) > 0 {
 			removed += u.deleteDailyDates(ctx, label, r.ticker, dups)
 		}
+		r.rows = u.fillFuturesDays(ctx, exchange, r.ticker, r.rows, now)
 		n := len(r.rows)
 		r.rows = storableDailyRows(exchange, r.rows, now)
 		dropped += n - len(r.rows)
@@ -364,7 +365,7 @@ func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, da
 	return n
 }
 
-// storableDailyRows drops four kinds of FMP row:
+// storableDailyRows drops five kinds of FMP row:
 //
 //   - a bar that isn't final yet on the exchange (calendar.DailyBarFinal):
 //     today's bar during the session, and until the regular close + 40
@@ -378,7 +379,9 @@ func (u *Updater) deleteDailyDates(ctx context.Context, label, ticker string, da
 //   - a bar FMP holds for a day the exchange was closed (calendar.ClosedDayBar:
 //     the ASX's Anzac Day 2025);
 //   - a bar dated before the database's first day (calendar.BeforeHistoryStart,
-//     2003): FMP has older ones for some names, but they aren't kept.
+//     2003): FMP has older ones for some names, but they aren't kept;
+//   - a futures bar FMP hasn't filled in yet (calendar.UnfinishedFuturesDay),
+//     where fillFuturesDays had no hourly candles to build the day from.
 //
 // Rows with an unparseable date are kept (the upsert skips them anyway).
 func storableDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyRow {
@@ -393,7 +396,8 @@ func storableDailyRows(exchange string, rows []DailyRow, now time.Time) []DailyR
 	out := make([]DailyRow, 0, len(rows))
 	for i, r := range rows {
 		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || calendar.BeforeHistoryStart(dates[i]) ||
-			!calendar.DailyBarFinal(exchange, dates[i], now)) {
+			!calendar.DailyBarFinal(exchange, dates[i], now) ||
+			calendar.UnfinishedFuturesDay(exchange, dates[i], r.Open, r.High, r.Low, r.Close, now)) {
 			continue
 		}
 		out = append(out, r)

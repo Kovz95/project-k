@@ -125,12 +125,8 @@ func TestFuturesRollsSeen(t *testing.T) {
 	for _, c := range []struct{ symbol, day string }{
 		{"NGUSD", "2026-10-28"}, // 2.697 → 3.071 overnight
 		{"NGUSD", "2025-12-29"},
-		{"NGUSD", "2026-12-24"}, // three sessions early: 3.543 → 3.181
 		{"CLUSD", "2026-01-21"},
 		{"BZUSD", "2026-10-29"},
-		{"BZUSD", "2026-12-23"}, // early: -2.6% overnight, crude unchanged
-		{"HOUSD", "2026-12-22"}, // early: +1.5% overnight
-		{"RBUSD", "2026-12-22"}, // early: +1.5%
 		{"ESUSD", "2026-06-15"}, // over the S&P 500: 3.5 → 72 points
 		{"ESUSD", "2026-12-15"}, // 7 → 66 points
 		{"ZCUSX", "2026-11-30"}, // 445.75 → 462 over the weekend

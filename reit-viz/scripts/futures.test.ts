@@ -64,7 +64,7 @@ test("chart marks: the first drawn bar of the roll's session, on daily, weekly a
   assert.deepEqual(rollMarks("KCUSX", ["2026-01-05", "2026-06-30", "2026-12-24"]), []);
   assert.deepEqual(rollMarks("ESUSD", ["2021-03-15", "2021-06-15", "2022-12-13"]), []);
   assert.deepEqual(rollMarks("NGUSD", []), []);
-  assert.deepEqual(rollMarks("NGUSD", ["2026-01-05", "2026-10-28", "2026-12-28"]).map((m) => m.day), ["2026-10-28", "2026-12-24"], "December's, seen early; a roll with no bar near it is left out");
+  assert.deepEqual(rollMarks("NGUSD", ["2026-01-05", "2026-10-28", "2026-12-28"]).map((m) => m.day), ["2026-10-28"], "a roll with no bar near it is left out, and December's is the 29th");
 });
 
 test("a future is never read as an exchange rate", () => {
