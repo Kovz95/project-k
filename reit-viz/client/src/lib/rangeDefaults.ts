@@ -53,6 +53,23 @@ export type IndicatorKind =
   | "harsi_stoch_d"
   | "harsi_stoch_kd";
 
+/** The kinds the page's Add menu offers, by its groups (moved from lib/rangeEngine as it stood). */
+export const INDICATOR_KINDS: { kind: IndicatorKind; group: string; label: string }[] = [
+  { kind: "rsi", group: "Oscillators", label: "RSI" },
+  { kind: "roc", group: "Oscillators", label: "Rate of Change" },
+  { kind: "stoch_k", group: "Oscillators", label: "Stochastic %K" },
+  { kind: "stoch_d", group: "Oscillators", label: "Stochastic %D" },
+  { kind: "stoch_kd", group: "Oscillators", label: "Stochastic %K − %D" },
+  { kind: "ma_slope", group: "Moving Averages", label: "MA Slope" },
+  { kind: "price_vs_ma", group: "Moving Averages", label: "Price vs MA" },
+  { kind: "ma_spread", group: "Moving Averages", label: "MA Spread (fast/slow)" },
+  { kind: "harsi_rsi", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI RSI line" },
+  { kind: "harsi_ha_close", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI HA-Candle Close" },
+  { kind: "harsi_stoch_k", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K" },
+  { kind: "harsi_stoch_d", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %D" },
+  { kind: "harsi_stoch_kd", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K − %D" },
+];
+
 export interface HarsiOpts {
   candleLength?: number;
   candleSmoothing?: number;
@@ -271,3 +288,65 @@ export function rangeScreenSpec(a: {
 /** The line under "Alert me". */
 export const rangeScreenSummary = (names: number) =>
   `Every night: rerun this range search on ${names} names and report names that newly sit in one of the top ${RANGE_SCREEN_TOP_BANDS} long or short bands.`;
+
+// ─── An indicator as the connector names one (research_optimize and research_screen's `indicators`) ──────────────
+
+/** The averages the page's editor offers (its MA Family menus, lib/maEngine MA_TYPES). */
+export const RANGE_MA_TYPES = ["SMA", "EMA", "WMA", "HMA", "DEMA", "TEMA", "KAMA", "FRAMA", "T3", "ALMA", "LSMA", "SLSMA"] as const;
+/** The editor's limits on each number it takes (pages/RangeOptimizer.tsx IndicatorEditor and HarsiFields). */
+export const RANGE_INDICATOR_LIMITS = {
+  period: [2, 1000], d_period: [1, 50], slope_lookback: [1, 500], fast_period: [2, 1000], slow_period: [2, 1000],
+  candle_length: [2, 200], candle_smoothing: [1, 100], rsi_length: [2, 200], stoch_length: [2, 200], smooth_k: [1, 50], smooth_d: [1, 50], stoch_fit: [1, 100],
+} as const;
+const HARSI_FIELDS = ["candle_length", "candle_smoothing", "rsi_length", "rsi_smoothed", "stoch_length", "smooth_k", "smooth_d", "stoch_fit"] as const;
+/** What the editor shows for each kind (beside its Timeframe, which every kind has): the fields a kind reads. */
+export const RANGE_INDICATOR_FIELDS: Record<IndicatorKind, readonly string[]> = {
+  rsi: ["period"], roc: ["period"],
+  stoch_k: ["period", "d_period"], stoch_d: ["period", "d_period"], stoch_kd: ["period", "d_period"],
+  ma_slope: ["ma_type", "period", "slope_lookback"], price_vs_ma: ["ma_type", "period"],
+  ma_spread: ["fast_ma_type", "fast_period", "slow_ma_type", "slow_period"],
+  harsi_rsi: HARSI_FIELDS, harsi_ha_close: HARSI_FIELDS, harsi_stoch_k: HARSI_FIELDS, harsi_stoch_d: HARSI_FIELDS, harsi_stoch_kd: HARSI_FIELDS,
+};
+/** One indicator in the connector's words: a kind and the editor's fields for it, each left out at the page's default. */
+export type RangeToolIndicator = { kind: IndicatorKind; timeframe?: "run" | "weekly" | "monthly" } & Partial<Record<string, string | number | boolean>>;
+/** The six the page opens with (defaultIndicators), in the connector's words. */
+export const RANGE_OPENING_TOOL_INDICATORS: RangeToolIndicator[] = [
+  { kind: "rsi", period: 14 }, { kind: "roc", period: 20 }, { kind: "stoch_k", period: 14, d_period: 3 },
+  { kind: "ma_slope", ma_type: "EMA", period: 50, slope_lookback: 5 }, { kind: "price_vs_ma", ma_type: "SMA", period: 200 },
+  { kind: "ma_spread", fast_ma_type: "SMA", fast_period: 50, slow_ma_type: "SMA", slow_period: 200 },
+];
+const HARSI_KEY: Record<string, keyof HarsiOpts> = {
+  candle_length: "candleLength", candle_smoothing: "candleSmoothing", rsi_length: "rsiLength", rsi_smoothed: "rsiSmoothed",
+  stoch_length: "stochLength", smooth_k: "smoothK", smooth_d: "smoothD", stoch_fit: "stochFit",
+};
+const FIELD_KEY: Record<string, keyof Indicator> = {
+  period: "period", d_period: "dPeriod", ma_type: "maType", slope_lookback: "slopeLookback",
+  fast_ma_type: "fastMaType", fast_period: "fastPeriod", slow_ma_type: "slowMaType", slow_period: "slowPeriod",
+};
+/** The indicator the page makes of it: its Add menu's createIndicator with the editor's fields set, then the label
+ *  and format its Save gives (saveIndicator). The ids are fixed (`open-1`, …, as rangeOpeningIndicators'): a spec
+ *  built off the page is the same every time, and the six the page opens with are rangeOpeningIndicators(). */
+export function rangeIndicatorsOf(list: RangeToolIndicator[]): Indicator[] {
+  return list.map((x, i) => {
+    const overrides: Partial<Indicator> = { id: `open-${i + 1}` };
+    const harsi: HarsiOpts = {};
+    for (const [k, v] of Object.entries(x)) {
+      if (v === undefined || k === "kind" || k === "timeframe") continue;
+      if (HARSI_KEY[k]) Object.assign(harsi, { [HARSI_KEY[k]]: v });
+      else if (FIELD_KEY[k]) Object.assign(overrides, { [FIELD_KEY[k]]: v });
+    }
+    if (Object.keys(harsi).length) overrides.harsi = harsi;
+    if (x.timeframe === "weekly" || x.timeframe === "monthly") overrides.timeframe = x.timeframe;
+    const ind = createIndicator(x.kind, overrides);
+    return { ...ind, label: getIndicatorLabel(ind), fmt: ind.fmt ?? getFmtType(ind.kind) };
+  });
+}
+/** A field a kind doesn't read is refused, in the editor's words for the kinds. */
+export function rangeIndicatorRefusal(list: RangeToolIndicator[]): string | undefined {
+  for (const [i, x] of list.entries()) {
+    const reads = RANGE_INDICATOR_FIELDS[x.kind];
+    const extra = Object.keys(x).filter((k) => k !== "kind" && k !== "timeframe" && x[k] !== undefined && !reads.includes(k));
+    if (extra.length) return `indicator ${i + 1} (${x.kind}) doesn't read ${extra.join(", ")}: it reads ${[...reads, "timeframe"].join(", ")}`;
+  }
+  return undefined;
+}

@@ -79,9 +79,9 @@ g.fetch = async (u: any, init?: { body?: unknown }) => {
   if (p === "/api/data/status") return json({ lastDate: axis.at(-1) });
   if (p === "/api/tickers") return json(Object.keys(series).map((ticker) => ({ ticker, name: ticker, subsector: SUBSECTOR[ticker] })));
   const t = /^\/api\/ticker\/([A-Z0-9]+)$/.exec(p)?.[1];
-  if (t && series[t]) {
-    const c = series[t];
-    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99),
+  if (t && (series[t] || offList[t])) {
+    const c = series[t] ?? offList[t].close;
+    return json({ dates: axis.slice(-c.length), metrics: { close: c, Close: c, Open: c, High: offList[t]?.high ?? c.map((v) => v * 1.01), Low: c.map((v) => v * 0.99),
       // A multiple, a yield and an estimate, for the pages that read a metric.
       "P/FFO LTM": c.map((v, k) => 14 + Math.sin(k / 55) * 4 + (v % 7) / 5), "Dividend Yield": c.map((v, k) => 0.04 + Math.sin(k / 70) * 0.012 + (v % 5) / 900), "FFO FY2": c.map((v, k) => 5 + Math.sin(k / 45) * 0.8 + (v % 3) / 40),
       Volume: c.map((v, k) => (t === "NOVOL" || noWorkbookVolume.has(t) ? 0 : Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))))) } });
@@ -105,6 +105,19 @@ g.fetch = async (u: any, init?: { body?: unknown }) => {
   // The macro catalog's series (lib/macroStatic fetchMacroSeries), filled by the test that reads them.
   if (p === "/api/macro/catalog") return json(Object.values(macroSeries).map((x) => x.meta));
   if (p === "/api/macro/series") return json(Object.fromEntries(String(url.searchParams.get("ids")).split(",").filter((id) => macroSeries[id]).map((id) => [id, macroSeries[id]])));
+  // The price store's bars for a group run (server/yahooPrices.ts, POST /api/yahoo-prices/bars): the names a test put
+  // in storeBars, from `since`; any other name is missing.
+  if (p === "/api/yahoo-prices/bars") {
+    const body = JSON.parse(String(init?.body ?? "{}")) as { tickers: string[]; since?: string };
+    const results: Record<string, { dates: string[]; adjCloses: number[] }> = {}, missing: string[] = [];
+    for (const t2 of body.tickers) {
+      const b = storeBars[t2];
+      if (!b) { missing.push(t2); continue; }
+      const keep = b.dates.map((d, k) => k).filter((k) => !body.since || b.dates[k] >= body.since);
+      results[t2] = { dates: keep.map((k) => b.dates[k]), adjCloses: keep.map((k) => b.closes[k]) };
+    }
+    return json({ results, missing });
+  }
   const hourlyOf = /^\/api\/intraday\/([A-Z0-9]+)$/.exec(p)?.[1];
   if (hourlyOf && url.searchParams.get("interval") === "60m") return intraday[hourlyOf] ? json(intraday[hourlyOf]) : json({ error: "no hourly prices: FMP has none" }, 404);
   return json({ error: "not stubbed" }, 404);
@@ -114,6 +127,12 @@ const macroSeries: Record<string, { data: { time: string; value: number }[]; met
  *  them away again. */
 const storeVolumes: Record<string, number[]> = {};
 const noWorkbookVolume = new Set<string>();
+/** Names the price store holds and the workbook doesn't, as a group run's bar loader reads them: a test fills them,
+ *  and takes them away again. */
+const storeBars: Record<string, { dates: string[]; closes: number[] }> = {};
+/** Names the site answers at /api/ticker/:t but lists nowhere (not in /api/tickers), each with its own highs: a test
+ *  fills them, and takes them away again. */
+const offList: Record<string, { close: number[]; high: number[] }> = {};
 
 /** The settings the connector's research_optimize sends for MA Cross (server/mcp/researchTools.ts): the page's defaults with what was asked. */
 const settingsFor = (over: Record<string, unknown> = {}) => ({
@@ -1431,11 +1450,10 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
 
   // Factors, on the five names with the whole history: the run's rows are the page's own run's loadings.
   const five = list.slice(0, 5);
-  const f = await runP({ list: [...five, list[6]], settings: pcaSettings() });
+  const f = await runP({ list: five, settings: pcaSettings() });
   const direct = (await pcaWorkbookRun(five.map((m) => m.ticker), pcaSettings() as any, { sectorByTicker: {} }))!.result;
   assert.deepEqual(names(f), direct.pointLabels);
-  assert.deepEqual(f.rows.at(-1), { ticker: "ZZZ", none: true, why: "not a workbook name: the page runs other names in its group run" });
-  assert.equal(f.asked, 6);
+  assert.deepEqual([f.asked, f.summary.run], [5, "workbook"]);
   f.rows.slice(0, 5).forEach((x: any, i: number) => { assert.equal(x.loadings.length, PCD.numComponents); x.loadings.forEach((v: number, c: number) => near(v, direct.pca.loadings[i][c])); assert.equal(x.cluster, undefined); assert.equal("sScore" in x, false); });
   assert.deepEqual([f.summary.mode, f.summary.names, f.summary.observations, f.summary.from, f.summary.to, f.summary.components, f.summary.variance.length], ["factors", 5, axis.length - 1, axis[1], axis.at(-1), 3, 5]);
   near(f.summary.cumulative.at(-1), 1);
@@ -1486,7 +1504,7 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
   const bar = await runP({ list: [...five, list[5]], settings: pcaSettings({ minObsEff: 500 }) });
   assert.deepEqual([names(bar).length, bar.summary.observations, bar.rows.at(-1)], [5, axis.length - 1, { ticker: "NEW", none: true }]);
   // The page's own refusal, as it words it.
-  await assert.rejects(runP({ list: [list[0], list[1], list[6]], settings: pcaSettings() }), /Need at least 3 tickers in the universe\./);
+  await assert.rejects(runP({ list: [list[0], list[1]], settings: pcaSettings() }), /Need at least 3 tickers in the universe\./);
 
   // Fundamentals: a snapshot of the metrics across the names: each name's scores, each metric's loadings.
   const metrics = ["P/FFO LTM", "Dividend Yield", "FFO FY2"];
@@ -1496,7 +1514,7 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
   fu.rows.slice(0, dfu.pointLabels.length).forEach((x: any, i: number) => x.scores.forEach((v: number, c: number) => near(v, dfu.pca.scores[i][c])));
   assert.deepEqual([fu.summary.metrics, fu.summary.from, fu.summary.observations, fu.summary.metricLoadings.length], [metrics, null, dfu.pointLabels.length, 3]);
   fu.summary.metricLoadings.forEach((row: number[], v: number) => row.forEach((x, c) => near(x, dfu.pca.loadings[v][c])));
-  assert.deepEqual(fu.rows.filter((x: any) => x.none), [...dfu.dropped.map((ticker) => ({ ticker, none: true, why: "over half its metrics are missing" })), { ticker: "ZZZ", none: true, why: "not a workbook name: the page runs other names in its group run" }]);
+  assert.deepEqual(fu.rows.filter((x: any) => x.none), [...dfu.dropped.map((ticker) => ({ ticker, none: true, why: "over half its metrics are missing" })), { ticker: "ZZZ", none: true, why: "not a workbook name: fundamentals reads the workbook" }]);
   // No metrics named: the ones the page opens with, read from the workbook as the page reads them. This site's
   // workbook lists none, so the run says what the page says.
   await assert.rejects(runP({ list, settings: pcaSettings({ mode: "fundamentals" }) }), /Select at least 2 fundamental metrics\./);
@@ -1504,6 +1522,109 @@ test("research-pca: the page's run on the group, a row a name, in each mode", as
   assert.ok(worker.includes("df.pcaDefaultMetrics(df.DEFAULT_FUNDAMENTAL_METRICS.filter((m: string) => dm.isMetricBacked(m, (x: string) => metricSet.has(x))))"));
   assert.ok(page.includes("const present = DEFAULT_FUNDAMENTAL_METRICS.filter((m) => isMetricBacked(m, (s) => metricSet.has(s)));") && page.includes("pcaDefaultMetrics(present)"), "the page's own rule");
 
+});
+
+test("research-pca's other runs are the page's: its group run (a name outside the workbook) and its run on a metric's changes", async () => {
+  const runP = (await import("../server/alerts/research")).RESEARCH["research-pca"] as (spec: any) => Promise<any>;
+  const { pcaGroupCompute } = await import("@/lib/pcaGroupRun");
+  const { pcaGroupGiven, pcaGroupResult, pcaMetricRun, METRIC_MIN_COVERAGE } = await import("@/lib/pcaRun");
+  const { PCA_GROUP_RUN_NAMES } = await import("@/lib/pcaDefaults");
+  const { metricView } = await import("@/lib/metricView");
+  const { GROUP_PCA_BARS } = await import("@/lib/pcaMath");
+  const { sinceForWindow } = await import("@/lib/yahooBars");
+  const near = (x: number, y: number, tol = 5e-6) => assert.ok(Math.abs(x - y) <= tol * Math.max(1, Math.abs(y)), `${x} against ${y}`);
+  const named = (ts: string[]) => ts.map((ticker) => ({ ticker, name: ticker }));
+  const kept = (r: any) => r.rows.filter((x: any) => !x.none);
+  const five = named(["AAA", "BBB", "T1", "SOLO", "NOVOL"]);
+  // The store's names, built from the workbook's walks (no draw from the site's random walk, which later tests read):
+  // OFF1 has the whole history, SHORT 200 bars (under the group's usual history), GONE stopped 30 bars ago; ZZZ it
+  // doesn't hold.
+  storeBars.OFF1 = { dates: axis.slice(), closes: series.BBB.map((v, k) => v * (1 + 0.02 * Math.sin(k / 13))) };
+  storeBars.SHORT = { dates: axis.slice(-200), closes: series.AAA.slice(-200).map((v, k) => v * (1.1 + 0.01 * Math.cos(k / 7))) };
+  storeBars.GONE = { dates: axis.slice(0, -30), closes: series.SOLO.slice(0, -30).map((v, k) => v * (1 + 0.015 * Math.sin(k / 5))) };
+  try {
+    const others = ["OFF1", "SHORT", "GONE", "ZZZ"];
+    const ask = (over: Record<string, unknown> = {}) => ({ given: [] as any[], ids: others.map((t) => ({ id: t, label: t })), since: sinceForWindow(GROUP_PCA_BARS), origin: BASE,
+      minObs: PCD.minObs, numComponents: PCD.numComponents, kClusters: PCD.kClusters, standardizeMode: PCD.standardizeMode as "correlation", mode: "factors" as const, returns: "daily" as const, ...over });
+
+    // A name outside the workbook sends the run to the page's group run: the workbook names' closes as the page
+    // gathers them, the others' from the store, the page's worker's run, and the page's reading of its answer.
+    const res = await runP({ list: named([...five.map((m) => m.ticker), ...others]), settings: pcaSettings({ mode: "residual", numComponents: 2 }) });
+    const given = await pcaGroupGiven(five.map((m) => m.ticker));
+    assert.deepEqual(given.map((x) => x.label), five.map((m) => m.ticker), "the workbook names in the order asked");
+    const out = await pcaGroupCompute(ask({ given, mode: "residual", numComponents: 2 }));
+    const d = pcaGroupResult(out, { mode: "residual", numComponents: 2 }, {});
+    assert.deepEqual([out.tickers, out.missing, out.tooShort, out.stale, out.bars], [[...five.map((m) => m.ticker), "OFF1"], ["ZZZ"], ["SHORT"], ["GONE"], GROUP_PCA_BARS]);
+    assert.deepEqual([res.summary.run, res.summary.names, res.summary.observations, res.summary.from, res.summary.to], ["group", 6, GROUP_PCA_BARS - 1, axis.at(-GROUP_PCA_BARS + 1), axis.at(-1)]);
+    assert.equal(kept(res)[0].ticker, d.residualTicker, "the name the page's residual chart opens on is first");
+    for (const x of kept(res)) {
+      const r = d.result.residuals!.find((y) => y.ticker === x.ticker)!;
+      if (Number.isFinite(r.residualZ)) near(x.sScore, r.residualZ); else assert.equal(x.sScore, null);
+      x.betas.forEach((b: number, c: number) => near(b, r.betas[c]));
+    }
+    // A name left out says why, in the page's words.
+    assert.deepEqual(res.rows.filter((x: any) => x.none), [
+      { ticker: "SHORT", none: true, why: "a short history, which would shrink everyone's window" },
+      { ticker: "GONE", none: true, why: "stopped trading" },
+      { ticker: "ZZZ", none: true, why: "no prices" },
+    ]);
+
+    // Counted again from the site's closes: the first factor is the top eigenvector of the six names' return
+    // correlations over the group run's window (its last three years), the store's closes for OFF1.
+    const six6 = [...five.map((m) => series[m.ticker]), storeBars.OFF1.closes].map((c) => c.slice(-GROUP_PCA_BARS));
+    const f = await runP({ list: named([...five.map((m) => m.ticker), "OFF1"]), settings: pcaSettings() });
+    assert.deepEqual([f.summary.run, kept(f).map((x: any) => x.ticker)], ["group", [...five.map((m) => m.ticker), "OFF1"]]);
+    const rets = six6.map((c) => c.slice(1).map((v, k) => Math.log(v / c[k])));
+    const mean = (a: number[]) => a.reduce((p, q) => p + q, 0) / a.length;
+    const z = rets.map((r) => { const m = mean(r), sd = Math.sqrt(mean(r.map((v) => (v - m) ** 2))); return r.map((v) => (v - m) / sd); });
+    const corr = z.map((a) => z.map((b) => mean(a.map((v, k) => v * b[k]))));
+    const v1 = kept(f).map((x: any) => x.loadings[0] as number), lambda = f.summary.variance[0] * 6;
+    corr.forEach((row, i) => near(row.reduce((p, c, k) => p + c * v1[k], 0), lambda * v1[i], 1e-4));
+    // Weekly: week-end closes over the same window.
+    const wk = await runP({ list: named([...five.map((m) => m.ticker), "OFF1"]), settings: pcaSettings({ weeklyRet: true, minObsEff: pcaMinObsEff(PCD.minObs, true) }) });
+    assert.ok(wk.summary.run === "group" && Math.abs(wk.summary.observations - GROUP_PCA_BARS / 5) < 4, `${wk.summary.observations} weeks`);
+    // Fundamentals stays the workbook's, and a name outside it says so.
+    const fu = await runP({ list: named([...five.map((m) => m.ticker), "OFF1"]), settings: pcaSettings({ mode: "fundamentals", selectedMetrics: ["P/FFO LTM", "Dividend Yield", "FFO FY2"] }) });
+    assert.deepEqual([fu.summary.run, fu.rows.at(-1)], ["workbook", { ticker: "OFF1", none: true, why: "not a workbook name: fundamentals reads the workbook" }]);
+
+    // A metric: its daily changes on the workbook names, by the page's run (metricView of the metric and its change).
+    const m = await runP({ list: named([...five.map((x) => x.ticker), "OFF1"]), settings: pcaSettings(), metric: "P/FFO LTM" });
+    const dm = (await pcaMetricRun(five.map((x) => x.ticker), metricView("P/FFO LTM"), pcaSettings() as any, { sectorByTicker: {}, offBook: 1 }))!.result;
+    assert.deepEqual([m.summary.run, m.summary.metric, kept(m).map((x: any) => x.ticker), dm.metric!.offBook], ["metric", dm.metric!.label, dm.pointLabels, 1]);
+    kept(m).forEach((x: any, i: number) => x.loadings.forEach((v: number, c: number) => near(v, dm.pca.loadings[i][c])));
+    assert.deepEqual(m.rows.filter((x: any) => x.none), [{ ticker: "OFF1", none: true, why: "not a workbook name: it has no P/FFO LTM" }]);
+    const price = await runP({ list: five, settings: pcaSettings() });
+    assert.notDeepEqual(kept(m)[0].loadings, kept(price)[0].loadings, "the metric's changes, not the price's returns");
+    // The change as asked: a level change in place of the metric's own.
+    const lv = await runP({ list: five, settings: pcaSettings(), metric: "Dividend Yield", change: "level" });
+    const dlv = (await pcaMetricRun(five.map((x) => x.ticker), metricView("Dividend Yield", "level"), pcaSettings() as any, { sectorByTicker: {}, offBook: 0 }))!.result;
+    kept(lv).forEach((x: any, i: number) => x.loadings.forEach((v: number, c: number) => near(v, dlv.pca.loadings[i][c])));
+    const pc = await runP({ list: five, settings: pcaSettings(), metric: "Dividend Yield", change: "pct" });
+    assert.notDeepEqual(kept(pc).map((x: any) => x.loadings), kept(lv).map((x: any) => x.loadings));
+    // A metric the workbook doesn't carry: the page's own refusal.
+    await assert.rejects(runP({ list: five, settings: pcaSettings(), metric: "Nothing Here" }), /Nothing Here: no usable history PCA needs daily changes\./);
+    assert.equal(METRIC_MIN_COVERAGE, 0.7);
+  } finally {
+    for (const t of ["OFF1", "SHORT", "GONE"]) delete storeBars[t];
+  }
+
+  // The page calls the modules, and its worker the group run's; their old blocks are gone.
+  const page = fs.readFileSync("client/src/pages/PCA.tsx", "utf8"), wkr = fs.readFileSync("client/src/workers/pca.worker.ts", "utf8"), worker = fs.readFileSync("server/alerts/research.ts", "utf8");
+  for (const call of [
+    "const done = await pcaMetricRun(universeTickers, sv, { mode, weeklyRet, minObsEff, numComponents, standardizeMode, kClusters }, {\n          sectorByTicker, offBook: scopeNames.length - universeTickers.length, isCancelled: () => cancelRef.current, onProgress: setProgress,\n        });",
+    "const given = await pcaGroupGiven(scopeNames.filter((n) => n.inWorkbook).map((n) => n.label));",
+    "const done = pcaGroupResult(out, { mode, numComponents }, sectorByTicker);",
+    "const groupRun = global || scopeNames.length > PCA_GROUP_RUN_NAMES || scopeNames.some((n) => !n.inWorkbook);",
+    "{Math.round(METRIC_MIN_COVERAGE * 100)}%",
+  ]) assert.ok(page.includes(call), call);
+  for (const gone of ["densityGate", "toMetricChanges", "thinCoverage", "getMetricSeries", "const METRIC_MIN_COVERAGE", "const GROUP_RUN_NAMES", "computePCA"]) assert.ok(!page.includes(gone), gone);
+  assert.ok(wkr.includes('const result = await pcaGroupCompute(msg as PcaGroupAsk, (p) => post({ type: "progress", ...p }));'));
+  for (const gone of ["prepGroupPrices", "loadBars", "computePCA"]) assert.ok(!wkr.includes(gone), gone);
+  // The group run loads what the worker loaded, and no more: lib/pcaMath and the bar loader.
+  assert.deepEqual([...fs.readFileSync("client/src/lib/pcaGroupRun.ts", "utf8").matchAll(/^import [^;]+? from "([^"]+)";/gms)].map((x) => x[1]), ["@/lib/pcaMath", "@/lib/yahooBars"]);
+  // The worker picks the run as the page does: more names than the page's own run takes go to the group run too.
+  assert.equal(PCA_GROUP_RUN_NAMES, 150);
+  assert.ok(worker.includes("(offBook.length > 0 || names.length > df.PCA_GROUP_RUN_NAMES)"));
 });
 
 // ── Screen (server/mcp/researchScreen.ts): a page's "Screen this config", run by its nightly screen's own adapter ──
@@ -7689,4 +7810,451 @@ test("ROC's Grid Search: the worker runs the page's own per-name run and grid sw
   assert.equal(o.kindOf!(o.settings.parse({}) as never), undefined);
   assert.equal(o.refuse!(o.settings.parse({ grid_size: "deep" }) as never), "grid_size is read by the Grid Search alone (signal: grid)");
   assert.equal(o.refuse!(o.settings.parse({ signal: "grid", grid_size: "deep" }) as never), undefined);
+});
+
+// ── TVA and Dual MA on another price series (B5): the page's Input Series on HL/2, OHLC/4, Heikin-Ashi or the log ──
+import { PRICE_SERIES, priceSeriesInput } from "@/lib/optimizerInputDefaults";
+import { parseInputSelection } from "@/lib/inputSeriesSelector";
+import { priceVariantOf } from "@/lib/priceVariant";
+
+test("TVA and Dual MA on another price series: the oscillator, the averages and the trades on that series, each counted again", async () => {
+  // SKEW: AAA's closes with highs that aren't a fixed share above the close, so every series differs from the close.
+  const close = series.AAA.slice(), high = close.map((v, k) => v * (1.01 + 0.03 * Math.abs(Math.sin(k / 7)))), low = close.map((v) => v * 0.99);
+  offList.SKEW = { close, high };
+  try {
+    // Each series as the page's picker means it (lib/priceVariant), from the bars the site answers.
+    const SERIES: Record<string, number[]> = {
+      close, hl2: close.map((_, k) => (high[k] + low[k]) / 2), ohlc4: close.map((c, k) => (c + high[k] + low[k] + c) / 4), log: close.map((c) => Math.log(c)),
+    };
+    SERIES.heikin = SERIES.ohlc4;
+    const vol = close.map((v, k) => Math.round(1e6 * (1 + 0.6 * Math.sin(k / 9) + 0.3 * Math.sin(v))));
+    const tenY = createDateRangeFromPreset("10y").start as string, from = axis.findIndex((d) => d >= tenY), dates = axis.slice(from);
+    const skew = [{ ticker: "SKEW", name: "SKEW" }], names: Subject = { kind: "names" };
+    const flips = (c: number[], v: number[], length: number, smo: number, mult: number) => {
+      const os = doorTva(c, v, length, smo, mult).os as number[], long: number[] = [], short: number[] = [];
+      for (let x = Math.max(length, smo) + 1; x < os.length; x++) {
+        if (!Number.isFinite(os[x - 1]) || !Number.isFinite(os[x])) continue;
+        if (os[x - 1] <= 0 && os[x] > 0) long.push(x); else if (os[x - 1] >= 0 && os[x] < 0) short.push(x);
+      }
+      return { os, long, short };
+    };
+    const kinds = ["hl2", "ohlc4", "heikin", "log"] as const;
+
+    // ── TVA's Optimize: each kept regime configuration's signals on each side, and the oscillator now.
+    const op = OPT.find((x) => x.key === "tva")!;
+    const tvaOpt = async (price_series: string) => {
+      const spec = JSON.parse(JSON.stringify(op.spec({ frequency: "daily", period: "10y", target_return_pct: 5 }, op.settings.parse({ threshold_cross: false, price_series }) as never, names)));
+      return { spec, row: (await (RESEARCH[op.kind] as (x: any) => Promise<any>)({ ...spec, list: skew, datePreset: "10y", top: 6 })).rows[0] as any };
+    };
+    let configs = 0;
+    const optRows: Record<string, any> = {};
+    for (const ps of ["close", ...kinds]) {
+      const { spec, row } = await tvaOpt(ps), x = SERIES[ps].slice(from), v = vol.slice(from);
+      assert.equal(spec.priceSeries, ps === "close" ? undefined : ps, `tva ${ps}: the spec`);
+      assert.ok(!row.none && row.configs.length >= 3, `tva ${ps}: ${row.why ?? row.configs?.length}`);
+      assert.deepEqual([row.bars, row.from, row.to], [x.length, dates[0], dates.at(-1)], `tva ${ps}: the bars`);
+      for (const cfg of row.configs) {
+        const f = flips(x, v, cfg.config.length, cfg.config.smo, cfg.config.mult);
+        for (const side of cfg.sides) assert.equal(side.signals, (side.side === "long" ? f.long : f.short).length, `tva ${ps}: ${cfg.label} ${side.side}`);
+        if (cfg.label === row.now.config) assert.ok(Math.abs(row.now.os - +f.os.at(-1)!.toPrecision(6)) <= 1e-6 * Math.max(1, Math.abs(row.now.os)), `tva ${ps}: the oscillator now`);
+        configs++;
+      }
+      optRows[ps] = row;
+    }
+    assert.notDeepEqual(optRows.hl2.configs.map((c: any) => c.sides.map((s: any) => s.signals)), optRows.close.configs.map((c: any) => c.sides.map((s: any) => s.signals)), "hl2 is not the close");
+    assert.notDeepEqual(optRows.log.configs.map((c: any) => c.sides.map((s: any) => s.signals)), optRows.close.configs.map((c: any) => c.sides.map((s: any) => s.signals)), "log is not the close");
+    assert.deepEqual(optRows.heikin.configs, optRows.ohlc4.configs, "Heikin-Ashi's close is OHLC/4");
+
+    // ── TVA's Evaluate: one configuration's record, what followed read on the series too.
+    const e = EVALUATE.find((x) => x.key === "tva")!, sc = SCREENS.find((x) => x.key === "tva")!;
+    let counted = 0;
+    for (const ps of ["hl2", "log"]) for (const [ask, settings] of [[{}, {}], [{ side: "short", targetPct: 3 }, { length: 10, smoothing: 3, multiplier: 7 }]] as [Record<string, any>, Record<string, any>][]) {
+      const s = sc.settings.parse({ ...settings, price_series: ps }) as Record<string, any>;
+      const c = { frequency: e.defaults.frequency, period: "10y", side: e.defaults.side, targetPct: e.defaults.targetPct, minHold: e.defaults.minHold, ...ask };
+      const data = await RESEARCH[e.kind]({ list: skew, datePreset: c.period, settings: e.settings(c as never, s) }) as { rows: any[] };
+      const x = SERIES[ps].slice(from), f = flips(x, vol.slice(from), s.length, s.smoothing, s.multiplier);
+      holdRecord(data.rows[0], recountRecord(x, dates, c.side === "long" ? f.long : f.short, c.side, c.targetPct, c.minHold), `tva evaluate ${ps} ${JSON.stringify([ask, settings])}`);
+      counted += data.rows[0].signals;
+    }
+    assert.ok(counted >= 20, `${counted} signals counted again`);
+
+    // ── TVA's Screen: the spec is the page's own (its variant), and SKEW fires when the configuration last flipped within the window.
+    for (const ps of kinds) {
+      const { spec, hits } = await screenHits("tva", { period: "10y", firingBars: 80 }, { price_series: ps }, skew);
+      assert.equal(spec.settings.variant, ps, `tva screen ${ps}: the page's variant`);
+      const f = flips(SERIES[ps].slice(from), vol.slice(from), 20, 5, 5), at = Math.max(f.long.at(-1) ?? -1, f.short.at(-1) ?? -1);
+      const fires = at >= 0 && dates.length - 1 - at <= 80;
+      assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}|${h.direction}`), fires ? [`SKEW|${dates[at]}|${f.long.at(-1) === at ? 1 : -1}`] : [], `tva screen ${ps}`);
+    }
+    assert.equal((await screenHits("tva", {}, {}, skew)).spec.settings.variant, null, "the close: no variant, as before");
+
+    // ── Dual MA's Optimize and Evaluate: the averages and the trades on the series (the page has no date range).
+    const dop = OPT.find((x) => x.key === "dualma")!, de = EVALUATE.find((x) => x.key === "dualma")!, dsc = SCREENS.find((x) => x.key === "dualma")!;
+    const bpy = barsPerYearFor("daily" as never), six = (v: number) => +v.toPrecision(6);
+    const statsOf = (r: ReturnType<typeof runBacktest>) => Object.fromEntries(Object.entries(r.stats).map(([k, v]) => [k, v === Infinity ? "inf" : Number.isFinite(v) ? six(v as number) : null]));
+    const dualBest: Record<string, unknown> = {};
+    for (const ps of ["close", ...kinds]) {
+      const spec = JSON.parse(JSON.stringify(dop.spec({ frequency: "daily" }, dop.settings.parse({ price_series: ps }) as never, names)));
+      const row = (await (RESEARCH[dop.kind] as (x: any) => Promise<any>)({ ...spec, list: skew, top: 3 })).rows[0] as any, x = SERIES[ps];
+      assert.ok(!row.none && row.configs.length === 3, `dual ma ${ps}: ${row.configs?.length}`);
+      assert.deepEqual([row.bars, row.from, row.to], [x.length, axis[0], axis.at(-1)], `dual ma ${ps}: the bars`);
+      for (const c of row.configs) { assert.deepEqual(c.stats, statsOf(runBacktest(x, c.config, bpy, null)), `dual ma ${ps}: ${c.label}`); configs++; }
+      const best = runBacktest(x, row.configs[0].config, bpy, null), pos = best.position[x.length - 1], last = best.trades.at(-1);
+      assert.deepEqual(row.now, { config: row.configs[0].label, position: pos === 1 ? "long" : pos === -1 ? "short" : null, lastEntry: last ? { side: last.side, date: axis[last.entryIdx], barsAgo: x.length - 1 - last.entryIdx } : null }, `dual ma ${ps}: now`);
+      dualBest[ps] = row.configs.map((c: any) => c.stats);
+    }
+    assert.notDeepEqual(dualBest.hl2, dualBest.close, "dual ma: hl2 is not the close");
+    assert.notDeepEqual(dualBest.log, dualBest.close, "dual ma: log is not the close");
+    let trades = 0;
+    for (const ps of ["ohlc4", "log"]) for (const settings of [{}, { bias_type: "SMA", bias_length: 100, trigger_type: "EMA", trigger_length: 10, allow_short: false }]) {
+      const s = dsc.settings.parse({ ...settings, price_series: ps }) as Record<string, any>, x = SERIES[ps];
+      const row = ((await RESEARCH[de.kind]({ list: skew, datePreset: "", settings: de.settings({ frequency: "daily" } as never, s) })) as { rows: any[] }).rows[0];
+      const params = { biasMAType: s.bias_type, biasLen: s.bias_length, triggerMAType: s.trigger_type, triggerLen: s.trigger_length, slopeMethod: s.slope, slopeLookback: s.slope_lookback, slopeMinPct: s.slope_min_pct / 100, allowShort: s.allow_short };
+      const want = runBacktest(x, params, bpy, null), what = `dual ma evaluate ${ps} ${JSON.stringify(settings)}`;
+      assert.deepEqual([row.bars, row.trades.length], [x.length, want.trades.length], `${what}: the bars and the trades`);
+      for (const [k, t] of row.trades.entries()) {
+        const w = want.trades[k];
+        assert.deepEqual([t.side, t.entry, t.exit], [w.side, axis[w.entryIdx], axis[w.exitIdx]], `${what}: trade ${t.n}`);
+        near(t.entryPrice, x[w.entryIdx], `${what}: trade ${t.n} enters on the series`); near(t.exitPrice, x[w.exitIdx], `${what}: trade ${t.n} exits on the series`);
+      }
+      trades += row.trades.length;
+    }
+    assert.ok(configs >= 30 && trades >= 20, `${configs} configurations and ${trades} trades held to the series`);
+
+    // ── Dual MA's Screen: the page's own Input Series state, and SKEW fires on its last entry on the series.
+    for (const ps of kinds) {
+      const { spec, hits } = await screenHits("dualma", { firingBars: 200 }, { price_series: ps }, skew);
+      assert.deepEqual(spec.settings.inputSelection, { kind: "ohlcv", series: ps }, `dual ma screen ${ps}: the page's Input Series`);
+      const last = runBacktest(SERIES[ps], spec.params, bpy, null).trades.at(-1);
+      const fires = last && SERIES[ps].length - 1 - last.entryIdx <= 200;
+      assert.deepEqual(hits.map((h) => `${h.subject}|${h.date}`), fires ? [`SKEW|${axis[last!.entryIdx]}`] : [], `dual ma screen ${ps}`);
+    }
+  } finally {
+    delete offList.SKEW;
+  }
+
+  // The list is the picker's price choices, each its own variant, in the shape the picker hands the page (its option's
+  // value) and the page restores.
+  const picker = fs.readFileSync("client/src/lib/inputSeriesSelector.tsx", "utf8");
+  assert.ok(picker.includes(`const OHLCV_SERIES = [${PRICE_SERIES.map((x) => `"${x}"`).join(", ")}] as const;`) && picker.includes("onChange(JSON.parse(e.target.value));"));
+  for (const ps of PRICE_SERIES) {
+    if (ps !== "close") assert.ok(picker.includes(`value: { kind: "ohlcv", series: "${ps}" }`), `${ps}: the picker's option`);
+    assert.equal(priceVariantOf(priceSeriesInput(ps)), ps === "close" ? null : ps);
+    assert.deepEqual(parseInputSelection(priceSeriesInput(ps)), priceSeriesInput(ps), `${ps}: restored as saved`);
+  }
+});
+
+// ── MA Slope's Shootout (B5): the deep dive once for each of the page's seven ways of measuring a slope ──
+import { SHOOTOUT_COMBOS, runMethodologyShootout } from "@/lib/maSlopeSweep";
+
+test("research-ma-slope-shootout: the page's Shootout for each name on the deep dive's own grid, each way's summary and best configurations", async () => {
+  const page = fs.readFileSync("client/src/pages/MaSlope.tsx", "utf8");
+  assert.match(page, /const results = await runMethodologyShootout\(\{\s+data,\s+\.\.\.deepDiveGrid\(settings, primaryH\),\s+onProgress:/, "the page's Shootout asks the deep dive's grid rule");
+  const shoot = page.slice(page.indexOf("const runShootout = async"), page.indexOf("const openShootoutCombo ="));
+  for (const gone of ["settings.ddTypes.length ?", "holdoutFrac:", "baseParams:"]) assert.ok(!shoot.includes(gone), gone);
+  const runSh = RESEARCH["research-ma-slope-shootout"] as (spec: any) => Promise<any>, runS = RESEARCH["research-ma-slope"] as (spec: any) => Promise<any>;
+  const list = [{ ticker: "AAA", name: "Alpha" }, { ticker: "GONE", name: "No prices" }];
+  const grid = { ddTypes: ["EMA", "SMA", "HMA"], ddPeriods: [10, 20, 50, 100] };
+  const spec = (over: Record<string, unknown> = {}, settings: Record<string, unknown> = {}) => ({ list, freq: "daily", metric: "close", settings: slopeSettings({ ...grid, ...settings }), primaryH: 21, top: 3, ...over });
+  const sx = (v: number) => (Number.isFinite(v) ? +v.toPrecision(6) : null);
+  const out = await runSh(spec());
+  assert.deepEqual([out.asked, out.rows.map((r: any) => [r.ticker, !!r.none, r.why ?? null])], [2, [["AAA", false, null], ["GONE", true, "no price data"]]]);
+  const a = out.rows[0];
+  assert.deepEqual([a.shootout, a.ways.map((w: any) => w.key), a.ways.map((w: any) => w.overrides), a.horizon, a.bars, a.to], [true, SHOOTOUT_COMBOS.map((c) => c.key), SHOOTOUT_COMBOS.map((c) => c.overrides), "1M", axis.length, axis.at(-1)]);
+  assert.equal(a.swept, 7 * 12, "every type and length, once for each way");
+
+  // The page's own Shootout, asked directly on the page's loader: each way's summary and its best, number for number.
+  const got = await loadSlopeSeriesFor("AAA", "daily", undefined, "close");
+  assert.ok(got.ok);
+  const direct = await runMethodologyShootout({ data: (got as any).data, ...deepDiveGrid(slopeSettings(grid) as any, 21) });
+  let ranked = 0, called = 0;
+  for (const [k, w] of a.ways.entries()) {
+    const d = direct[k], what = `shootout ${w.key}`;
+    assert.deepEqual([w.ranked, w.oosConfirmed, w.oosRejected, w.oosUncalled, w.medianHoEdge], [d.summary.ranked, d.summary.oosConfirmed, d.summary.oosRejected, d.summary.oosUncalled, sx(d.summary.medianHoEdge)], what);
+    assert.deepEqual(w.configs.map((c: any) => [c.label, c.side, c.rankN, c.score, c.edge]), d.results.slice(0, 3).map((e) => [slopeLabel(e.params), e.side, e.rankN, sx(e.score), sx(e.edge)]), `${what}: its best`);
+    // The summary by hand from the way's own configurations: ranked = enough turns, the holdout's verdicts, their median edge.
+    const r = d.results.filter((e) => !e.insufficient), edges = r.map((e) => e.holdout?.hoEdge).filter((v): v is number => Number.isFinite(v)).sort((x, y) => x - y);
+    const median = edges.length ? (edges.length % 2 ? edges[edges.length >> 1] : (edges[edges.length / 2 - 1] + edges[edges.length / 2]) / 2) : NaN;
+    assert.deepEqual([w.ranked, w.oosConfirmed, w.oosRejected, w.oosUncalled, w.medianHoEdge], [r.length, r.filter((e) => e.holdout?.confirmed === true).length, r.filter((e) => e.holdout?.confirmed === false).length, r.filter((e) => e.holdout?.confirmed == null).length, sx(median)], `${what}: by hand`);
+    ranked += w.ranked; called += w.oosConfirmed + w.oosRejected;
+  }
+  assert.ok(ranked > 20 && called > 10, `${ranked} ranked, ${called} called by the holdout`);
+  // Each way is the deep dive with its measure, normalization and threshold mode: the worker's own deep dive, row for row.
+  for (const k of [0, 2, 5, 6]) {
+    const dd = (await runS({ ...spec({}, { det: { ...SDET, ...SHOOTOUT_COMBOS[k].overrides } }), list: list.slice(0, 1) })).rows[0];
+    assert.deepEqual(a.ways[k].configs, dd.configs, `${SHOOTOUT_COMBOS[k].key}: the deep dive's own rows`);
+    assert.equal(a.ways[k].ranked, dd.ranked);
+  }
+  assert.notDeepEqual(a.ways[0].configs.map((c: any) => [c.label, c.edge]), a.ways[6].configs.map((c: any) => [c.label, c.edge]), "the ways read different turns");
+
+  // What was asked changes it: the deep dive's own settings (the holdout, a metric, weekly bars) go to every way.
+  const whole = (await runSh({ ...spec({}, { holdoutPct: 0 }), list: list.slice(0, 1) })).rows[0];
+  assert.ok(whole.ways.every((w: any) => w.oosConfirmed === 0 && w.oosRejected === 0 && w.oosUncalled === w.ranked && w.medianHoEdge === null && w.configs.every((c: any) => c.holdout === null)), "no holdout: nothing called");
+  const onMetric = (await runSh({ ...spec({ metric: "P/FFO LTM" }), list: list.slice(0, 1) })).rows[0];
+  assert.ok(onMetric.metric === "P/FFO LTM" && JSON.stringify(onMetric.ways) !== JSON.stringify(a.ways));
+  const wk = (await runSh({ ...spec({ freq: "weekly", primaryH: 4 }), list: list.slice(0, 1) })).rows[0];
+  assert.ok(wk.bars > 660 && wk.bars < 690 && wk.horizon === "1M" && wk.ways.length === 7);
+
+  // The tool: `shootout` sends the same spec to this run, and the ways set what the deep dive's three settings would.
+  const o = OPT.find((x) => x.key === "maslope")!;
+  assert.equal(o.kindOf!(o.settings.parse({ shootout: true }) as never), "research-ma-slope-shootout");
+  assert.equal(o.kindOf!(o.settings.parse({}) as never), undefined);
+  const names1 = { kind: "names" } as never;
+  assert.deepEqual(o.spec({ frequency: "daily" } as never, o.settings.parse({ shootout: true }) as never, names1), o.spec({ frequency: "daily" } as never, o.settings.parse({}) as never, names1));
+  const asked = o.asked(o.settings.parse({ shootout: true, measure: "kalman" }) as never);
+  assert.deepEqual(["measure" in asked, "normalization" in asked, "threshold_mode" in asked, asked.shootout, asked.threshold_k, asked.t_crit], [false, false, false, true, SDET.thresholdK, SDET.tCrit]);
+  const kinds = new Set(SHOOTOUT_COMBOS.flatMap((c) => [c.overrides.measure, c.overrides.normalization, c.overrides.thresholdMode]));
+  assert.ok(["diff", "regress", "kalman", "ma", "atr", "mad", "tstat"].every((x) => kinds.has(x as never)), "the ways cover the three settings' choices");
+});
+
+// ── Range's other modes (B5): the page's Pair, Pair Combo, Pool and Basket runs, moved into lib/rangeEngine ──
+import * as RANGE_MODES from "@/lib/rangeEngine";
+import { getBasketOhlc } from "@/lib/basketOhlc";
+import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { getDates as rangeDates } from "@/lib/dataService";
+
+test("the Range page's Pair, Pair Combo, Pool and Basket runs are the module's, held to the page's blocks as they stood", async () => {
+  const page = fs.readFileSync("client/src/pages/RangeOptimizer.tsx", "utf8");
+  const runs = page.slice(page.indexOf("const runPair = async"), page.indexOf("const handleRun = async"));
+  for (const gone of ["getYahooPairsRatio(", "getBasketOhlc(", "computeIndicatorSeries(", "flattenFeatureMatrix(", "makeCache(", "minLift:", "CONCURRENCY", "rangePoolItem("]) assert.ok(!runs.includes(gone), gone);
+  for (const call of ["await rangePairRun(pairTickerA, pairTickerB, searchSettings(), dates, {", "await rangePairComboItems(pairCombo.pairs, activeIndicators, dates, {", "rangePoolPayload(poolItems, searchSettings(), 252)",
+    "await rangePoolItems(tickersToRun.map((t: any) => t.ticker), { inputSelection, freqMode, activeIndicators }, {", "await rangeBasketRun(buildBasketOhlc(basketTickers, baskets), searchSettings(), {",
+    "await rangePoolItems([...basketTickers], { inputSelection, freqMode, activeIndicators }, {", "rangePoolPayload(poolItems, searchSettings(), rangeWarmup(freqMode))"]) assert.ok(runs.includes(call), call);
+  assert.ok(page.includes("const searchSettings = (): RangeSearchSettings => ({ activeIndicators, horizonDays, bins, comboSize, minHits, minLiftPct, walkForwardEnabled, trainPct });"));
+  // The restore reads another price series back.
+  assert.ok(page.includes(`} else if (sel.kind === "ohlcv" && typeof sel.series === "string") {`) && page.includes(`setInputSelection({ kind: "ohlcv", series: sel.series });`));
+
+  // The page's blocks as they stood (pages/RangeOptimizer.tsx before B5), their exits as the module's.
+  const activeIndicators = defaultIndicators();
+  const st = (over: Record<string, unknown> = {}) => ({ activeIndicators, horizonDays: 21, bins: 5, comboSize: 2, minHits: 30, minLiftPct: 1.5, walkForwardEnabled: false, trainPct: 70, ...over });
+  const dates = await rangeDates();
+  const oldPair = async (pairTickerA: string, pairTickerB: string, s: any) => {
+    const ratio = await (getYahooPairsRatio as any)(pairTickerA, pairTickerB, dates);
+    if (!ratio || ratio.indices.length < 252) throw new Error(`Insufficient pair-ratio history for ${pairTickerA}/${pairTickerB} (need ≥252 daily bars).`);
+    const prices = ratio.prices.slice(), highs = prices.slice(), lows = prices.slice();
+    const ratDates = ratio.indices.map((i: number) => dates[i] || "");
+    const cache = RANGE_MODES.makeCache();
+    const seriesList = s.activeIndicators.map((ind: any) => RANGE_MODES.computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates));
+    const flat = RANGE_MODES.flattenFeatureMatrix(seriesList, prices.length);
+    return { mode: "single", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: 252,
+      walkForward: s.walkForwardEnabled ? { enabled: true, trainPct: s.trainPct / 100 } : undefined, single: { closes: prices, dates: ratDates, featureSeriesFlat: flat, featureSeriesLen: prices.length } };
+  };
+  const oldPairCombo = async (pairs: { a: string; b: string; label: string }[], s: any) => {
+    const CONCURRENCY = 5, poolItems: any[] = [], WARMUP = 252;
+    const processPair = async (pair: any) => {
+      try {
+        const ratio = await (getYahooPairsRatio as any)(pair.a, pair.b, dates);
+        if (!ratio || ratio.indices.length < WARMUP) return;
+        const prices = ratio.prices.slice(), highs = prices.slice(), lows = prices.slice();
+        const ratDates = ratio.indices.map((i: number) => dates[i] || "");
+        const cache = RANGE_MODES.makeCache();
+        const seriesList = s.activeIndicators.map((ind: any) => RANGE_MODES.computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates));
+        const flat = RANGE_MODES.flattenFeatureMatrix(seriesList, prices.length);
+        poolItems.push({ ticker: pair.label, closes: prices, dates: ratDates, featureSeriesFlat: flat, featureSeriesLen: prices.length });
+      } catch { /* skip */ }
+    };
+    const queue = [...pairs];
+    await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (queue.length > 0) { const pair = queue.shift(); if (!pair) break; await processPair(pair); } }));
+    return { mode: "pool", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: WARMUP, pool: poolItems };
+  };
+  const oldPool = async (tickers: string[], inputSelection: any, freqMode: string, s: any) => {
+    const CONCURRENCY = 5, WARMUP = freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252, poolItems: any[] = [];
+    const processTicker = async (ticker: string) => {
+      try { const item = await RANGE_MODES.rangePoolItem(ticker, { inputSelection, freqMode, activeIndicators: s.activeIndicators }); if (item) poolItems.push(item); } catch { /* skip */ }
+    };
+    const tickerQueue = [...tickers];
+    await Promise.all(Array.from({ length: CONCURRENCY }, async () => { while (tickerQueue.length > 0) { const ticker = tickerQueue.shift(); if (!ticker) break; await processTicker(ticker); } }));
+    return { mode: "pool", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: WARMUP, pool: poolItems };
+  };
+  const oldBasket = async (combined: any, s: any) => {
+    if (!combined || combined.closes.length < 252) throw new Error("Insufficient history for basket combined series (need ≥252 bars).");
+    const cache = RANGE_MODES.makeCache();
+    const seriesList = s.activeIndicators.map((ind: any) => RANGE_MODES.computeIndicatorSeries(ind, combined.closes, combined.highs, combined.lows, cache, combined.dates));
+    const flat = RANGE_MODES.flattenFeatureMatrix(seriesList, combined.closes.length);
+    return { mode: "single", features: s.activeIndicators, horizonDays: s.horizonDays, bins: s.bins, comboSize: s.comboSize, minHits: s.minHits, minLift: s.minLiftPct / 100, warmupBars: 252,
+      walkForward: s.walkForwardEnabled ? { enabled: true, trainPct: s.trainPct / 100 } : undefined, single: { closes: combined.closes, dates: combined.priceDates, featureSeriesFlat: flat, featureSeriesLen: combined.closes.length } };
+  };
+  const err = async (f: () => Promise<unknown>) => { try { await f(); return null; } catch (e: any) { return String(e?.message ?? e); } };
+  const byTicker = (p: any) => ({ ...p, pool: [...p.pool].sort((x: any, y: any) => (x.ticker < y.ticker ? -1 : 1)) });
+  let compared = 0;
+  for (const s of [st(), st({ walkForwardEnabled: true, trainPct: 60 }), st({ comboSize: 3, bins: 3, horizonDays: 63, minHits: 100, minLiftPct: 0.5 })]) {
+    // Pair: the same payload, and the same message for a pair without a year of days.
+    for (const [a, b] of [["AAA", "BBB"], ["T1", "SOLO"], ["BBB", "AAA"], ["AAA", "NEW"], ["AAA", "GONE"]]) {
+      const was = await err(() => oldPair(a, b, s)), now = await err(() => RANGE_MODES.rangePairRun(a, b, s, dates));
+      assert.equal(now, was, `${a}/${b}`);
+      if (!was) { assert.deepEqual((await RANGE_MODES.rangePairRun(a, b, s, dates)).payload, await oldPair(a, b, s), `${a}/${b}`); compared++; }
+    }
+    // Pair Combo: the same datasets (the page's arrived in any order; the module's keep the order asked).
+    const pairs = [["AAA", "BBB"], ["T1", "SOLO"], ["AAA", "NEW"], ["SOLO", "BBB"]].map(([a, b]) => ({ a, b, label: `${a}/${b}` }));
+    const items = await RANGE_MODES.rangePairComboItems(pairs, activeIndicators, dates);
+    assert.deepEqual(items.map((x) => x.ticker), ["AAA/BBB", "T1/SOLO", "SOLO/BBB"], "a pair under 252 days left out, the rest in the order asked");
+    assert.deepEqual(byTicker(RANGE_MODES.rangePoolPayload(items, s, 252)), byTicker(await oldPairCombo(pairs, s)));
+    // Pool (and Basket stock by stock): each bar size, the close and a metric.
+    for (const [freqMode, input] of [["daily", DEFAULT_INPUT_SELECTION], ["weekly", DEFAULT_INPUT_SELECTION], ["monthly", { kind: "ohlcv", series: "hl2" }], ["daily", { kind: "workbook", metric: "P/FFO LTM" }]] as [string, any][]) {
+      const names = ["AAA", "BBB", "NEW", "GONE", "T1", "SOLO"];
+      const got = await RANGE_MODES.rangePoolItems(names, { inputSelection: input, freqMode, activeIndicators });
+      assert.deepEqual(byTicker(RANGE_MODES.rangePoolPayload(got, s, rangeWarmup(freqMode))), byTicker(await oldPool(names, input, freqMode, s)), `${freqMode} ${JSON.stringify(input)}`);
+      assert.deepEqual(got.map((x) => x.ticker), names.filter((t) => got.some((x) => x.ticker === t)), "the order asked");
+      compared++;
+    }
+    // Basket combined: the page handed getBasketOhlc the ticker list, which the site reads as no names.
+    const members = ["AAA", "BBB", "T1"], basket = buildBasketOhlc(members, [{ name: "a list", tickers: ["X"] }]);
+    assert.equal(await err(async () => oldBasket(await (getBasketOhlc as any)(members, [{ name: "a list" }]), s)), "Insufficient history for basket combined series (need ≥252 bars).", "the page's combined basket had no bars");
+    assert.deepEqual(basket, { name: "AAA+BBB+T1", tickers: members }, "a list of baskets gives no weighting");
+    assert.deepEqual((await RANGE_MODES.rangeBasketRun(basket, s)).payload, await oldBasket(await getBasketOhlc(basket), s), "the block itself, on the basket built");
+    assert.equal(await err(() => RANGE_MODES.rangeBasketRun({ name: "none", tickers: [] }, s)), "Insufficient history for basket combined series (need ≥252 bars).");
+    compared += 2;
+  }
+  assert.ok(compared >= 24, `${compared} compared`);
+});
+
+test("research-range's other modes: pools, pairs, the basket, and a metric or another price series, each the page's run", async () => {
+  const runR = RESEARCH["research-range"] as (spec: any) => Promise<any>;
+  const activeIndicators = defaultIndicators();
+  const names = (...ts: string[]) => ts.map((ticker) => ({ ticker, name: ticker }));
+  const pairsOf = (...ps: string[]) => ps.map((p) => ({ ticker: p, name: p, pairA: p.split("/")[0], pairB: p.split("/")[1] }));
+  const key = (b: any) => (b.parts as any[]).map((x) => x.display ?? x).join(" + ");
+  const six6 = (v: number) => +v.toPrecision(6);
+  const same = (row: any, r: any, what: string) => {
+    assert.deepEqual([row.swept, row.baselineN, row.baselineMean, row.longsFound, row.shortsFound], [r.totalBuckets, r.baselineN, six6(r.baselineMean), r.longs.length, r.shorts.length], what);
+    assert.deepEqual(row.longs.map((b: any) => [key(b), b.hits, b.lift]), r.longs.slice(0, row.longs.length).map((b: any) => [key(b), b.hits, six6(b.lift)]), `${what}: longs`);
+    assert.deepEqual(row.shorts.map((b: any) => [key(b), b.hits, b.lift]), r.shorts.slice(0, row.shorts.length).map((b: any) => [key(b), b.hits, six6(b.lift)]), `${what}: shorts`);
+  };
+  const dates = await rangeDates();
+
+  // A pool of names: one row, the names in it, each range with who sits in it now (the most a run answers, 50 a side:
+  // few ranges have a name in them on the newest bar).
+  const pool = await runR({ list: names("AAA", "BBB", "NEW", "T1", "SOLO"), settings: rangeSettings({ minHits: 100 }), pool: true, top: 50 });
+  assert.deepEqual(pool.rows.map((r: any) => [r.ticker, !!r.none]), [["POOL", false], ["NEW", true]], "a name with too little history is left out, and listed");
+  const p0 = pool.rows[0];
+  const items = await RANGE_MODES.rangePoolItems(["AAA", "BBB", "NEW", "T1", "SOLO"], { inputSelection: DEFAULT_INPUT_SELECTION, freqMode: "daily", activeIndicators });
+  const pr = runRangeSearch(RANGE_MODES.rangePoolPayload(items, rangeSettings({ minHits: 100, activeIndicators }) as any, 252));
+  same(p0, pr, "pool");
+  assert.deepEqual([p0.pool, p0.bars, p0.walkForward], [["AAA", "BBB", "T1", "SOLO"], items.reduce((n, x) => n + x.closes.length, 0), false]);
+  const nowL = new Map(pr.longsByTicker), nowS = new Map(pr.shortsByTicker);
+  assert.deepEqual([p0.longs.map((b: any) => b.namesNow), p0.shorts.map((b: any) => b.namesNow)], [p0.longs.map((_: any, i: number) => nowL.get(i) ?? []), p0.shorts.map((_: any, i: number) => nowS.get(i) ?? [])]);
+  assert.ok([...p0.longs, ...p0.shorts].some((b: any) => b.namesNow.length) && [...p0.longs, ...p0.shorts].every((b: any) => b.namesNow.every((t: string) => p0.pool.includes(t)) && b.currentlyIn === b.namesNow.length > 0));
+  assert.ok(p0.longs[0].parts[0].endsWith("(per-ticker)"), "a pool's buckets are each name's own");
+  // Every eligible bar of every name, counted again: the returns 21 bars on, from the warm-up.
+  let n = 0;
+  for (const x of items) for (let t = 252; t + 21 < x.closes.length; t++) if (x.closes[t] > 0 && x.closes[t + 21] > 0) n++;
+  assert.ok(Math.abs(p0.baselineN - n) <= items.length, `${p0.baselineN} against ${n}`);
+  // The pool is what the nightly screen searches: the same bands, the same names in them now.
+  const nightly = runRangeSearch({ mode: "pool", ...RANGE_PURE.rangeScreenSpec({ tickers: ["AAA", "BBB", "NEW", "T1", "SOLO"], inputSelection: DEFAULT_INPUT_SELECTION, freqMode: "daily", activeIndicators, metric: null, horizonDays: 21, bins: 5, comboSize: 2, minHits: 100, minLiftPct: 1.5 }).payload, warmupBars: 252, pool: items });
+  assert.deepEqual(nightly.longsByTicker, pr.longsByTicker);
+
+  // Pairs each, on their ratio: the page's Pair, walk-forward and all.
+  const pairs = await runR({ list: pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), settings: rangeSettings({ walkForwardEnabled: true, trainPct: 60 }), top: 4 });
+  assert.deepEqual(pairs.rows.map((r: any) => [r.ticker, !!r.none, r.why ?? null]), [["AAA/BBB", false, null], ["T1/SOLO", false, null], ["AAA/NEW", true, "Insufficient pair-ratio history for AAA/NEW (need ≥252 daily bars)."]]);
+  for (const [k, [a, b]] of [["AAA", "BBB"], ["T1", "SOLO"]].entries()) {
+    const run = await RANGE_MODES.rangePairRun(a, b, rangeSettings({ walkForwardEnabled: true, trainPct: 60, activeIndicators }) as any, dates);
+    same(pairs.rows[k], runRangeSearch(run.payload), `${a}/${b}`);
+    assert.ok(pairs.rows[k].walkForward && pairs.rows[k].oosBaselineN > 0 && pairs.rows[k].bars === run.dates.length);
+    // The ratio itself: A's price over B's on each day both have.
+    const ratio = await getYahooPairsRatio(a, b, dates);
+    assert.deepEqual(run.payload.single.closes, ratio!.prices);
+  }
+  // Pairs pooled: the page's Pair Combo.
+  const combo = await runR({ list: pairsOf("AAA/BBB", "T1/SOLO", "AAA/NEW"), settings: rangeSettings({ minHits: 100 }), pool: true, top: 4 });
+  assert.deepEqual(combo.rows.map((r: any) => [r.ticker, !!r.none]), [["POOL", false], ["AAA/NEW", true]]);
+  const comboItems = await RANGE_MODES.rangePairComboItems([{ a: "AAA", b: "BBB", label: "AAA/BBB" }, { a: "T1", b: "SOLO", label: "T1/SOLO" }, { a: "AAA", b: "NEW", label: "AAA/NEW" }], activeIndicators, dates);
+  same(combo.rows[0], runRangeSearch(RANGE_MODES.rangePoolPayload(comboItems, rangeSettings({ minHits: 100, activeIndicators }) as any, 252)), "pair combo");
+  assert.deepEqual(combo.rows[0].pool, ["AAA/BBB", "T1/SOLO"]);
+
+  // The names as one basket: the page's Basket combined, on the site's equal-weighted index.
+  const basket = { name: "AAA+BBB+T1", tickers: ["AAA", "BBB", "T1"] };
+  const bk = await runR({ list: [{ ticker: "BASKET:AAA+BBB+T1", name: "BASKET:AAA+BBB+T1" }], settings: rangeSettings(), combinedBasket: basket, top: 4 });
+  const bkRun = await RANGE_MODES.rangeBasketRun(basket, rangeSettings({ activeIndicators }) as any);
+  same(bk.rows[0], runRangeSearch(bkRun.payload), "basket");
+  assert.deepEqual(bkRun.payload.single.closes, basketIndex(basket.tickers), "the site's index of the three");
+
+  // A metric or another price series, on a name and on a pool.
+  for (const input of [{ kind: "workbook", metric: "P/FFO LTM" }, { kind: "ohlcv", series: "hl2" }, { kind: "ohlcv", series: "log" }]) {
+    const one = (await runR({ list: names("AAA"), settings: rangeSettings(), inputSelection: input, top: 4 })).rows[0];
+    const direct = await rangeSingleRun("AAA", { ...rangeSettings(), inputSelection: input, activeIndicators } as any);
+    same(one, runRangeSearch(direct.payload), JSON.stringify(input));
+    const onPool = (await runR({ list: names("AAA", "BBB"), settings: rangeSettings({ minHits: 100 }), inputSelection: input, pool: true, top: 4 })).rows[0];
+    const pi = await RANGE_MODES.rangePoolItems(["AAA", "BBB"], { inputSelection: input, freqMode: "daily", activeIndicators });
+    same(onPool, runRangeSearch(RANGE_MODES.rangePoolPayload(pi, rangeSettings({ minHits: 100, activeIndicators }) as any, 252)), `pool ${JSON.stringify(input)}`);
+  }
+  const close = (await runR({ list: names("AAA"), settings: rangeSettings(), top: 4 })).rows[0];
+  // The site's highs and lows sit 1% either side of the close, so its HL2 is the close: the log series isn't.
+  const logged = (await runR({ list: names("AAA"), settings: rangeSettings(), inputSelection: { kind: "ohlcv", series: "log" }, top: 4 })).rows[0];
+  assert.notDeepEqual(logged.longs.map(key), close.longs.map(key), "the log series reads other readings");
+});
+
+// ── Range on other indicators (B5): the page's own Indicator objects, from its Add menu and editor ──
+import { INDICATOR_KINDS as RANGE_KINDS_PURE, RANGE_INDICATOR_FIELDS, RANGE_INDICATOR_LIMITS, RANGE_MA_TYPES, rangeIndicatorsOf } from "@/lib/rangeDefaults";
+import { INDICATOR_KINDS as RANGE_KINDS_ENGINE } from "@/lib/rangeEngine";
+
+test("the Range page's Add menu and indicator editor are what the connector's `indicators` offers", () => {
+  const page = fs.readFileSync("client/src/pages/RangeOptimizer.tsx", "utf8");
+  assert.equal(RANGE_KINDS_ENGINE, RANGE_KINDS_PURE, "one list of kinds");
+  assert.deepEqual(RANGE_KINDS_PURE.map((k) => k.kind), ["rsi", "roc", "stoch_k", "stoch_d", "stoch_kd", "ma_slope", "price_vs_ma", "ma_spread", "harsi_rsi", "harsi_ha_close", "harsi_stoch_k", "harsi_stoch_d", "harsi_stoch_kd"]);
+  assert.deepEqual(Object.keys(RANGE_INDICATOR_FIELDS).sort(), RANGE_KINDS_PURE.map((k) => k.kind).sort());
+  assert.deepEqual([...RANGE_MA_TYPES], [...ENGINE_MA_TYPES], "the averages the editor's MA Family menus offer");
+  // The Add menu makes an indicator with createIndicator; the editor's Save labels it.
+  for (const line of ["const ind = createIndicator(kind);", "label: getIndicatorLabel(updated),", "fmt: updated.fmt ?? getFmtType(updated.kind),", "for (const item of INDICATOR_KINDS) {",
+    'const isSingleMa = kind === "ma_slope" || kind === "price_vs_ma";', 'const isSpread = kind === "ma_spread";', 'const isStoch = kind === "stoch_k" || kind === "stoch_d" || kind === "stoch_kd";',
+    '{(kind === "rsi" || kind === "roc") && (', '{kind === "ma_slope" && (', 'onChange={(v) => setField("timeframe", v === "weekly" || v === "monthly" ? v : undefined)}']) assert.ok(page.includes(line), line);
+  // Each number the editor takes, with its limits, as the page sets them.
+  const FIELD: Record<string, string> = {
+    "Period": "period", "K Period (length)": "period", "D Smoothing": "d_period", "MA Period": "period", "Slope Lookback (bars)": "slope_lookback", "Fast Period": "fast_period", "Slow Period": "slow_period",
+    "Candle Length": "candle_length", "Open Smoothing": "candle_smoothing", "RSI Length": "rsi_length", "Stoch Length": "stoch_length", "Smoothing K": "smooth_k", "Smoothing D": "smooth_d", "Stoch Scaling %": "stoch_fit",
+  };
+  const seen = new Map<string, [number, number]>();
+  for (const m of page.matchAll(/label="([^"]+)"\s+value=\{[^}]+\}\s+min=\{(\d+)\}\s+max=\{(\d+)\}/g)) if (FIELD[m[1]]) seen.set(FIELD[m[1]], [Number(m[2]), Number(m[3])]);
+  assert.deepEqual(Object.fromEntries(seen), Object.fromEntries(Object.entries(RANGE_INDICATOR_LIMITS).map(([k, v]) => [k, [...v]])));
+});
+
+test("research-range on other indicators: the page's run on the indicators asked, each reading counted again", async () => {
+  const runR = (await import("../server/alerts/research")).RESEARCH["research-range"] as (spec: any) => Promise<any>;
+  const built = rangeIndicatorsOf([
+    { kind: "roc", period: 7 }, { kind: "price_vs_ma", ma_type: "SMA", period: 30 }, { kind: "harsi_rsi", rsi_length: 10 }, { kind: "stoch_kd", period: 21, d_period: 5, timeframe: "weekly" },
+  ] as never);
+  assert.deepEqual(built.map((i) => i.label), ["ROC(7)", "Px vs SMA(30)", "HARSI rsi (rsi 10, stoch 14)", "Stoch %K−%D(21,5) [W]"]);
+  const list = [{ ticker: "AAA", name: "AAA" }];
+  const key = (b: any) => (b.parts as any[]).map((x) => x.display ?? x).join(" + ");
+  const row = (await runR({ list, settings: rangeSettings(), activeIndicators: built, top: 50 })).rows[0];
+  const plain = (await runR({ list, settings: rangeSettings(), top: 50 })).rows[0];
+  // The page's own run on the same indicators, asked directly: the same ranges in the same order, number for number.
+  const run = await rangeSingleRun("AAA", { ...rangeSettings(), inputSelection: DEFAULT_INPUT_SELECTION, activeIndicators: built } as any);
+  const page = runRangeSearch(run.payload);
+  assert.deepEqual([row.features, row.swept, row.longsFound, row.shortsFound, row.baselineN], [built.map((i) => i.label), page.totalBuckets, page.longs.length, page.shorts.length, page.baselineN]);
+  assert.deepEqual([row.longs.map(key), row.shorts.map(key)], [page.longs.slice(0, 50).map(key), page.shorts.slice(0, 50).map(key)]);
+  assert.deepEqual(row.longs.slice(0, 5).map((b: any) => [b.hits, b.lift]), page.longs.slice(0, 5).map((b) => [b.hits, +b.lift.toPrecision(6)]));
+  assert.ok(row.longs.length > 5 && row.longs.every((b: any) => b.parts.every((p: string) => built.some((i) => p.startsWith(i.label)))), "every range is made of the indicators asked");
+  assert.notDeepEqual(row.longs.map(key), plain.longs.map(key));
+  assert.deepEqual(plain.features, ["RSI(14)", "ROC(20)", "Stoch %K(14,3)", "EMA(50) slope(5)", "Px vs SMA(200)", "SMA(50) / SMA(200) spread"], "the six it opens with when none are asked");
+
+  // Each reading, counted again from the name's closes and dates.
+  const { closes, dates, featureSeriesFlat: flat, featureSeriesLen: len } = run.payload.single as { closes: number[]; dates: string[]; featureSeriesFlat: Float64Array; featureSeriesLen: number };
+  let roc = 0, pvm = 0;
+  for (let t = 30; t < len; t++) {
+    const want = closes[t] / closes[t - 7] - 1;
+    assert.ok(Math.abs(flat[t] - want) < 1e-12, `ROC(7) at ${t}`); roc++;
+    let s = 0; for (let k = t - 29; k <= t; k++) s += closes[k];
+    assert.ok(Math.abs(flat[len + t] - (closes[t] / (s / 30) - 1)) < 1e-9, `Px vs SMA(30) at ${t}`); pvm++;
+  }
+  assert.ok(roc > 3000 && pvm > 3000);
+  // HARSI's RSI line on its own settings: readings, and others on another RSI length.
+  const harsi = Array.from(flat.subarray(2 * len, 3 * len)).filter(Number.isFinite);
+  const harsi14 = await rangeSingleRun("AAA", { ...rangeSettings(), inputSelection: DEFAULT_INPUT_SELECTION, activeIndicators: rangeIndicatorsOf([{ kind: "roc" }, { kind: "harsi_rsi", rsi_length: 14 }] as never) } as any);
+  const other = Array.from((harsi14.payload.single.featureSeriesFlat as Float64Array).subarray(len, 2 * len)).filter(Number.isFinite);
+  assert.ok(harsi.length > len - 100 && other.length > len - 100 && harsi.at(-1) !== other.at(-1), "HARSI's RSI line reads its RSI length");
+  // The weekly one: every bar of a week holds one reading (the last finished week's), and it moves week to week.
+  const weekOf = (d: string) => { const t = Date.parse(`${d}T00:00:00Z`); return Math.floor((t / 86_400_000 + 3) / 7); }; // Monday-start weeks
+  const byWeek = new Map<number, Set<string>>();
+  for (let t = 0; t < len; t++) {
+    const v = flat[3 * len + t];
+    if (!byWeek.has(weekOf(dates[t]))) byWeek.set(weekOf(dates[t]), new Set());
+    byWeek.get(weekOf(dates[t]))!.add(Number.isFinite(v) ? v.toPrecision(12) : "none");
+  }
+  assert.ok([...byWeek.values()].every((s) => s.size === 1), "one reading a week");
+  const weekly = [...byWeek.values()].map((s) => [...s][0]).filter((v) => v !== "none");
+  assert.ok(weekly.length > 600 && new Set(weekly).size > 500, `${weekly.length} weeks with a reading`);
+
+  // A pool reads them too.
+  const pool = (await runR({ list: [{ ticker: "AAA", name: "AAA" }, { ticker: "BBB", name: "BBB" }], settings: rangeSettings(), pool: true, activeIndicators: built, top: 5 })).rows[0];
+  assert.deepEqual([pool.ticker, pool.features], ["POOL", built.map((i) => i.label)]);
 });

@@ -657,7 +657,7 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
   component or its worker file it moved out as it stood, and the page calls it (`lib/oscillatorsRun.ts`
   runStochSweep, `lib/rocEngine.ts` runRocItem and runRocGridItem (its Grid Search), `lib/dualMaEngine.ts` runDualMaItem, `lib/harsiSweep.ts`
   runHarsiSweep, `lib/zscoreEngine.ts` runZscoreItem, `lib/momentumEngine.ts` runMomentumItem, `lib/comboEngine.ts`
-  runComboItem, `lib/maSlopeSweep.ts` deepDiveGrid, `lib/rangeEngine.ts` rangeSingleRun, `lib/pairOptEngine.ts` runPairAnalysis and scanPairsOf, `lib/pcaRun.ts` pcaWorkbookRun): move the next one
+  runComboItem, `lib/maSlopeSweep.ts` deepDiveGrid (its Deep Dive's and Shootout's), `lib/rangeEngine.ts` rangeSingleRun (and its Pair, Pair Combo, Pool and Basket runs), `lib/pairOptEngine.ts` runPairAnalysis and scanPairsOf, `lib/pcaRun.ts` pcaWorkbookRun and pcaMetricRun, `lib/pcaGroupRun.ts` pcaGroupCompute, its group run): move the next one
   the same way, and run the old block against the module before the old block goes.
   - The tools are one set for every page (`server/mcp/researchTools.ts`): `research_pages` (the hub's pages and
     verbs from the coverage list, a page's settings from its entry) and `research_optimize` (a page, names, and
@@ -677,7 +677,8 @@ connector; the first pass, page by page, is `mcp-tools-sweep-plan.md`).
     `server/mcp/maCrossSettings.ts`. MA Cross measures a slope by `lib/maSweep` `slopeAt`: an average's own
     relative to its earlier value (the earlier value's sign kept, so it is right under nought), an indicator
     average's by its plain change (it crosses nought), in the turns as in the line for "now". A workbook metric as the input series is a page's `metric` setting (signals on
-    the metric, what followed on the price); the projected bars (`weekly_on_daily`, `monthly_on_daily`) are taken
+    the metric, what followed on the price), and another price series its `price_series` (TVA and Dual MA: `PRICE_SERIES` in
+    `lib/optimizerInputDefaults.ts`, a single name's alone); the projected bars (`weekly_on_daily`, `monthly_on_daily`) are taken
     by a page whose entry lists them in `frequencies` (MA Cross, RSI Regime, ROC, Oscillators, Z-Score, Momentum and Combo so far). Pairs and the names as one basket are
     arguments of the four tools themselves (`pairs: ["A/B"]`, or `as_basket` with names), read once in
     `server/mcp/researchSubject.ts`; a page takes them where its entry says so (`subjects`, MA Cross, RSI

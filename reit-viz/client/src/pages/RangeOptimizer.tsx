@@ -19,8 +19,7 @@ import { inputMetricOf, signalNote, metricHandoffSeries } from "@/lib/signalSeri
 import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { computeMaByType } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
-import { buildBasketOhlc, getBasketOhlc } from "@/lib/basketOhlc";
-import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { buildBasketOhlc } from "@/lib/basketOhlc";
 import { useOptimizerClassFilter } from "@/lib/useOptimizerClassFilter";
 import { topByMarketCap } from "@/lib/scopeListing";
 import { RunSkipNote } from "@/components/RunSkipNote";
@@ -53,7 +52,7 @@ import {
 } from "lucide-react";
 import { sendConfigToCharts, toChartMaType, registryMaTypeParam, type HandoffIndicator, type HandoffFreq } from "@/lib/chartIndicatorHandoff";
 
-import { rangeSingleRun, computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePoolItem } from "@/lib/rangeEngine";
+import { rangeSingleRun, computeHarsi, harsiIndicatorLabel, computeAllMAs, getMaLabel, isBasketTicker, computeRSI, computeROC, computeStoch, computeMaSlope, computePriceVsMa, computeMaSpread, HORIZON_OPTIONS, INDICATOR_KINDS, getFmtType, getIndicatorLabel, genId, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, makeCache, computeIndicatorSeries, flattenFeatureMatrix, type IndicatorKind, type HarsiOpts, type Indicator, type RunMode, type BandPart, type Band, type RangeResult, type PoolExtras, type ProgressState, type MaCache, rangePairRun, rangePairComboItems, rangePoolItems, rangePoolPayload, rangeBasketRun, rangeWarmup, type RangeSearchSettings } from "@/lib/rangeEngine";
 import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, rangeFreqMode, rangeScreenLabel, rangeScreenSpec, rangeScreenSummary } from "@/lib/rangeDefaults";
 import { AlertMeButton } from "@/components/AlertMeButton";
 import { alertPresetKey } from "@/lib/alerts";
@@ -1721,6 +1720,10 @@ export default function RangeOptimizer() {
           setInputSelection({ kind: "close" });
         } else if (sel.kind === "workbook" && typeof sel.metric === "string") {
           setInputSelection({ kind: "workbook", metric: sel.metric });
+        } else if (sel.kind === "ohlcv" && typeof sel.series === "string") {
+          // Another price series (the picker's hl2, ohlc4, Heikin-Ashi and log): a workspace or a saved screen reopened
+          // on the close before.
+          setInputSelection({ kind: "ohlcv", series: sel.series });
         }
       }
       if (saved.colFiltersLong !== undefined) cfLongBands.setAll(saved.colFiltersLong);
@@ -1842,49 +1845,21 @@ export default function RangeOptimizer() {
     await dispatchWorker(run.payload, run.transfers);
   };
 
+  // The search's settings each run reads beside its data (lib/rangeEngine RangeSearchSettings).
+  const searchSettings = (): RangeSearchSettings => ({ activeIndicators, horizonDays, bins, comboSize, minHits, minLiftPct, walkForwardEnabled, trainPct });
+
   const runPair = async () => {
     if (!pairTickerA || !pairTickerB || pairTickerA === pairTickerB) {
       setErrorMsg("Select two distinct tickers for pair mode.");
       return;
     }
     const dates = await getDates();
-    const ratio = await (getYahooPairsRatio as any)(pairTickerA, pairTickerB, dates);
-    if (!ratio || ratio.indices.length < 252) {
-      throw new Error(`Insufficient pair-ratio history for ${pairTickerA}/${pairTickerB} (need ≥252 daily bars).`);
-    }
-
-    const prices = ratio.prices.slice();
-    const highs = prices.slice();
-    const lows = prices.slice();
-    const ratDates = ratio.indices.map((i: number) => dates[i] || "");
-
-    setProgress({ current: 0, total: 0, stage: "compute", fetched: 1, fetchTotal: 1 });
-
-    const cache = makeCache();
-    const seriesList = activeIndicators.map((ind) =>
-      computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates)
-    );
-    const flat = flattenFeatureMatrix(seriesList, prices.length);
-
-    const payload = {
-      mode: "single",
-      features: activeIndicators,
-      horizonDays,
-      bins,
-      comboSize,
-      minHits,
-      minLift: minLiftPct / 100,
-      warmupBars: 252,
-      walkForward: walkForwardEnabled ? { enabled: true, trainPct: trainPct / 100 } : undefined,
-      single: {
-        closes: prices,
-        dates: ratDates,
-        featureSeriesFlat: flat,
-        featureSeriesLen: prices.length,
-      },
-    };
-    captureRunMeta(null, ratDates);
-    await dispatchWorker(payload, [flat.buffer]);
+    // The pair's ratio, its features and the search's payload (lib/rangeEngine rangePairRun).
+    const run = await rangePairRun(pairTickerA, pairTickerB, searchSettings(), dates, {
+      onCompute: () => setProgress({ current: 0, total: 0, stage: "compute", fetched: 1, fetchTotal: 1 }),
+    });
+    captureRunMeta(null, run.dates);
+    await dispatchWorker(run.payload, run.transfers);
   };
 
   const runPairCombo = async () => {
@@ -1894,46 +1869,10 @@ export default function RangeOptimizer() {
     const dates = await getDates();
     setProgress({ current: 0, total: 0, stage: "fetch", fetched: 0, fetchTotal: pairCombo.pairs.length });
 
-    const CONCURRENCY = 5;
-    const poolItems: any[] = [];
-    let fetched = 0;
-    const WARMUP = 252;
-
-    const processPair = async (pair: any) => {
-      try {
-        const ratio = await (getYahooPairsRatio as any)(pair.a, pair.b, dates);
-        if (!ratio || ratio.indices.length < WARMUP) return;
-        const prices = ratio.prices.slice();
-        const highs = prices.slice();
-        const lows = prices.slice();
-        const ratDates = ratio.indices.map((i: number) => dates[i] || "");
-        const cache = makeCache();
-        const seriesList = activeIndicators.map((ind) =>
-          computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates)
-        );
-        const flat = flattenFeatureMatrix(seriesList, prices.length);
-        poolItems.push({
-          ticker: pair.label,
-          closes: prices,
-          dates: ratDates,
-          featureSeriesFlat: flat,
-          featureSeriesLen: prices.length,
-        });
-      } catch { /* skip */ } finally {
-        fetched++;
-        setProgress((p) => ({ ...p, fetched }));
-      }
-    };
-
-    const queue = [...pairCombo.pairs];
-    const workers = Array.from({ length: CONCURRENCY }, async () => {
-      while (queue.length > 0) {
-        const pair = queue.shift();
-        if (!pair) break;
-        await processPair(pair);
-      }
+    // Each pair's ratio and features (lib/rangeEngine rangePairComboItems), a pair under 252 days skipped.
+    const poolItems = await rangePairComboItems(pairCombo.pairs, activeIndicators, dates, {
+      onFetched: (fetched) => setProgress((p) => ({ ...p, fetched })),
     });
-    await Promise.all(workers);
 
     if (poolItems.length === 0) {
       throw new Error("No pair combos had sufficient ratio history (need ≥252 daily bars).");
@@ -1943,18 +1882,7 @@ export default function RangeOptimizer() {
     captureRunMeta(null, poolItems[0].dates);
 
     const transfers = poolItems.map((p) => p.featureSeriesFlat.buffer);
-    const payload = {
-      mode: "pool",
-      features: activeIndicators,
-      horizonDays,
-      bins,
-      comboSize,
-      minHits,
-      minLift: minLiftPct / 100,
-      warmupBars: WARMUP,
-      pool: poolItems,
-    };
-    await dispatchWorker(payload, transfers);
+    await dispatchWorker(rangePoolPayload(poolItems, searchSettings(), 252), transfers);
   };
 
   const runPool = async () => {
@@ -1965,30 +1893,10 @@ export default function RangeOptimizer() {
     setPoolDone([]);
     setProgress({ current: 0, total: 0, stage: "fetch", fetched: 0, fetchTotal: tickersToRun.length });
 
-    const CONCURRENCY = 5;
-    const WARMUP = freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252;
-    const poolItems: any[] = [];
-    let fetched = 0;
-
-    const processTicker = async (ticker: string) => {
-      try {
-        const item = await rangePoolItem(ticker, { inputSelection, freqMode, activeIndicators });
-        if (item) poolItems.push(item);
-      } catch { /* skip */ } finally {
-        fetched++;
-        setProgress((p) => ({ ...p, fetched }));
-      }
-    };
-
-    const tickerQueue = tickersToRun.map((t: any) => t.ticker);
-    const workers = Array.from({ length: CONCURRENCY }, async () => {
-      while (tickerQueue.length > 0) {
-        const ticker = tickerQueue.shift();
-        if (!ticker) break;
-        await processTicker(ticker);
-      }
+    // Each name's dataset (lib/rangeEngine rangePoolItems), a name with too little history skipped.
+    const poolItems = await rangePoolItems(tickersToRun.map((t: any) => t.ticker), { inputSelection, freqMode, activeIndicators }, {
+      onFetched: (fetched) => setProgress((p) => ({ ...p, fetched })),
     });
-    await Promise.all(workers);
 
     setPoolDone(poolItems.map((p) => ({ ticker: p.ticker })));
     if (poolItems.length === 0) throw new Error("No tickers had sufficient price history.");
@@ -1997,90 +1905,32 @@ export default function RangeOptimizer() {
     captureRunMeta(null, poolItems[0].dates);
 
     const transfers = poolItems.map((p) => p.featureSeriesFlat.buffer);
-    const payload = {
-      mode: "pool",
-      features: activeIndicators,
-      horizonDays,
-      bins,
-      comboSize,
-      minHits,
-      minLift: minLiftPct / 100,
-      warmupBars: WARMUP,
-      pool: poolItems,
-    };
-    await dispatchWorker(payload, transfers);
+    await dispatchWorker(rangePoolPayload(poolItems, searchSettings(), rangeWarmup(freqMode)), transfers);
   };
 
   const runBasket = async () => {
     if (basketTickers.length === 0) throw new Error("No basket tickers selected.");
 
     if (basketMode === "combined") {
-      const basketDef = buildBasketOhlc as any;
       setProgress({ current: 0, total: 0, stage: "fetch", fetched: 0, fetchTotal: 1 });
-      const combined = await (getBasketOhlc as any)(basketTickers, baskets);
-      if (!combined || combined.closes.length < 252) {
-        throw new Error("Insufficient history for basket combined series (need ≥252 bars).");
-      }
-      setProgress({ current: 0, total: 0, stage: "fetch", fetched: 1, fetchTotal: 1 });
-
-      const WARMUP = 252;
-      const cache = makeCache();
-      const seriesList = activeIndicators.map((ind) =>
-        computeIndicatorSeries(ind, combined.closes, combined.highs, combined.lows, cache, (combined as any).dates)
-      );
-      const flat = flattenFeatureMatrix(seriesList, combined.closes.length);
-
+      // The basket's index, its features and the search's payload (lib/rangeEngine rangeBasketRun), the basket built
+      // as the other optimizers build theirs.
+      const run = await rangeBasketRun(buildBasketOhlc(basketTickers, baskets), searchSettings(), {
+        onFetched: () => setProgress({ current: 0, total: 0, stage: "fetch", fetched: 1, fetchTotal: 1 }),
+      });
       setProgress({ current: 0, total: 0, stage: "search", fetched: 1, fetchTotal: 1 });
-
-      const payload = {
-        mode: "single",
-        features: activeIndicators,
-        horizonDays,
-        bins,
-        comboSize,
-        minHits,
-        minLift: minLiftPct / 100,
-        warmupBars: WARMUP,
-        walkForward: walkForwardEnabled ? { enabled: true, trainPct: trainPct / 100 } : undefined,
-        single: {
-          closes: combined.closes,
-          dates: combined.priceDates,
-          featureSeriesFlat: flat,
-          featureSeriesLen: combined.closes.length,
-        },
-      };
-      captureRunMeta(null, combined.priceDates);
-      await dispatchWorker(payload, [flat.buffer]);
+      captureRunMeta(null, run.dates);
+      await dispatchWorker(run.payload, run.transfers);
       return;
     }
 
     // Stock-by-stock basket
     setProgress({ current: 0, total: 0, stage: "fetch", fetched: 0, fetchTotal: basketTickers.length });
 
-    const CONCURRENCY = 5;
-    const WARMUP = freqMode === "weekly" ? 52 : freqMode === "monthly" ? 24 : 252;
-    const poolItems: any[] = [];
-    let fetched = 0;
-
-    const processTicker = async (ticker: string) => {
-      try {
-        const item = await rangePoolItem(ticker, { inputSelection, freqMode, activeIndicators });
-        if (item) poolItems.push(item);
-      } catch { /* skip */ } finally {
-        fetched++;
-        setProgress((p) => ({ ...p, fetched }));
-      }
-    };
-
-    const tickerQueue = [...basketTickers];
-    const workers = Array.from({ length: CONCURRENCY }, async () => {
-      while (tickerQueue.length > 0) {
-        const ticker = tickerQueue.shift();
-        if (!ticker) break;
-        await processTicker(ticker);
-      }
+    // Each member's dataset (lib/rangeEngine rangePoolItems), as the Pool mode loads them.
+    const poolItems = await rangePoolItems([...basketTickers], { inputSelection, freqMode, activeIndicators }, {
+      onFetched: (fetched) => setProgress((p) => ({ ...p, fetched })),
     });
-    await Promise.all(workers);
 
     if (poolItems.length === 0) throw new Error("No basket tickers had sufficient price history.");
 
@@ -2088,18 +1938,7 @@ export default function RangeOptimizer() {
     captureRunMeta(null, poolItems[0].dates);
 
     const transfers = poolItems.map((p) => p.featureSeriesFlat.buffer);
-    const payload = {
-      mode: "pool",
-      features: activeIndicators,
-      horizonDays,
-      bins,
-      comboSize,
-      minHits,
-      minLift: minLiftPct / 100,
-      warmupBars: WARMUP,
-      pool: poolItems,
-    };
-    await dispatchWorker(payload, transfers);
+    await dispatchWorker(rangePoolPayload(poolItems, searchSettings(), rangeWarmup(freqMode)), transfers);
   };
 
   const handleRun = async () => {
