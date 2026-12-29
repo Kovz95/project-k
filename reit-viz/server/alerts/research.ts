@@ -998,12 +998,13 @@ const valattrEvaluate: ResearchRun = async (spec) => {
 // - a pair each (its Pair, rangePairRun: the ratio of the legs' prices), or the pairs as one pool (its Pair Combo,
 //   rangePairComboItems);
 // - the names as one basket (its Basket › combined, rangeBasketRun).
-// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators). The input is the close unless a
+// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators), or those asked (`activeIndicators`,
+// the page's own Indicator objects: lib/rangeDefaults rangeIndicatorsOf). The input is the close unless a
 // metric or another price series is asked (the page's Input Series), which a name and a pool of names read.
 const range: ResearchRun = async (spec) => {
   const [eng, search, input, ds] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch"), import("@/lib/inputSeriesSelector"), import("@/lib/dataService")]);
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
-  const activeIndicators = eng.defaultIndicators();
+  const activeIndicators: any[] = spec.activeIndicators ?? eng.defaultIndicators();
   const inputSelection = spec.inputSelection ?? input.DEFAULT_INPUT_SELECTION;
   const settings = { ...spec.settings, inputSelection, activeIndicators };
   const list = spec.list as any[];
@@ -1124,16 +1125,21 @@ const autoTrendlineBt: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
-// ── PCA (/pca): lib/pcaRun pcaWorkbookRun, the page's workbook-sized run moved out of the page: Fundamentals, and
-// the return modes (Factors, Clustering, Residual) on price. One run for the whole group, a row a name.
-// spec: { list, settings: what the page hands the run; selectedMetrics empty = the metrics the page opens with }.
+// ── PCA (/pca): the page's three runs, moved out of the page: its workbook-sized run (lib/pcaRun pcaWorkbookRun:
+// Fundamentals, and the return modes, Factors, Clustering and Residual, on price), its run on a metric's changes
+// (pcaMetricRun) and its group run (names outside the workbook, or more than the page's own eigensolve takes:
+// pcaGroupGiven, lib/pcaGroupRun pcaGroupCompute, pcaGroupResult). One run for the whole group, a row a name.
+// spec: { list, settings: what the page hands the run; selectedMetrics empty = the metrics the page opens with;
+// metric / change: the page's Series when it isn't the price }. The page picks the run as pages/PCA.tsx run does.
 const pcaRun: ResearchRun = async (spec) => {
   const [run, ds, dm, df] = await Promise.all([import("@/lib/pcaRun"), import("@/lib/dataService"), import("@shared/derivedMetrics"), import("@/lib/pcaDefaults")]);
   const list = spec.list as any[];
-  // The page runs its workbook names here (universeTickers); any other name is its group run's, not offered.
   const book = await ds.getTickers();
   const held = new Set(book.map((t: any) => String(t.ticker).toUpperCase()));
-  const tickers = list.map((m) => m.ticker as string).filter((t) => held.has(t.toUpperCase()));
+  const names = list.map((m) => m.ticker as string);
+  // The page's workbook names (universeTickers), in the order asked.
+  const tickers = names.filter((t) => held.has(t.toUpperCase()));
+  const offBook = names.filter((t) => !held.has(t.toUpperCase()));
   const st = { ...spec.settings };
   if (st.mode === "fundamentals" && !st.selectedMetrics?.length) {
     // The page's opening choice: the first six of its candidates that the workbook carries (stored or derived).
@@ -1141,8 +1147,28 @@ const pcaRun: ResearchRun = async (spec) => {
     for (const t of book as any[]) for (const m of (t.metrics ?? []) as (string | { name: string })[]) metricSet.add(typeof m === "string" ? m : m.name);
     st.selectedMetrics = df.pcaDefaultMetrics(df.DEFAULT_FUNDAMENTAL_METRICS.filter((m: string) => dm.isMetricBacked(m, (x: string) => metricSet.has(x))));
   }
-  // The page's own refusals (too few names, too few observations) are thrown as it words them.
-  const done = await run.pcaWorkbookRun(tickers, st, { sectorByTicker: {} });
+  // The page's choice of run: a metric's changes (workbook names only), else the group run when a name is outside the
+  // workbook or there are more than it takes itself, else its workbook-sized run. Fundamentals is always the last.
+  const metricRun = st.mode !== "fundamentals" && !!spec.metric;
+  const groupRun = st.mode !== "fundamentals" && !metricRun && (offBook.length > 0 || names.length > df.PCA_GROUP_RUN_NAMES);
+  let done: Awaited<ReturnType<typeof run.pcaWorkbookRun>>;
+  // The page's own refusals (too few names, too few observations, a metric too sparse) are thrown as it words them.
+  if (metricRun) {
+    const { metricView } = await import("@/lib/metricView");
+    done = await run.pcaMetricRun(tickers, metricView(spec.metric, spec.change), st, { sectorByTicker: {}, offBook: offBook.length });
+  } else if (groupRun) {
+    const [gr, pm, yb] = await Promise.all([import("@/lib/pcaGroupRun"), import("@/lib/pcaMath"), import("@/lib/yahooBars")]);
+    const given = await run.pcaGroupGiven(tickers);
+    const out = await gr.pcaGroupCompute({
+      given, ids: offBook.map((t) => ({ id: t, label: t })),
+      since: yb.sinceForWindow(pm.GROUP_PCA_BARS), origin: self.location.origin,
+      minObs: st.minObsEff, numComponents: st.numComponents, kClusters: st.kClusters, standardizeMode: st.standardizeMode, mode: st.mode,
+      returns: st.weeklyRet ? "weekly" : "daily",
+    });
+    done = run.pcaGroupResult(out, st, {});
+  } else {
+    done = await run.pcaWorkbookRun(tickers, st, { sectorByTicker: {} });
+  }
   const r = done!.result, k = Math.min(st.numComponents, r.pca.eigenvalues.length);
   const first = (row: number[] | undefined) => Array.from({ length: k }, (_, c) => six(row?.[c]));
   const at = new Map(r.pointLabels.map((t, i) => [t, i]));
@@ -1160,11 +1186,20 @@ const pcaRun: ResearchRun = async (spec) => {
     };
   });
   const inRun = new Set(r.pointLabels), dropped = new Set(r.dropped);
+  // Why a name is out, in the page's words for its notes (the metric's and the group run's).
+  const gp = r.report, mt = r.metric;
+  const inList = (xs: string[] | undefined, t: string) => !!xs?.includes(t);
   for (const m of list) {
     const t = m.ticker as string;
     if (inRun.has(t)) continue;
-    if (!held.has(t.toUpperCase())) rows.push({ ticker: t, none: true, why: "not a workbook name: the page runs other names in its group run" });
-    else if (st.mode === "fundamentals") rows.push({ ticker: t, none: true, why: dropped.has(t) ? "over half its metrics are missing" : "no fundamentals for it" });
+    if (!held.has(t.toUpperCase()) && (st.mode === "fundamentals" || metricRun)) {
+      rows.push({ ticker: t, none: true, why: st.mode === "fundamentals" ? "not a workbook name: fundamentals reads the workbook" : `not a workbook name: it has no ${mt?.metric ?? spec.metric}` });
+    } else if (st.mode === "fundamentals") rows.push({ ticker: t, none: true, why: dropped.has(t) ? "over half its metrics are missing" : "no fundamentals for it" });
+    else if (inList(mt?.sparse, t)) rows.push({ ticker: t, none: true, why: `${mt!.metric} updates quarterly or less often, or barely moves` });
+    else if (inList(mt?.thin, t)) rows.push({ ticker: t, none: true, why: `${mt!.metric} on fewer than ${Math.round(run.METRIC_MIN_COVERAGE * 100)}% of the common dates` });
+    else if (inList(gp?.missing, t)) rows.push({ ticker: t, none: true, why: "no prices" });
+    else if (inList(gp?.tooShort, t)) rows.push({ ticker: t, none: true, why: "a short history, which would shrink everyone's window" });
+    else if (inList(gp?.stale, t)) rows.push({ ticker: t, none: true, why: "stopped trading" });
     else rows.push({ ticker: t, none: true });
   }
   const sizes: Record<string, number> = {};
@@ -1172,7 +1207,8 @@ const pcaRun: ResearchRun = async (spec) => {
   return {
     rows, asked: list.length,
     summary: {
-      mode: st.mode, names: r.pointLabels.length, observations: r.pca.observations.length, from: r.obsDates[0] ?? null, to: r.obsDates.at(-1) ?? null,
+      mode: st.mode, run: metricRun ? "metric" : groupRun ? "group" : "workbook", ...(mt ? { metric: mt.label } : {}),
+      names: r.pointLabels.length, observations: r.pca.observations.length, from: r.obsDates[0] ?? null, to: r.obsDates.at(-1) ?? null,
       variance: r.pca.varianceExplained.map(six), cumulative: r.pca.cumulativeVariance.map(six), components: k,
       ...(r.clusters ? { clusterSizes: sizes } : {}),
       ...(st.mode === "fundamentals" ? { metrics: r.pca.variables, metricLoadings: r.pca.variables.map((_, v) => first(r.pca.loadings[v])) } : {}),

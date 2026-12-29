@@ -11,13 +11,13 @@ import { inputMetricOf, isMetricInput, loadSignalSeries } from "@/lib/signalSeri
 import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
 import { getBasketOhlc, type BasketDef } from "@/lib/basketOhlc";
 import {
-  RANGE_HORIZONS, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel,
+  RANGE_HORIZONS, DEFAULT_HARSI_OPTS, INDICATOR_KINDS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel,
   type HarsiOpts, type Indicator, type IndicatorKind,
 } from "@/lib/rangeDefaults";
 
 // The indicators' types, names and opening list live with the page's other settings (lib/rangeDefaults), which the
 // connector reads too.
-export { DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel };
+export { DEFAULT_HARSI_OPTS, INDICATOR_KINDS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel };
 export type { HarsiOpts, Indicator, IndicatorKind };
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
@@ -156,21 +156,6 @@ export interface ProgressState {
 // The horizons live with the page's other settings (lib/rangeDefaults), which the connector reads too.
 export const HORIZON_OPTIONS = RANGE_HORIZONS;
 
-export const INDICATOR_KINDS: { kind: IndicatorKind; group: string; label: string }[] = [
-  { kind: "rsi", group: "Oscillators", label: "RSI" },
-  { kind: "roc", group: "Oscillators", label: "Rate of Change" },
-  { kind: "stoch_k", group: "Oscillators", label: "Stochastic %K" },
-  { kind: "stoch_d", group: "Oscillators", label: "Stochastic %D" },
-  { kind: "stoch_kd", group: "Oscillators", label: "Stochastic %K − %D" },
-  { kind: "ma_slope", group: "Moving Averages", label: "MA Slope" },
-  { kind: "price_vs_ma", group: "Moving Averages", label: "Price vs MA" },
-  { kind: "ma_spread", group: "Moving Averages", label: "MA Spread (fast/slow)" },
-  { kind: "harsi_rsi", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI RSI line" },
-  { kind: "harsi_ha_close", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI HA-Candle Close" },
-  { kind: "harsi_stoch_k", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K" },
-  { kind: "harsi_stoch_d", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %D" },
-  { kind: "harsi_stoch_kd", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K − %D" },
-];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
