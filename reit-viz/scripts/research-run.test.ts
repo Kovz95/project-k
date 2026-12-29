@@ -8133,7 +8133,15 @@ test("research-range's other modes: pools, pairs, the basket, and a metric or an
   assert.deepEqual([p0.pool, p0.bars, p0.walkForward], [["AAA", "BBB", "T1", "SOLO"], items.reduce((n, x) => n + x.closes.length, 0), false]);
   const nowL = new Map(pr.longsByTicker), nowS = new Map(pr.shortsByTicker);
   assert.deepEqual([p0.longs.map((b: any) => b.namesNow), p0.shorts.map((b: any) => b.namesNow)], [p0.longs.map((_: any, i: number) => nowL.get(i) ?? []), p0.shorts.map((_: any, i: number) => nowS.get(i) ?? [])]);
-  assert.ok([...p0.longs, ...p0.shorts].some((b: any) => b.namesNow.length) && [...p0.longs, ...p0.shorts].every((b: any) => b.namesNow.every((t: string) => p0.pool.includes(t)) && b.currentlyIn === b.namesNow.length > 0));
+  // The prices end today, so whether a narrow range has a name in it now changes with the date. Halves of one indicator
+  // always have one: every name with a reading is above or below its own middle.
+  const wideSet = { minHits: 1, bins: 2, comboSize: 1, minLiftPct: 0 };
+  const wide = (await runR({ list: names("AAA", "BBB", "T1", "SOLO"), settings: rangeSettings(wideSet), pool: true, top: 50 })).rows[0];
+  const wr = runRangeSearch(RANGE_MODES.rangePoolPayload(items, rangeSettings({ ...wideSet, activeIndicators }) as any, 252));
+  assert.deepEqual([wide.longs.map((b: any) => b.namesNow), wide.shorts.map((b: any) => b.namesNow)],
+    [wide.longs.map((_: any, i: number) => new Map(wr.longsByTicker).get(i) ?? []), wide.shorts.map((_: any, i: number) => new Map(wr.shortsByTicker).get(i) ?? [])]);
+  assert.ok([...wide.longs, ...wide.shorts].some((b: any) => b.namesNow.length), "some range has a name in it now");
+  assert.ok([...p0.longs, ...p0.shorts, ...wide.longs, ...wide.shorts].every((b: any) => b.namesNow.every((t: string) => p0.pool.includes(t)) && b.currentlyIn === b.namesNow.length > 0));
   assert.ok(p0.longs[0].parts[0].endsWith("(per-ticker)"), "a pool's buckets are each name's own");
   // Every eligible bar of every name, counted again: the returns 21 bars on, from the warm-up.
   let n = 0;
