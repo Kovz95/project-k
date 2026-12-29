@@ -323,7 +323,7 @@
     {"nightly": "range-bands"},
     {"what": "Pool, Basket (each name, or combined), Pair and Pair Combo: the names pooled, the basket's index, a pair on its ratio, or the pairs pooled", "is": "tool", "tools": ["research_optimize"]},
     {"what": "A metric or another price series as the Input Series, on a name and a pool of names (its Alert me takes them)", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen"]},
-    {"what": "Other indicators than the six it opens with", "is": "todo", "step": "B5"}
+    {"what": "Any of its indicators (the Add menu's thirteen kinds, each with the editor's settings and timeframe) in place of the six it opens with, on Optimize, Screen and the saved screen", "is": "tool", "tools": ["research_optimize", "research_screen", "save_research_screen"]}
   ] },
   { "group": "Research", "page": "PCA", "at": ["/pca"], "does": [
     {"research": "pca"},

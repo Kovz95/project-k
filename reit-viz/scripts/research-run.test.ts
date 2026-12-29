@@ -8182,3 +8182,79 @@ test("research-range's other modes: pools, pairs, the basket, and a metric or an
   const logged = (await runR({ list: names("AAA"), settings: rangeSettings(), inputSelection: { kind: "ohlcv", series: "log" }, top: 4 })).rows[0];
   assert.notDeepEqual(logged.longs.map(key), close.longs.map(key), "the log series reads other readings");
 });
+
+// ── Range on other indicators (B5): the page's own Indicator objects, from its Add menu and editor ──
+import { INDICATOR_KINDS as RANGE_KINDS_PURE, RANGE_INDICATOR_FIELDS, RANGE_INDICATOR_LIMITS, RANGE_MA_TYPES, rangeIndicatorsOf } from "@/lib/rangeDefaults";
+import { INDICATOR_KINDS as RANGE_KINDS_ENGINE } from "@/lib/rangeEngine";
+
+test("the Range page's Add menu and indicator editor are what the connector's `indicators` offers", () => {
+  const page = fs.readFileSync("client/src/pages/RangeOptimizer.tsx", "utf8");
+  assert.equal(RANGE_KINDS_ENGINE, RANGE_KINDS_PURE, "one list of kinds");
+  assert.deepEqual(RANGE_KINDS_PURE.map((k) => k.kind), ["rsi", "roc", "stoch_k", "stoch_d", "stoch_kd", "ma_slope", "price_vs_ma", "ma_spread", "harsi_rsi", "harsi_ha_close", "harsi_stoch_k", "harsi_stoch_d", "harsi_stoch_kd"]);
+  assert.deepEqual(Object.keys(RANGE_INDICATOR_FIELDS).sort(), RANGE_KINDS_PURE.map((k) => k.kind).sort());
+  assert.deepEqual([...RANGE_MA_TYPES], [...ENGINE_MA_TYPES], "the averages the editor's MA Family menus offer");
+  // The Add menu makes an indicator with createIndicator; the editor's Save labels it.
+  for (const line of ["const ind = createIndicator(kind);", "label: getIndicatorLabel(updated),", "fmt: updated.fmt ?? getFmtType(updated.kind),", "for (const item of INDICATOR_KINDS) {",
+    'const isSingleMa = kind === "ma_slope" || kind === "price_vs_ma";', 'const isSpread = kind === "ma_spread";', 'const isStoch = kind === "stoch_k" || kind === "stoch_d" || kind === "stoch_kd";',
+    '{(kind === "rsi" || kind === "roc") && (', '{kind === "ma_slope" && (', 'onChange={(v) => setField("timeframe", v === "weekly" || v === "monthly" ? v : undefined)}']) assert.ok(page.includes(line), line);
+  // Each number the editor takes, with its limits, as the page sets them.
+  const FIELD: Record<string, string> = {
+    "Period": "period", "K Period (length)": "period", "D Smoothing": "d_period", "MA Period": "period", "Slope Lookback (bars)": "slope_lookback", "Fast Period": "fast_period", "Slow Period": "slow_period",
+    "Candle Length": "candle_length", "Open Smoothing": "candle_smoothing", "RSI Length": "rsi_length", "Stoch Length": "stoch_length", "Smoothing K": "smooth_k", "Smoothing D": "smooth_d", "Stoch Scaling %": "stoch_fit",
+  };
+  const seen = new Map<string, [number, number]>();
+  for (const m of page.matchAll(/label="([^"]+)"\s+value=\{[^}]+\}\s+min=\{(\d+)\}\s+max=\{(\d+)\}/g)) if (FIELD[m[1]]) seen.set(FIELD[m[1]], [Number(m[2]), Number(m[3])]);
+  assert.deepEqual(Object.fromEntries(seen), Object.fromEntries(Object.entries(RANGE_INDICATOR_LIMITS).map(([k, v]) => [k, [...v]])));
+});
+
+test("research-range on other indicators: the page's run on the indicators asked, each reading counted again", async () => {
+  const runR = (await import("../server/alerts/research")).RESEARCH["research-range"] as (spec: any) => Promise<any>;
+  const built = rangeIndicatorsOf([
+    { kind: "roc", period: 7 }, { kind: "price_vs_ma", ma_type: "SMA", period: 30 }, { kind: "harsi_rsi", rsi_length: 10 }, { kind: "stoch_kd", period: 21, d_period: 5, timeframe: "weekly" },
+  ] as never);
+  assert.deepEqual(built.map((i) => i.label), ["ROC(7)", "Px vs SMA(30)", "HARSI rsi (rsi 10, stoch 14)", "Stoch %K−%D(21,5) [W]"]);
+  const list = [{ ticker: "AAA", name: "AAA" }];
+  const key = (b: any) => (b.parts as any[]).map((x) => x.display ?? x).join(" + ");
+  const row = (await runR({ list, settings: rangeSettings(), activeIndicators: built, top: 50 })).rows[0];
+  const plain = (await runR({ list, settings: rangeSettings(), top: 50 })).rows[0];
+  // The page's own run on the same indicators, asked directly: the same ranges in the same order, number for number.
+  const run = await rangeSingleRun("AAA", { ...rangeSettings(), inputSelection: DEFAULT_INPUT_SELECTION, activeIndicators: built } as any);
+  const page = runRangeSearch(run.payload);
+  assert.deepEqual([row.features, row.swept, row.longsFound, row.shortsFound, row.baselineN], [built.map((i) => i.label), page.totalBuckets, page.longs.length, page.shorts.length, page.baselineN]);
+  assert.deepEqual([row.longs.map(key), row.shorts.map(key)], [page.longs.slice(0, 50).map(key), page.shorts.slice(0, 50).map(key)]);
+  assert.deepEqual(row.longs.slice(0, 5).map((b: any) => [b.hits, b.lift]), page.longs.slice(0, 5).map((b) => [b.hits, +b.lift.toPrecision(6)]));
+  assert.ok(row.longs.length > 5 && row.longs.every((b: any) => b.parts.every((p: string) => built.some((i) => p.startsWith(i.label)))), "every range is made of the indicators asked");
+  assert.notDeepEqual(row.longs.map(key), plain.longs.map(key));
+  assert.deepEqual(plain.features, ["RSI(14)", "ROC(20)", "Stoch %K(14,3)", "EMA(50) slope(5)", "Px vs SMA(200)", "SMA(50) / SMA(200) spread"], "the six it opens with when none are asked");
+
+  // Each reading, counted again from the name's closes and dates.
+  const { closes, dates, featureSeriesFlat: flat, featureSeriesLen: len } = run.payload.single as { closes: number[]; dates: string[]; featureSeriesFlat: Float64Array; featureSeriesLen: number };
+  let roc = 0, pvm = 0;
+  for (let t = 30; t < len; t++) {
+    const want = closes[t] / closes[t - 7] - 1;
+    assert.ok(Math.abs(flat[t] - want) < 1e-12, `ROC(7) at ${t}`); roc++;
+    let s = 0; for (let k = t - 29; k <= t; k++) s += closes[k];
+    assert.ok(Math.abs(flat[len + t] - (closes[t] / (s / 30) - 1)) < 1e-9, `Px vs SMA(30) at ${t}`); pvm++;
+  }
+  assert.ok(roc > 3000 && pvm > 3000);
+  // HARSI's RSI line on its own settings: readings, and others on another RSI length.
+  const harsi = Array.from(flat.subarray(2 * len, 3 * len)).filter(Number.isFinite);
+  const harsi14 = await rangeSingleRun("AAA", { ...rangeSettings(), inputSelection: DEFAULT_INPUT_SELECTION, activeIndicators: rangeIndicatorsOf([{ kind: "roc" }, { kind: "harsi_rsi", rsi_length: 14 }] as never) } as any);
+  const other = Array.from((harsi14.payload.single.featureSeriesFlat as Float64Array).subarray(len, 2 * len)).filter(Number.isFinite);
+  assert.ok(harsi.length > len - 100 && other.length > len - 100 && harsi.at(-1) !== other.at(-1), "HARSI's RSI line reads its RSI length");
+  // The weekly one: every bar of a week holds one reading (the last finished week's), and it moves week to week.
+  const weekOf = (d: string) => { const t = Date.parse(`${d}T00:00:00Z`); return Math.floor((t / 86_400_000 + 3) / 7); }; // Monday-start weeks
+  const byWeek = new Map<number, Set<string>>();
+  for (let t = 0; t < len; t++) {
+    const v = flat[3 * len + t];
+    if (!byWeek.has(weekOf(dates[t]))) byWeek.set(weekOf(dates[t]), new Set());
+    byWeek.get(weekOf(dates[t]))!.add(Number.isFinite(v) ? v.toPrecision(12) : "none");
+  }
+  assert.ok([...byWeek.values()].every((s) => s.size === 1), "one reading a week");
+  const weekly = [...byWeek.values()].map((s) => [...s][0]).filter((v) => v !== "none");
+  assert.ok(weekly.length > 600 && new Set(weekly).size > 500, `${weekly.length} weeks with a reading`);
+
+  // A pool reads them too.
+  const pool = (await runR({ list: [{ ticker: "AAA", name: "AAA" }, { ticker: "BBB", name: "BBB" }], settings: rangeSettings(), pool: true, activeIndicators: built, top: 5 })).rows[0];
+  assert.deepEqual([pool.ticker, pool.features], ["POOL", built.map((i) => i.label)]);
+});

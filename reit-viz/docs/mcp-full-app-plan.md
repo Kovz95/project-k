@@ -429,7 +429,7 @@ of job (a move first), not the MA Cross kind.
 | Momentum | `momentumEngine`, `momentumSweep` | Done. The per-name run was inline in the page: moved (`runMomentumItem`). |
 | Combo | `comboEngine`, `comboSweep` | Done. The per-name run was inline in the page: moved (`runComboItem`). |
 | MA Slope | `maSlopeSweep` | Done: its deep dive. The sweep and the loader were modules already; the grid rule moved (`deepDiveGrid`). |
-| Range | `rangeEngine`, `rangeSearch` | Done: its Single mode. The single run was inline in the page: moved (`rangeSingleRun`). Pool, Basket, Pair and Pair Combo moved and taken in B5 (2026-12-28). |
+| Range | `rangeEngine`, `rangeSearch` | Done: its Single mode. The single run was inline in the page: moved (`rangeSingleRun`). Pool, Basket, Pair and Pair Combo moved and taken in B5 (2026-12-28), and its other indicators. |
 | Pair Optimizer | `pairOptEngine`, `pairSweep` | Done: its scan inside groups and its one pair. The pair analysis and the scan's pair list were inline in the page: moved (`runPairAnalysis`, `scanPairsOf`). A saved list as a leg and the band measure are B5. |
 | Fractal Trendline backtest | `autoTrendlineEngine` | Done: names on their own price. The scan of one name was a module already (`atlScanItem`); the length-list rule moved (`parseNList`). Pairs, saved lists as one series and a metric as the input are B5. |
 | PCA | `pcaRun`, `pcaMath` | Done: its workbook-sized run (Fundamentals, and the return modes on price). The run was inline in the page: moved (`pcaWorkbookRun`). Its group run (names outside the workbook) and its run on a metric's changes moved too (`pcaGroupRun`, `pcaMetricRun`, 2026-12-28). |
@@ -555,7 +555,8 @@ Range took its Pool, Basket, Pair and Pair Combo, and a metric or another price 
 page's loads moved into `rangeEngine.ts`, its combined basket fixed (it had read no names).
 PCA's other runs (2026-12-28): its group run, which is B6's PCA (any group's factors, clusters and residuals), and
 its run on a metric's changes, both moved out of the page and offered on `research_optimize` (see the connector doc).
-Next: Range's other indicators.
+Range's other indicators (2026-12-28): `indicators` on its Optimize, Screen and saved screen, each the page's own
+Indicator object (`rangeIndicatorsOf` in `rangeDefaults.ts`); no page code changed. With it B5 is done.
 Taken over (2026-12-28, the owner's go, the other session having pushed nothing since 12:11 UTC) by the session
 that built A2, A3 and B4, so the other one can leave it: the rest of B5 (Range, a metric on Momentum and Combo,
 the hourly bars, the other price series of Dual MA and TVA, MA Slope's shootout and ROC's Grid Search) and PCA's
@@ -999,7 +1000,7 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
    Screener, Range, Macro Sensitivity, Levels & Trendlines, the Valuation Screener's two tabs, the Stock
    Screener and Universal Hit-Rate: every page with a Screen.
 6. **B3**, Evaluate on the pages `condition_history` can't answer.
-7. **B5**, widening.
+7. **B5**, widening. Done (2026-12-28).
 8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
    already there.
 9. **B6**, the pages outside Research.
@@ -1026,7 +1027,7 @@ view only: a way of looking that an answer in words replaces.
 
 | What | Count |
 |---|---|
-| Things a person does on viz's pages | 299: 277 covered, 0 partly, 1 to build, 8 off, 13 need none |
+| Things a person does on viz's pages | 299: 278 covered, 0 partly, 0 to build, 8 off, 13 need none |
 | Things a person does in the alert section | 50: 40 covered, 0 partly, 0 to build, 9 off, 1 need none |
 | Server routes | 272: 205 covered, 0 partly, 0 to build, 47 off, 20 need none |
 | Alert section actions | 133: 84 covered, 0 partly, 0 to build, 47 off, 2 need none |
@@ -1326,7 +1327,7 @@ each run; **B6** pages outside Research that compute in the browser; **C** reads
 |  | Its nightly screen (`range-bands`) | ✅ run a saved one: `run_screen`; save one: `save_research_screen` |
 |  | Pool, Basket (each name, or combined), Pair and Pair Combo: the names pooled, the basket's index, a pair on its ratio, or the pairs pooled | ✅ `research_optimize` |
 |  | A metric or another price series as the Input Series, on a name and a pool of names (its Alert me takes them) | ✅ `research_optimize`, `research_screen`, `save_research_screen` |
-|  | Other indicators than the six it opens with | ☐ B5 |
+|  | Any of its indicators (the Add menu's thirteen kinds, each with the editor's settings and timeframe) in place of the six it opens with, on Optimize, Screen and the saved screen | ✅ `research_optimize`, `research_screen`, `save_research_screen` |
 | **PCA** `/pca` | Optimize | ✅ `research_optimize` |
 |  | Factors, clusters and each name's residual on any group: names outside the workbook, or more than the page runs itself, through its group run | ✅ `research_optimize` |
 |  | A workbook metric's daily changes in place of price returns (the page's Series) | ✅ `research_optimize` |

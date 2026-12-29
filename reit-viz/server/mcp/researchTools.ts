@@ -31,7 +31,7 @@ import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLO
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, PRICE_SERIES_DOC, PRICE_SERIES_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, priceSeriesAsked, priceSeriesNote, priceSeriesOf, priceSeriesRefusal, priceSeriesSpec, modeOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, PRICE_SERIES_DOC, PRICE_SERIES_SHAPE, RANGE_INDICATORS_DOC, RANGE_INDICATORS_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, priceSeriesAsked, priceSeriesNote, priceSeriesOf, priceSeriesRefusal, priceSeriesSpec, modeOf, optimizerSubjects, rangeIndicatorsAsked, rangeIndicatorsAskedOut, rangeIndicatorsRefusal } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -735,7 +735,7 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "range", kind: "research-range",
-    sweeps: "Which ranges of indicator readings were followed by unusual returns on a name's own history. The six indicators the page opens with (RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into `bins` buckets of equal size, and every pair (or triple) of indicators' buckets is a range. A range is kept when at least `min_hits` bars fell in it and the mean return `horizon_bars` later differs from every bar's mean by `min_lift_pct` points: above is a long range, below a short one, strongest first. `in_it_now` says the name's newest bar is inside the range; `last_in_it` is the last bar in it that already has an outcome, so it can be older. With `walk_forward` the ranges are found on the first `train_pct` of the bars and each is read again on the rest (`unseen`). Names are each searched on their own (the page's Single), or with `pool: true` as one pool (its Pool, and its Basket stock by stock): each name's readings cut into buckets of its own, every name's bars in one search, and each range with the names in it now (`names_in_it_now`). Pairs are each searched on the ratio of their legs' prices (its Pair), or pooled (its Pair Combo); `as_basket` searches the names' equal-weighted index (its Basket combined). A pool has no walk-forward split, as on the page.",
+    sweeps: "Which ranges of indicator readings were followed by unusual returns on a name's own history. The indicators (`indicators`, by default the six the page opens with: RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into `bins` buckets of equal size, and every pair (or triple) of indicators' buckets is a range. A range is kept when at least `min_hits` bars fell in it and the mean return `horizon_bars` later differs from every bar's mean by `min_lift_pct` points: above is a long range, below a short one, strongest first. `in_it_now` says the name's newest bar is inside the range; `last_in_it` is the last bar in it that already has an outcome, so it can be older. With `walk_forward` the ranges are found on the first `train_pct` of the bars and each is read again on the rest (`unseen`). Names are each searched on their own (the page's Single), or with `pool: true` as one pool (its Pool, and its Basket stock by stock): each name's readings cut into buckets of its own, every name's bars in one search, and each range with the names in it now (`names_in_it_now`). Pairs are each searched on the ratio of their legs' prices (its Pair), or pooled (its Pair Combo); `as_basket` searches the names' equal-weighted index (its Basket combined). A pool has no walk-forward split, as on the page.",
     defaults: { frequency: RANGE_DEFAULTS.frequency },
     noPeriod: "the page has no date range: it reads every bar the name has",
     noTarget: "a range's return at the horizon is read against every bar's, not against a target",
@@ -749,10 +749,10 @@ export const OPTIMIZE: OptimizePage[] = [
       walk_forward: z.boolean().default(RANGE_DEFAULTS.walkForwardEnabled),
       train_pct: z.number().int().min(30).max(95).default(RANGE_DEFAULTS.trainPct),
       pool: z.boolean().default(false),
-      ...METRIC_SHAPE, ...PRICE_SERIES_SHAPE,
+      ...RANGE_INDICATORS_SHAPE, ...METRIC_SHAPE, ...PRICE_SERIES_SHAPE,
     }).strict(),
     doc: {
-      ...METRIC_DOC,
+      ...RANGE_INDICATORS_DOC, ...METRIC_DOC,
       price_series: "the price series the run reads, the page's Input Series: close, hl2 ((high + low) / 2), ohlc4 (the average of the open, high, low and close), heikin (Heikin-Ashi's close, the same number as ohlc4) or log (the log of the close); a name's, or a pool of names'",
       pool: "search the names (or the pairs) as one pool, the page's Pool (its Basket stock by stock is the same run) and Pair Combo, in place of each on its own",
       combo_size: "indicators in one range: 2 or 3",
@@ -764,25 +764,27 @@ export const OPTIMIZE: OptimizePage[] = [
       train_pct: "with walk_forward: the share of the bars, from the start, the ranges are found on",
     },
     classified: false,
-    notOffered: "other indicators than the six the page opens with: the page itself runs those",
+    notOffered: "an average's own options (T3's factor and source, ALMA's offset and sigma, FRAMA's FC and SC, LSMA's offset), which stay at the page's defaults: the page itself sets those",
     subjects: optimizerSubjects({
       basketDaily: true,
       // The page's Basket is one index (combined) or its names each (stock by stock, which is the pool): one or the other.
       also: (kind, s) => (kind === "basket" && s.pool ? "a basket is one series: the names as one basket, or the names pooled (pool: true without as_basket), not both" : undefined),
     }),
-    refuse: (s) => priceSeriesRefusal(s)
+    refuse: (s) => rangeIndicatorsRefusal(s) ?? priceSeriesRefusal(s)
       ?? (s.pool && s.walk_forward ? "a pool has no walk-forward split: the page's Pool and Pair Combo search every bar (walk_forward goes with a name, a pair or a basket searched on its own)" : undefined),
     // pages/RangeOptimizer.tsx runSingle's settings (lib/rangeEngine RangeSingleSettings), here the page's defaults
-    // (lib/rangeDefaults) with what was asked. The worker adds the page's opening indicators and its input series.
+    // (lib/rangeDefaults) with what was asked. The worker adds the page's opening indicators and its input series, unless
+    // others are asked (`activeIndicators`, lib/rangeDefaults rangeIndicatorsOf: the page's Add menu and editor).
     // The worker reads the page's run for what was asked: a name, a pair or the basket each (Single, Pair, Basket
     // combined), or a pool (Pool and Basket stock by stock, Pair Combo); the page's Input Series where it isn't the close.
     spec: (c, s, subject = { kind: "names" }) => ({ settings: {
       freqMode: rangeFreqMode(c.frequency), horizonDays: s.horizon_bars, bins: s.bins, comboSize: s.combo_size, minHits: s.min_hits,
       minLiftPct: s.min_lift_pct, walkForwardEnabled: s.walk_forward, trainPct: s.train_pct,
     }, ...(s.pool ? { pool: true } : {}), ...(metricOf(s) || priceSeriesOf(s) ? { inputSelection: inputOf(s) } : {}),
+      ...(rangeIndicatorsAsked(s) ? { activeIndicators: rangeIndicatorsAsked(s) } : {}),
       ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }),
     asked: (s) => ({
-      ...metricAsked(s), ...priceSeriesAsked(s), ...(s.pool ? { pool: true } : {}),
+      ...rangeIndicatorsAskedOut(s), ...metricAsked(s), ...priceSeriesAsked(s), ...(s.pool ? { pool: true } : {}),
       combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct, walk_forward: s.walk_forward, ...(s.walk_forward ? { train_pct: s.train_pct } : {}),
     }),
     row: (r) => {
@@ -1114,19 +1116,20 @@ export function researchTools(k: Kit): void {
     inputSchema: {
       page: z.enum(KEYS), tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(), ...SUBJECT_IN,
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.enum(RESEARCH_PERIODS).optional(), target_return_pct: z.number().min(0.1).max(200).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      // A list of small objects is Range's `indicators`.
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))).max(12)])).optional(),
       top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
     },
     annotations: { ...READ_ONLY, title: "Research: optimize" },
   }, (async (a: SubjectArgs & {
     page: string; frequency?: string; period?: string; target_return_pct?: number;
-    settings?: Record<string, string | number | boolean>; top: number; horizons: boolean; fresh: boolean;
+    settings?: Record<string, string | number | boolean | Record<string, string | number | boolean>[]>; top: number; horizons: boolean; fresh: boolean;
   }, ctx: Ctx) => {
     const p = byKey.get(a.page);
     if (!p) throw new Error(`no Optimize run for "${a.page}": one of ${KEYS.join(", ")}`);
     const parsed = p.settings.safeParse(a.settings ?? {});
     if (!parsed.success) {
-      const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `no setting ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
+      const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `${i.path.length ? `${i.path.join(".")}: no field` : "no setting"} ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
       throw new Error(`${a.page}'s settings: ${why}. Its settings are ${Object.keys(p.settings.shape).join(", ")} (research_pages page: "${a.page}")`);
     }
     const s = parsed.data as Row;
