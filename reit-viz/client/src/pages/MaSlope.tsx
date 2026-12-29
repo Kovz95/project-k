@@ -910,14 +910,10 @@ export default function MaSlope() {
       }
       const data = got.data;
       deepDataRef.current = data;
+      // The deep dive's own grid and settings (lib/maSlopeSweep deepDiveGrid), which the connector's run reads too.
       const results = await runMethodologyShootout({
         data,
-        types: settings.ddTypes.length ? settings.ddTypes : [...MA_TYPES],
-        periods: settings.ddPeriods.length ? settings.ddPeriods : [...DEFAULT_PERIODS],
-        baseParams: settings.det,
-        primaryHorizonBars: primaryH,
-        minEvents: settings.minEvents,
-        holdoutFrac: settings.holdoutPct / 100,
+        ...deepDiveGrid(settings, primaryH),
         onProgress: (ci, ct, d, t) => setShootoutProgress([ci, ct, d, t]),
         cancelRef: ddCancel.current,
       });

@@ -65,7 +65,7 @@ import {
 } from "@/lib/attributionScreenDefaults";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, METRIC_DOC, METRIC_SHAPE, PRICE_SERIES_DOC, PRICE_SERIES_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects, priceSeriesAsked, priceSeriesNote, priceSeriesOf, priceSeriesRefusal } from "./researchInput";
+import { HOURLY, HOURLY_NOTE, MA_SLOPE_HOURLY_NOTE, METRIC_DOC, METRIC_SHAPE, PRICE_SERIES_DOC, PRICE_SERIES_SHAPE, RANGE_INDICATORS_DOC, RANGE_INDICATORS_SHAPE, WITH_PROJECTED, inputOf, metricAsked, metricOf, modeOf, optimizerSubjects, priceSeriesAsked, priceSeriesNote, priceSeriesOf, priceSeriesRefusal, rangeIndicatorsAsked, rangeIndicatorsAskedOut, rangeIndicatorsRefusal } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectCount, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 
 type Row = Record<string, any>;
@@ -824,7 +824,7 @@ export const SCREENS: ScreenPage[] = [
     route: "/range-optimizer", title: "Range", preset: "range",
     noPeriod: "the page has no date range: it reads every bar each name has",
     frequencies: ["daily", "weekly", "monthly"],
-    what: `The Range search on the names given as one pool: the six indicators the page opens with (RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into \`bins\` buckets, and every combination of \`combo_size\` of them is read for the return \`horizon_bars\` bars later, over every name's bars together. A name is listed when its newest bar sits in one of the ${RANGE_SCREEN_TOP_BANDS} strongest long bands (the long side) or the ${RANGE_SCREEN_TOP_BANDS} strongest short bands (the short side), once for each band it sits in, with the band and what followed it.`,
+    what: `The Range search on the names given as one pool: the indicators (\`indicators\`, by default the six the page opens with: RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into \`bins\` buckets, and every combination of \`combo_size\` of them is read for the return \`horizon_bars\` bars later, over every name's bars together. A name is listed when its newest bar sits in one of the ${RANGE_SCREEN_TOP_BANDS} strongest long bands (the long side) or the ${RANGE_SCREEN_TOP_BANDS} strongest short bands (the short side), once for each band it sits in, with the band and what followed it.`,
     defaults: { frequency: RANGE_DEFAULTS.frequency, datePreset: "", firingBars: 0 },
     settings: z.object({
       combo_size: z.number().int().refine((v) => (RANGE_COMBO_SIZES as readonly number[]).includes(v), { message: `one of ${RANGE_COMBO_SIZES.join(", ")}` }).default(RANGE_DEFAULTS.comboSize),
@@ -832,8 +832,11 @@ export const SCREENS: ScreenPage[] = [
       horizon_bars: z.number().int().refine((v) => RANGE_HORIZONS.some((h) => h.days === v), { message: `one of ${RANGE_HORIZONS.map((h) => h.days).join(", ")}` }).default(RANGE_DEFAULTS.horizonDays),
       min_hits: z.number().int().min(5).max(5000).default(RANGE_DEFAULTS.minHits),
       min_lift_pct: z.number().min(0).max(100).default(RANGE_DEFAULTS.minLiftPct),
+      ...RANGE_INDICATORS_SHAPE, ...METRIC_SHAPE, ...PRICE_SERIES_SHAPE,
     }).strict(),
     doc: {
+      ...RANGE_INDICATORS_DOC, ...METRIC_DOC,
+      price_series: "the price series the search reads, the page's Input Series: close, hl2 ((high + low) / 2), ohlc4 (the average of the open, high, low and close), heikin (Heikin-Ashi's close, the same number as ohlc4) or log (the log of the close)",
       combo_size: "indicators in one band: 2 or 3",
       bins: "buckets each indicator's readings are cut into: 3, 4, 5 or 10",
       horizon_bars: `bars ahead a band's return is read: ${RANGE_HORIZONS.map((h) => `${h.days} (${h.label})`).join(", ")} on daily bars; on weekly or monthly bars it is that many of those bars`,
@@ -841,22 +844,28 @@ export const SCREENS: ScreenPage[] = [
       min_lift_pct: "percentage points a band's mean return has to differ from every bar's mean",
     },
     classified: false,
-    label: (s) => rangeScreenLabel(rangeOpeningIndicators(), s.horizon_bars),
+    label: (s) => rangeScreenLabel(rangeIndicatorsAsked(s) ?? rangeOpeningIndicators(), s.horizon_bars),
     noFired: `it lists the names whose newest bar sits in one of the top ${RANGE_SCREEN_TOP_BANDS} long or short bands`,
     says: true,
-    // The keys pages/RangeOptimizer.tsx applyInputs reads: the six indicators, all selected, and the search's settings.
+    // The keys pages/RangeOptimizer.tsx applyInputs reads: the indicators (the six it opens with, or those asked), all
+    // selected, and the search's settings.
     reopen: (s) => {
-      const indicators = rangeOpeningIndicators();
-      return { indicators, selectedIds: indicators.map((i) => i.id), comboSize: s.combo_size, bins: s.bins, horizonDays: s.horizon_bars, minHits: s.min_hits, minLiftPct: s.min_lift_pct, maxPoolTickers: null };
+      const indicators = rangeIndicatorsAsked(s) ?? rangeOpeningIndicators();
+      return {
+        indicators, selectedIds: indicators.map((i) => i.id), comboSize: s.combo_size, bins: s.bins, horizonDays: s.horizon_bars, minHits: s.min_hits, minLiftPct: s.min_lift_pct, maxPoolTickers: null,
+        // The page's Input Series, which its restore reads (a metric, or another price series).
+        ...(metricOf(s) || priceSeriesOf(s) ? { inputSelection: inputOf(s) } : {}),
+      };
     },
+    refuse: (s) => rangeIndicatorsRefusal(s) ?? priceSeriesRefusal(s),
     // pages/RangeOptimizer.tsx "Alert me" getSpec (lib/rangeDefaults rangeScreenSpec): the page's state, here its
-    // opening indicators and input with what was asked.
+    // opening indicators (or those asked) and input with what was asked.
     spec: (c, s, tickers) => rangeScreenSpec({
-      tickers: tickers.map((t) => t.ticker), inputSelection: RANGE_INPUT_SELECTION, freqMode: rangeFreqMode(c.frequency), activeIndicators: rangeOpeningIndicators(), metric: null,
+      tickers: tickers.map((t) => t.ticker), inputSelection: metricOf(s) || priceSeriesOf(s) ? inputOf(s) : RANGE_INPUT_SELECTION, freqMode: rangeFreqMode(c.frequency), activeIndicators: rangeIndicatorsAsked(s) ?? rangeOpeningIndicators(), metric: metricOf(s),
       horizonDays: s.horizon_bars, bins: s.bins, comboSize: s.combo_size, minHits: s.min_hits, minLiftPct: s.min_lift_pct,
     }),
-    asked: (s) => ({ combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct }),
-    notOffered: "other indicators than the six the page opens with, a walk-forward split, pairs, a combined basket and a metric as the input series: the page itself runs those",
+    asked: (s) => ({ ...rangeIndicatorsAskedOut(s), ...metricAsked(s), ...priceSeriesAsked(s), combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct }),
+    notOffered: "an average's own options (T3's factor and source, ALMA's offset and sigma, FRAMA's FC and SC, LSMA's offset), which stay at the page's defaults: the page itself sets those. Its Alert me is its Pool's and its Basket stock by stock's, so there is no walk-forward split, no pair and no combined basket",
     caution: () => "the bands are the strongest of many found on these names' own past, after the fact, and nothing here was tested on bars the search didn't see; a band's bars are often consecutive days whose returns overlap, so its t overstates. A different set of names is a different pool, and so different bands",
   },
   {
@@ -1680,7 +1689,7 @@ export function screenKit(k: Kit) {
     if (!p) throw new Error(`no Screen run for "${a.page}": one of ${SCREEN_KEYS.join(", ")}`);
     const parsed = p.settings.safeParse(a.settings ?? {});
     if (!parsed.success) {
-      const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `no setting ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
+      const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `${i.path.length ? `${i.path.join(".")}: no field` : "no setting"} ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
       throw new Error(`${a.page}'s settings: ${why}. Its settings are ${Object.keys(p.settings.shape).join(", ")} (research_pages page: "${a.page}")`);
     }
     const s = parsed.data as Row;

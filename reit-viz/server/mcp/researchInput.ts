@@ -4,6 +4,10 @@
 import { z } from "zod";
 import { PRICE_SERIES, defaultInputSelection, priceSeriesInput, type PriceSeries } from "@/lib/optimizerInputDefaults";
 import { isPriceMetric } from "@shared/metricChange";
+import {
+  INDICATOR_KINDS, RANGE_INDICATOR_LIMITS as L, RANGE_MA_TYPES, RANGE_OPENING_TOOL_INDICATORS, rangeIndicatorRefusal, rangeIndicatorsOf, rangeOpeningIndicators,
+  type RangeToolIndicator,
+} from "@/lib/rangeDefaults";
 
 type Row = Record<string, any>;
 
@@ -34,10 +38,11 @@ export const priceSeriesOf = (s: Row): PriceSeries | null => (s.price_series && 
 /** The price series as the answer says it back, and as the worker's spec carries it: only when one was asked for. */
 export const priceSeriesAsked = (s: Row): Row => (priceSeriesOf(s) ? { price_series: priceSeriesOf(s) } : {});
 export const priceSeriesSpec = (s: Row): Row => (priceSeriesOf(s) ? { priceSeries: priceSeriesOf(s) } : {});
-/** What each page that takes a price series reads on it: both read what followed on it too, as the pages do. */
+/** What each page that takes a price series reads on it: each reads what followed on it too, as the pages do. */
 export const PRICE_SERIES_READS: Record<string, string> = {
   tva: "the oscillator and what followed it (the target and the returns)",
   dualma: "the averages and the trades",
+  range: "the indicators and what followed (a range's return)",
 };
 const PRICE_SERIES_WHAT: Record<PriceSeries, string> = {
   close: "the close", hl2: "(high + low) / 2", ohlc4: "the average of the open, high, low and close", heikin: "Heikin-Ashi's close, the average of the open, high, low and close", log: "the log of the close",
@@ -129,3 +134,30 @@ export const optimizerSubjects = (o: { relative?: (s: Row) => boolean; basketDai
 };
 /** The page's mode for what a run is asked about: its Pair Combo list, or its Basket (each name, or combined). */
 export const modeOf = (kind: "names" | "pairs" | "basket"): string => (kind === "pairs" ? "pairCombo" : "basket");
+
+// ─── The Range page's indicators (its Indicators panel: the Add menu's kinds and the editor's fields) ─────────────
+const KINDS = INDICATOR_KINDS.map((k) => k.kind) as [string, ...string[]];
+const int = (k: keyof typeof L) => z.number().int().min(L[k][0]).max(L[k][1]).optional();
+const RANGE_INDICATOR = z.object({
+  kind: z.enum(KINDS), timeframe: z.enum(["run", "weekly", "monthly"]).optional(),
+  period: int("period"), d_period: int("d_period"), ma_type: z.enum(RANGE_MA_TYPES).optional(), slope_lookback: int("slope_lookback"),
+  fast_ma_type: z.enum(RANGE_MA_TYPES).optional(), fast_period: int("fast_period"), slow_ma_type: z.enum(RANGE_MA_TYPES).optional(), slow_period: int("slow_period"),
+  candle_length: int("candle_length"), candle_smoothing: int("candle_smoothing"), rsi_length: int("rsi_length"), rsi_smoothed: z.boolean().optional(),
+  stoch_length: int("stoch_length"), smooth_k: int("smooth_k"), smooth_d: int("smooth_d"), stoch_fit: int("stoch_fit"),
+}).strict();
+export const RANGE_INDICATORS_SHAPE = { indicators: z.array(RANGE_INDICATOR).min(1).max(12).default(RANGE_OPENING_TOOL_INDICATORS as z.infer<typeof RANGE_INDICATOR>[]) };
+export const RANGE_INDICATORS_DOC = {
+  indicators: `the indicators the ranges are made of, the page's Indicators panel: a list of 1 to 12 objects, each a \`kind\` (${INDICATOR_KINDS.map((k) => k.kind).join(", ")}) with the editor's fields for it, a field left out at the page's default: period (rsi, roc, the stochastics, the MA kinds), d_period (the stochastics), ma_type and slope_lookback (ma_slope; price_vs_ma takes ma_type), fast_ma_type, fast_period, slow_ma_type and slow_period (ma_spread), the HARSI kinds' candle_length, candle_smoothing, rsi_length, rsi_smoothed, stoch_length, smooth_k, smooth_d and stoch_fit, and on any kind timeframe (run: the run's own bars; weekly or monthly: the last finished week's or month's reading on each bar). Averages: ${RANGE_MA_TYPES.join(", ")}. Default: the six the page opens with`,
+};
+// The six the page opens with, however they were written: the same indicators built.
+const canon = (v: unknown) => JSON.stringify(v, (_k, x) => (x && typeof x === "object" && !Array.isArray(x)
+  ? Object.fromEntries(Object.entries(x).filter(([, y]) => y !== undefined).sort(([a], [b]) => (a < b ? -1 : 1))) : x));
+const OPENING = canon(rangeOpeningIndicators());
+const isOpening = (list: RangeToolIndicator[]) => canon(rangeIndicatorsOf(list)) === OPENING;
+/** The page's indicators for what was asked (lib/rangeDefaults rangeIndicatorsOf), null for the six it opens with. */
+export const rangeIndicatorsAsked = (s: Row): ReturnType<typeof rangeIndicatorsOf> | null => (isOpening(s.indicators) ? null : rangeIndicatorsOf(s.indicators));
+/** A field a kind doesn't read, or fewer indicators than a range is made of (the page's own words). */
+export const rangeIndicatorsRefusal = (s: Row): string | undefined => rangeIndicatorRefusal(s.indicators)
+  ?? (s.indicators.length < s.combo_size ? `Select at least ${s.combo_size} indicators. (combo_size ${s.combo_size} makes each range of that many)` : undefined);
+/** What was asked, by the labels the page gives the indicators: only where they aren't the six it opens with. */
+export const rangeIndicatorsAskedOut = (s: Row): Row => (isOpening(s.indicators) ? {} : { indicators: rangeIndicatorsOf(s.indicators).map((i) => i.label) });

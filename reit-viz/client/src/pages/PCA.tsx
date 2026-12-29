@@ -47,10 +47,9 @@ import { GroupBlankNote } from "@/components/GroupScopeSlot";
 import { PagedRowsBar, usePagedRows } from "@/components/PagedRows";
 import { RealWorkerPool } from "@/lib/realWorkerPool";
 import { sinceForWindow } from "@/lib/yahooBars";
-import { getMetricSeries } from "@/lib/dataService";
 import { usePersistedState } from "@/lib/persistedState";
-import { DEFAULT_FUNDAMENTAL_METRICS, PCA_DEFAULTS, pcaDefaultMetrics, pcaMinObsEff } from "@/lib/pcaDefaults";
-import { absOrNeg, pcaWorkbookRun, type PcaMode, type PcaRun } from "@/lib/pcaRun";
+import { DEFAULT_FUNDAMENTAL_METRICS, PCA_DEFAULTS, PCA_GROUP_RUN_NAMES, pcaDefaultMetrics, pcaMinObsEff } from "@/lib/pcaDefaults";
+import { METRIC_MIN_COVERAGE, absOrNeg, pcaGroupGiven, pcaGroupResult, pcaMetricRun, pcaWorkbookRun, type PcaMode, type PcaRun } from "@/lib/pcaRun";
 import { useGridColor } from "@/lib/gridPref";
 import { useResolvedTheme } from "@/lib/theme";
 import { chartTheme, useChartTheme } from "@/lib/chartTheme";
@@ -59,7 +58,6 @@ import MetricPicker from "@/components/MetricPicker";
 import MetricChangeControl from "@/components/MetricChangeControl";
 import { metricView } from "@/lib/metricView";
 import { normalizeMetricParam, type ChangeMode } from "@shared/metricChange";
-import { densityGate } from "@shared/metricDensity";
 import { useBasketScope, BasketScopeSelect } from "@/components/BasketScopeSelect";
 import { useColumnFilters, type FilterColumn, type ColumnFilters } from "@/lib/columnFilters";
 import { useWorkspaceTab } from "@/lib/workspaceContext";
@@ -68,16 +66,7 @@ import { ColHead } from "@/components/ColHead";
 import { G } from "@/lib/columns/glossary";
 import type { Hint } from "@/lib/hints/types";
 import {
-  alignAndClean,
-  computePCA,
-  clusterLoadings,
-  factorModelResiduals,
   GROUP_PCA_BARS,
-  buildMetricMatrix,
-  selectColumns,
-  toMetricChanges,
-  thinCoverage,
-  weeklyPriceMatrix,
   type PcaResult,
   type PcaStandardizeMode,
   type ResidualRow,
@@ -89,8 +78,6 @@ import { ValuationAsOfChip } from "@/components/ValuationAsOf";
 
 // ── Constants ──
 
-/** Above this the page's own eigensolve gets slow, so the worker takes over. */
-const GROUP_RUN_NAMES = 150;
 
 const MODES: { value: PcaMode; label: string; hint: string }[] = [
   { value: "factors", label: "Factors", hint: "Latent factors in daily returns (PC1 ≈ market)" },
@@ -129,8 +116,6 @@ const CHART_OPTIONS = {
 // ── Result shape held after a run ──
 
 
-/** A METRIC's own observations must cover this share of the common window (P3). */
-const METRIC_MIN_COVERAGE = 0.7;
 
 // ── Color helpers ──
 
@@ -833,7 +818,7 @@ export default function PCA() {
   const universeTickers = useMemo(() => scopeNames.filter((n) => n.inWorkbook).map((n) => n.label), [scopeNames]);
   const global = group.source === "global";
   // Anything beyond a workbook-sized run goes to the worker.
-  const groupRun = global || scopeNames.length > GROUP_RUN_NAMES || scopeNames.some((n) => !n.inWorkbook);
+  const groupRun = global || scopeNames.length > PCA_GROUP_RUN_NAMES || scopeNames.some((n) => !n.inWorkbook);
   // Point colors: a classification level (all 77 REITs share one Sector, so
   // the default is Sub-Industry); clustering mode colors by cluster instead.
   const workbookTax = useClassTaxonomy();
@@ -856,77 +841,22 @@ export default function PCA() {
     try {
       if (mode === "fundamentals" && global) throw new Error("Fundamentals needs workbook data. Switch Source to Workbook.");
       if (metricRun) {
-        // PCA of a metric's changes: workbook names only (other names carry no metric), one batch load.
+        // PCA of a metric's changes: workbook names only (other names carry no metric), one batch load (lib/pcaRun
+        // pcaMetricRun).
         if (global) throw new Error(`${sv.metric} needs workbook data. Switch Source to Workbook, or set Series back to Price.`);
-        const tickers = universeTickers;
-        const offBook = scopeNames.length - tickers.length;
-        if (tickers.length < 3) throw new Error("Need at least 3 workbook names in scope.");
-        setProgress({ current: 0, total: 1 });
-        const raw = await buildMetricMatrix(tickers, sv.metric);
-        if (cancelRef.current) return;
-        // Density guard: a quarterly (or monthly) series' daily changes are mostly zero, then a jump.
-        const sparse: string[] = [];
-        let firstReason = "";
-        for (let c = 0; c < raw.tickers.length; c++) {
-          const pts: { time: string; value: number }[] = [];
-          for (let r = 0; r < raw.dates.length; r++) { const v = raw.prices[r][c]; if (v !== null) pts.push({ time: raw.dates[r], value: v }); }
-          const g = pts.length ? densityGate("seasonal", pts) : null;
-          if (!g || g.verdict === "block") { sparse.push(raw.tickers[c]); if (g && !firstReason) firstReason = g.reason; }
-        }
-        const dense = new Set(raw.tickers.filter((t) => !sparse.includes(t)));
-        if (dense.size < 3) throw new Error(`${sv.metric}: ${firstReason || "no usable history"} PCA needs daily changes.`);
-        let pm = selectColumns(raw, dense);
-        if (weeklyRet) pm = weeklyPriceMatrix(pm);
-        let cleaned = alignAndClean(pm, minObsEff);
-        const thin = thinCoverage(raw, cleaned.dates, cleaned.tickers, METRIC_MIN_COVERAGE);
-        if (thin.length) {
-          const keep = new Set(cleaned.tickers.filter((t) => !thin.includes(t)));
-          pm = selectColumns(pm, keep);
-          cleaned = alignAndClean(pm, minObsEff);
-        }
-        if (cleaned.tickers.length < 3) throw new Error(`Too few names with enough ${sv.metric} history (need 3).`);
-        if (cleaned.prices.length < numComponents + 2) throw new Error("Not enough observations for the requested components.");
-        const changes = toMetricChanges(cleaned.prices, sv.spec);
-        const obsDates = cleaned.dates.slice(1);
-        const pca = computePCA(
-          { rowLabels: obsDates, colLabels: cleaned.tickers, matrix: changes },
-          { mode: standardizeMode, maxComponents: Math.min(cleaned.tickers.length, 10) },
-        );
-        let clusters: number[] | undefined;
-        let colorKey: string[];
-        if (mode === "clustering") {
-          clusters = clusterLoadings(pca.loadings, Math.max(2, numComponents), kClusters);
-          colorKey = clusters.map((c) => `Cluster ${c + 1}`);
-        } else {
-          colorKey = cleaned.tickers.map((t) => sectorByTicker[t] || "—");
-        }
-        let residuals: ResidualRow[] | undefined;
-        if (mode === "residual") {
-          residuals = factorModelResiduals(changes, pca.scores, numComponents, cleaned.tickers);
-          const top = [...residuals].sort((a, b) => absOrNeg(b.residualZ) - absOrNeg(a.residualZ))[0];
-          if (top) setResidualTicker(top.ticker);
-        }
-        setResult({
-          mode, pca, obsDates, pointLabels: cleaned.tickers, scatterSource: pca.loadings, colorKey, clusters, residuals, numComponents,
-          dropped: cleaned.dropped.filter((t) => !thin.includes(t)),
-          metric: { label: sv.label, metric: sv.metric, sparse, thin, offBook },
+        const done = await pcaMetricRun(universeTickers, sv, { mode, weeklyRet, minObsEff, numComponents, standardizeMode, kClusters }, {
+          sectorByTicker, offBook: scopeNames.length - universeTickers.length, isCancelled: () => cancelRef.current, onProgress: setProgress,
         });
-        setProgress({ current: 1, total: 1 });
+        if (!done) return;
+        if (done.residualTicker) setResidualTicker(done.residualTicker);
+        setResult(done.result);
         return;
       }
       if (mode !== "fundamentals" && groupRun) {
         if (scopeNames.length < 3) throw new Error("Need at least 3 names in scope.");
         setProgress({ current: 0, total: scopeNames.length });
-        const given: { label: string; dates: string[]; values: number[] }[] = [];
-        const book = scopeNames.filter((n) => n.inWorkbook);
-        let next = 0;
-        await Promise.all(Array.from({ length: 6 }, async () => {
-          while (next < book.length) {
-            const n = book[next++];
-            const pts = await getMetricSeries(n.label, "close", { slim: true }).catch(() => []);
-            given.push({ label: n.label, dates: pts.map((p) => p.time), values: pts.map((p) => p.value) });
-          }
-        }));
+        // The workbook names' closes (lib/pcaRun pcaGroupGiven); the other names' bars the worker loads.
+        const given = await pcaGroupGiven(scopeNames.filter((n) => n.inWorkbook).map((n) => n.label));
         if (cancelRef.current) return;
         const pool = new RealWorkerPool(() => new Worker(new URL("../workers/pca.worker.ts", import.meta.url), { type: "module" }), 1);
         // A terminated worker never answers, so Cancel has to settle the wait itself.
@@ -944,17 +874,10 @@ export default function PCA() {
             (m) => { if (!cancelRef.current) setProgress({ current: m.done, total: m.total || 1 }); },
           )]);
           if (!out || cancelRef.current) return;
-          const clusterKey = out.clusters?.map((c: number) => `Cluster ${c + 1}`);
-          if (mode === "residual") {
-            const top = [...(out.residuals as ResidualRow[])].sort((a, b) => absOrNeg(b.residualZ) - absOrNeg(a.residualZ))[0];
-            if (top) setResidualTicker(top.ticker);
-          }
-          setGroupResult({
-            mode, pca: out.pca, obsDates: out.obsDates, pointLabels: out.tickers, scatterSource: out.pca.loadings,
-            colorKey: clusterKey ?? out.tickers.map((t: string) => sectorByTicker[t] || "—"),
-            clusters: out.clusters, residuals: out.residuals, numComponents, dropped: out.dropped,
-            report: { missing: out.missing, tooShort: out.tooShort, stale: out.stale, bars: out.bars },
-          });
+          // The page's state from the answer (lib/pcaRun pcaGroupResult).
+          const done = pcaGroupResult(out, { mode, numComponents }, sectorByTicker);
+          if (done.residualTicker) setResidualTicker(done.residualTicker);
+          setGroupResult(done.result);
         } finally {
           cancelPoolRef.current = null;
           pool.terminate();

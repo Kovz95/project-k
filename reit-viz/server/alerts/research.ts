@@ -692,11 +692,28 @@ const combo: ResearchRun = async (spec) => {
 // runDeepDiveSweep on the page's own grid (deepDiveGrid). spec: { list: metas, freq, metric, settings: the page's
 // { ddTypes, ddPeriods, det, minEvents, holdoutPct }, primaryH (bars), top }.
 // It is an event study, not a read against a target: a turn's return at the horizon against every bar's.
+/** One configuration of the deep dive (lib/maSlopeSweep ConfigEval) as a row: its ranking and the trade side's own
+ *  study over the whole history, a row a horizon (the page's horizon table). */
+const slopeConfigOut = (e: any, freq: string, horizonLabel: (freq: any, bars: number) => string, configLabel: (p: any) => string) => {
+  const num = (v: unknown) => six(v);
+  const study = e.side === "up" ? e.upStudy : e.downStudy;
+  return {
+    label: configLabel(e.params), maType: e.maType, period: e.period, side: e.side,
+    edge: num(e.edge), tStat: num(e.tStat), score: num(e.score), insufficient: e.insufficient,
+    rankN: e.rankN, rankPUp: num(e.rankPUp), rankMean: num(e.rankMean), rankWindow: e.rankWindow,
+    nUp: e.nUp, nDown: e.nDown, eventsPerYear: num(e.eventsPerYear),
+    holdout: e.holdout ? { splitDate: e.holdout.splitDate, trainN: e.holdout.trainN, hoN: e.holdout.hoN, hoEdge: num(e.holdout.hoEdge), hoT: num(e.holdout.hoT), confirmed: e.holdout.confirmed } : null,
+    last: e.lastEvent ? { direction: e.lastEvent.direction, date: e.lastEvent.dailyDate, barsSince: e.barsSinceLast } : null,
+    horizons: (study.stats as any[]).map((st) => {
+      const base = (study.baseline as any[]).find((b) => b.horizon === st.horizon);
+      return { horizon: horizonLabel(freq, st.horizon), count: st.count, mean: num(st.mean), median: num(st.median), pUp: num(st.pUp), base: num(base?.mean) };
+    }),
+  };
+};
 const maSlope: ResearchRun = async (spec) => {
   const [load, sw, lbl] = await Promise.all([import("@/lib/maSlopeData"), import("@/lib/maSlopeSweep"), import("@/lib/maSlope")]);
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
   const primaryH = Number(spec.primaryH);
-  const num = (v: unknown) => six(v);
   const rows = await boundedMap(spec.list as any[], async (meta) => {
     const got = await load.loadSlopeSeriesFor(meta.ticker, spec.freq, undefined, spec.metric);
     // The loader's own reason (no prices, no such metric, a metric that stopped, too few bars).
@@ -707,22 +724,36 @@ const maSlope: ResearchRun = async (spec) => {
       ticker: meta.ticker, swept: evals.length, ranked: evals.filter((e) => !e.insufficient).length,
       bars: data.closes.length, from: data.dailyDates[0] ?? null, to: data.dailyDates.at(-1) ?? null,
       horizon: load.horizonLabel(spec.freq, primaryH), ...(data.signalMetric ? { metric: data.signalMetric } : {}),
-      configs: evals.slice(0, top).map((e) => {
-        // The trade side's own study over the whole history, a row a horizon (the page's horizon table).
-        const study = e.side === "up" ? e.upStudy : e.downStudy;
-        return {
-          label: lbl.configLabel(e.params), maType: e.maType, period: e.period, side: e.side,
-          edge: num(e.edge), tStat: num(e.tStat), score: num(e.score), insufficient: e.insufficient,
-          rankN: e.rankN, rankPUp: num(e.rankPUp), rankMean: num(e.rankMean), rankWindow: e.rankWindow,
-          nUp: e.nUp, nDown: e.nDown, eventsPerYear: num(e.eventsPerYear),
-          holdout: e.holdout ? { splitDate: e.holdout.splitDate, trainN: e.holdout.trainN, hoN: e.holdout.hoN, hoEdge: num(e.holdout.hoEdge), hoT: num(e.holdout.hoT), confirmed: e.holdout.confirmed } : null,
-          last: e.lastEvent ? { direction: e.lastEvent.direction, date: e.lastEvent.dailyDate, barsSince: e.barsSinceLast } : null,
-          horizons: study.stats.map((st) => {
-            const base = study.baseline.find((b) => b.horizon === st.horizon);
-            return { horizon: load.horizonLabel(spec.freq, st.horizon), count: st.count, mean: num(st.mean), median: num(st.median), pUp: num(st.pUp), base: num(base?.mean) };
-          }),
-        };
-      }),
+      configs: evals.slice(0, top).map((e) => slopeConfigOut(e, spec.freq, load.horizonLabel, lbl.configLabel)),
+    };
+  }, { concurrency: SWEEP_LANES });
+  return { rows, asked: (spec.list as any[]).length };
+};
+
+// ── MA Slope's Shootout (pages/MaSlope.tsx runShootout): lib/maSlopeSweep runMethodologyShootout, the deep dive run
+// once for each of the page's seven ways of measuring a slope (SHOOTOUT_COMBOS: a measure, a normalization and a
+// threshold mode laid over the detection settings), on the deep dive's own grid and settings (deepDiveGrid). Same
+// spec as the deep dive. Each way's summary is the page's (summarizeShootout: how many were ranked, the holdout's
+// verdicts, the median holdout edge) with its best configurations.
+const maSlopeShootout: ResearchRun = async (spec) => {
+  const [load, sw, lbl] = await Promise.all([import("@/lib/maSlopeData"), import("@/lib/maSlopeSweep"), import("@/lib/maSlope")]);
+  const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
+  const primaryH = Number(spec.primaryH);
+  const rows = await boundedMap(spec.list as any[], async (meta) => {
+    const got = await load.loadSlopeSeriesFor(meta.ticker, spec.freq, undefined, spec.metric);
+    if (!got.ok) return { ticker: meta.ticker, none: true, why: got.reason };
+    const data = got.data;
+    const ways = await sw.runMethodologyShootout({ data, ...sw.deepDiveGrid(spec.settings, primaryH) });
+    return {
+      ticker: meta.ticker, shootout: true, swept: ways.reduce((n, w) => n + w.results.length, 0),
+      bars: data.closes.length, from: data.dailyDates[0] ?? null, to: data.dailyDates.at(-1) ?? null,
+      horizon: load.horizonLabel(spec.freq, primaryH), ...(data.signalMetric ? { metric: data.signalMetric } : {}),
+      ways: ways.map((w) => ({
+        key: w.key, label: w.label, overrides: w.overrides,
+        ranked: w.summary.ranked, oosConfirmed: w.summary.oosConfirmed, oosRejected: w.summary.oosRejected, oosUncalled: w.summary.oosUncalled,
+        medianHoEdge: six(w.summary.medianHoEdge),
+        configs: w.results.slice(0, top).map((e) => slopeConfigOut(e, spec.freq, load.horizonLabel, lbl.configLabel)),
+      })),
     };
   }, { concurrency: SWEEP_LANES });
   return { rows, asked: (spec.list as any[]).length };
@@ -959,36 +990,70 @@ const valattrEvaluate: ResearchRun = async (spec) => {
 };
 
 
-// ── Range optimizer (/range-optimizer), its Single mode a name: lib/rangeEngine rangeSingleRun (the name's bars, its
-// indicator features and the search's payload, as the page builds them) + lib/rangeSearch runRangeSearch. spec:
-// { list: metas, settings: RangeSingleSettings without the input series and the indicators, top }.
-// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators); the input is the close.
+// ── Range optimizer (/range-optimizer): lib/rangeEngine's runs, each as the page builds it (the bars, the indicator
+// features and the search's payload), then lib/rangeSearch runRangeSearch. spec: { list: metas, settings: the search's
+// settings (RangeSingleSettings without the input and the indicators), inputSelection?, pool?, combinedBasket?, top }.
+// - a name each (the page's Single, rangeSingleRun), or the names as one pool (its Pool and Basket › each,
+//   rangePoolItems);
+// - a pair each (its Pair, rangePairRun: the ratio of the legs' prices), or the pairs as one pool (its Pair Combo,
+//   rangePairComboItems);
+// - the names as one basket (its Basket › combined, rangeBasketRun).
+// The indicators are the six the page opens with (lib/rangeEngine defaultIndicators), or those asked (`activeIndicators`,
+// the page's own Indicator objects: lib/rangeDefaults rangeIndicatorsOf). The input is the close unless a
+// metric or another price series is asked (the page's Input Series), which a name and a pool of names read.
 const range: ResearchRun = async (spec) => {
-  const [eng, search, input] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch"), import("@/lib/inputSeriesSelector")]);
+  const [eng, search, input, ds] = await Promise.all([import("@/lib/rangeEngine"), import("@/lib/rangeSearch"), import("@/lib/inputSeriesSelector"), import("@/lib/dataService")]);
   const top = Math.max(1, Math.min(50, Number(spec.top) || 5));
-  const activeIndicators = eng.defaultIndicators();
-  const settings = { ...spec.settings, inputSelection: input.DEFAULT_INPUT_SELECTION, activeIndicators };
+  const activeIndicators: any[] = spec.activeIndicators ?? eng.defaultIndicators();
+  const inputSelection = spec.inputSelection ?? input.DEFAULT_INPUT_SELECTION;
+  const settings = { ...spec.settings, inputSelection, activeIndicators };
+  const list = spec.list as any[];
   const band = (b: any) => ({
     parts: (b.parts as any[]).map((x) => x.display), hits: b.hits, winRate: six(b.winRate), meanReturn: six(b.meanReturn), medianReturn: six(b.medianReturn),
     lift: six(b.lift), tStat: six(b.tStat), lastDate: b.lastDate ?? null, currentlyIn: !!b.currentlyIn,
     ...(b.oosHits != null ? { oosHits: b.oosHits, oosMean: six(b.oosMean), oosLift: six(b.oosLift), oosWinRate: six(b.oosWinRate) } : {}),
   });
-  // One name at a time: a search is CPU on this thread.
-  const rows = await boundedMap(spec.list as any[], async (meta) => {
-    let run: Awaited<ReturnType<typeof eng.rangeSingleRun>>;
-    // The page's own message for a name with no prices or too little history.
-    try { run = await eng.rangeSingleRun(meta.ticker, settings); } catch (e: any) { return { ticker: meta.ticker, none: true, why: String(e?.message ?? e) }; }
+  const found = (r: any, now?: { longs: Map<number, string[]>; shorts: Map<number, string[]> }) => ({
+    features: activeIndicators.map((i) => i.label), swept: r.totalBuckets,
+    baselineMean: six(r.baselineMean), baselineN: r.baselineN, walkForward: !!r.walkForward,
+    ...(r.walkForward ? { oosBaselineMean: six(r.oosBaselineMean), oosBaselineN: r.oosBaselineN ?? null } : {}),
+    longsFound: r.longs.length, shortsFound: r.shorts.length,
+    // In a pool, the names (or pairs) whose newest bar is in the band: the page's "Tickers now" (longsByTicker), keyed by
+    // the band's place in the list.
+    longs: r.longs.slice(0, top).map((b: any, i: number) => ({ ...band(b), ...(now ? { namesNow: now.longs.get(i) ?? [] } : {}) })),
+    shorts: r.shorts.slice(0, top).map((b: any, i: number) => ({ ...band(b), ...(now ? { namesNow: now.shorts.get(i) ?? [] } : {}) })),
+  });
+  if (spec.pool) {
+    // One search over every dataset (the page's Pool, Basket › each and Pair Combo): no walk-forward split.
+    const pairs = list.some((m) => m.pairA);
+    const items = pairs
+      ? await eng.rangePairComboItems(list.map((m) => ({ a: m.pairA, b: m.pairB, label: m.ticker })), activeIndicators, await ds.getDates())
+      : await eng.rangePoolItems(list.map((m) => m.ticker), { inputSelection, freqMode: settings.freqMode, activeIndicators });
+    const kept = new Set(items.map((x) => x.ticker));
+    // A name (pair) the page leaves out of the pool: too little history, or no prices (no ratio).
+    const left = list.filter((m) => !kept.has(m.ticker)).map((m) => ({ ticker: m.ticker, none: true }));
+    if (!items.length) return { rows: left, asked: list.length };
+    const r = search.runRangeSearch(eng.rangePoolPayload(items, settings, pairs ? 252 : eng.rangeWarmup(settings.freqMode)));
+    const firsts = items.map((x) => x.dates[0]).filter(Boolean).sort(), lasts = items.map((x) => x.dates.at(-1)!).filter(Boolean).sort();
+    return { rows: [{
+      ticker: "POOL", pool: items.map((x) => x.ticker), bars: items.reduce((n, x) => n + x.closes.length, 0), from: firsts[0] ?? null, to: lasts.at(-1) ?? null,
+      ...found(r, { longs: new Map(r.longsByTicker ?? []), shorts: new Map(r.shortsByTicker ?? []) }),
+    }, ...left], asked: list.length };
+  }
+  const dates = list.some((m) => m.pairA) ? await ds.getDates() : [];
+  // One at a time: a search is CPU on this thread.
+  const rows = await boundedMap(list, async (meta) => {
+    let run: { dates: string[]; payload: any };
+    // The page's own message for a name, pair or basket with no prices or too little history.
+    try {
+      run = meta.pairA ? await eng.rangePairRun(meta.pairA, meta.pairB, settings, dates)
+        : spec.combinedBasket ? await eng.rangeBasketRun(spec.combinedBasket, settings)
+        : await eng.rangeSingleRun(meta.ticker, settings);
+    } catch (e: any) { return { ticker: meta.ticker, none: true, why: String(e?.message ?? e) }; }
     const r = search.runRangeSearch(run.payload);
-    return {
-      ticker: meta.ticker, bars: run.dates.length, from: run.dates[0] ?? null, to: run.dates.at(-1) ?? null,
-      features: activeIndicators.map((i) => i.label), swept: r.totalBuckets,
-      baselineMean: six(r.baselineMean), baselineN: r.baselineN, walkForward: !!r.walkForward,
-      ...(r.walkForward ? { oosBaselineMean: six(r.oosBaselineMean), oosBaselineN: r.oosBaselineN ?? null } : {}),
-      longsFound: r.longs.length, shortsFound: r.shorts.length,
-      longs: r.longs.slice(0, top).map(band), shorts: r.shorts.slice(0, top).map(band),
-    };
+    return { ticker: meta.ticker, bars: run.dates.length, from: run.dates[0] ?? null, to: run.dates.at(-1) ?? null, ...found(r) };
   }, { concurrency: 1 });
-  return { rows, asked: (spec.list as any[]).length };
+  return { rows, asked: list.length };
 };
 
 // ── Pair optimizer (/pair-optimizer): lib/pairOptEngine runPairAnalysis (the page's own analysis of one pair) +
@@ -1060,16 +1125,21 @@ const autoTrendlineBt: ResearchRun = async (spec) => {
   return { rows, asked: (spec.list as any[]).length };
 };
 
-// ── PCA (/pca): lib/pcaRun pcaWorkbookRun, the page's workbook-sized run moved out of the page: Fundamentals, and
-// the return modes (Factors, Clustering, Residual) on price. One run for the whole group, a row a name.
-// spec: { list, settings: what the page hands the run; selectedMetrics empty = the metrics the page opens with }.
+// ── PCA (/pca): the page's three runs, moved out of the page: its workbook-sized run (lib/pcaRun pcaWorkbookRun:
+// Fundamentals, and the return modes, Factors, Clustering and Residual, on price), its run on a metric's changes
+// (pcaMetricRun) and its group run (names outside the workbook, or more than the page's own eigensolve takes:
+// pcaGroupGiven, lib/pcaGroupRun pcaGroupCompute, pcaGroupResult). One run for the whole group, a row a name.
+// spec: { list, settings: what the page hands the run; selectedMetrics empty = the metrics the page opens with;
+// metric / change: the page's Series when it isn't the price }. The page picks the run as pages/PCA.tsx run does.
 const pcaRun: ResearchRun = async (spec) => {
   const [run, ds, dm, df] = await Promise.all([import("@/lib/pcaRun"), import("@/lib/dataService"), import("@shared/derivedMetrics"), import("@/lib/pcaDefaults")]);
   const list = spec.list as any[];
-  // The page runs its workbook names here (universeTickers); any other name is its group run's, not offered.
   const book = await ds.getTickers();
   const held = new Set(book.map((t: any) => String(t.ticker).toUpperCase()));
-  const tickers = list.map((m) => m.ticker as string).filter((t) => held.has(t.toUpperCase()));
+  const names = list.map((m) => m.ticker as string);
+  // The page's workbook names (universeTickers), in the order asked.
+  const tickers = names.filter((t) => held.has(t.toUpperCase()));
+  const offBook = names.filter((t) => !held.has(t.toUpperCase()));
   const st = { ...spec.settings };
   if (st.mode === "fundamentals" && !st.selectedMetrics?.length) {
     // The page's opening choice: the first six of its candidates that the workbook carries (stored or derived).
@@ -1077,8 +1147,28 @@ const pcaRun: ResearchRun = async (spec) => {
     for (const t of book as any[]) for (const m of (t.metrics ?? []) as (string | { name: string })[]) metricSet.add(typeof m === "string" ? m : m.name);
     st.selectedMetrics = df.pcaDefaultMetrics(df.DEFAULT_FUNDAMENTAL_METRICS.filter((m: string) => dm.isMetricBacked(m, (x: string) => metricSet.has(x))));
   }
-  // The page's own refusals (too few names, too few observations) are thrown as it words them.
-  const done = await run.pcaWorkbookRun(tickers, st, { sectorByTicker: {} });
+  // The page's choice of run: a metric's changes (workbook names only), else the group run when a name is outside the
+  // workbook or there are more than it takes itself, else its workbook-sized run. Fundamentals is always the last.
+  const metricRun = st.mode !== "fundamentals" && !!spec.metric;
+  const groupRun = st.mode !== "fundamentals" && !metricRun && (offBook.length > 0 || names.length > df.PCA_GROUP_RUN_NAMES);
+  let done: Awaited<ReturnType<typeof run.pcaWorkbookRun>>;
+  // The page's own refusals (too few names, too few observations, a metric too sparse) are thrown as it words them.
+  if (metricRun) {
+    const { metricView } = await import("@/lib/metricView");
+    done = await run.pcaMetricRun(tickers, metricView(spec.metric, spec.change), st, { sectorByTicker: {}, offBook: offBook.length });
+  } else if (groupRun) {
+    const [gr, pm, yb] = await Promise.all([import("@/lib/pcaGroupRun"), import("@/lib/pcaMath"), import("@/lib/yahooBars")]);
+    const given = await run.pcaGroupGiven(tickers);
+    const out = await gr.pcaGroupCompute({
+      given, ids: offBook.map((t) => ({ id: t, label: t })),
+      since: yb.sinceForWindow(pm.GROUP_PCA_BARS), origin: self.location.origin,
+      minObs: st.minObsEff, numComponents: st.numComponents, kClusters: st.kClusters, standardizeMode: st.standardizeMode, mode: st.mode,
+      returns: st.weeklyRet ? "weekly" : "daily",
+    });
+    done = run.pcaGroupResult(out, st, {});
+  } else {
+    done = await run.pcaWorkbookRun(tickers, st, { sectorByTicker: {} });
+  }
   const r = done!.result, k = Math.min(st.numComponents, r.pca.eigenvalues.length);
   const first = (row: number[] | undefined) => Array.from({ length: k }, (_, c) => six(row?.[c]));
   const at = new Map(r.pointLabels.map((t, i) => [t, i]));
@@ -1096,11 +1186,20 @@ const pcaRun: ResearchRun = async (spec) => {
     };
   });
   const inRun = new Set(r.pointLabels), dropped = new Set(r.dropped);
+  // Why a name is out, in the page's words for its notes (the metric's and the group run's).
+  const gp = r.report, mt = r.metric;
+  const inList = (xs: string[] | undefined, t: string) => !!xs?.includes(t);
   for (const m of list) {
     const t = m.ticker as string;
     if (inRun.has(t)) continue;
-    if (!held.has(t.toUpperCase())) rows.push({ ticker: t, none: true, why: "not a workbook name: the page runs other names in its group run" });
-    else if (st.mode === "fundamentals") rows.push({ ticker: t, none: true, why: dropped.has(t) ? "over half its metrics are missing" : "no fundamentals for it" });
+    if (!held.has(t.toUpperCase()) && (st.mode === "fundamentals" || metricRun)) {
+      rows.push({ ticker: t, none: true, why: st.mode === "fundamentals" ? "not a workbook name: fundamentals reads the workbook" : `not a workbook name: it has no ${mt?.metric ?? spec.metric}` });
+    } else if (st.mode === "fundamentals") rows.push({ ticker: t, none: true, why: dropped.has(t) ? "over half its metrics are missing" : "no fundamentals for it" });
+    else if (inList(mt?.sparse, t)) rows.push({ ticker: t, none: true, why: `${mt!.metric} updates quarterly or less often, or barely moves` });
+    else if (inList(mt?.thin, t)) rows.push({ ticker: t, none: true, why: `${mt!.metric} on fewer than ${Math.round(run.METRIC_MIN_COVERAGE * 100)}% of the common dates` });
+    else if (inList(gp?.missing, t)) rows.push({ ticker: t, none: true, why: "no prices" });
+    else if (inList(gp?.tooShort, t)) rows.push({ ticker: t, none: true, why: "a short history, which would shrink everyone's window" });
+    else if (inList(gp?.stale, t)) rows.push({ ticker: t, none: true, why: "stopped trading" });
     else rows.push({ ticker: t, none: true });
   }
   const sizes: Record<string, number> = {};
@@ -1108,7 +1207,8 @@ const pcaRun: ResearchRun = async (spec) => {
   return {
     rows, asked: list.length,
     summary: {
-      mode: st.mode, names: r.pointLabels.length, observations: r.pca.observations.length, from: r.obsDates[0] ?? null, to: r.obsDates.at(-1) ?? null,
+      mode: st.mode, run: metricRun ? "metric" : groupRun ? "group" : "workbook", ...(mt ? { metric: mt.label } : {}),
+      names: r.pointLabels.length, observations: r.pca.observations.length, from: r.obsDates[0] ?? null, to: r.obsDates.at(-1) ?? null,
       variance: r.pca.varianceExplained.map(six), cumulative: r.pca.cumulativeVariance.map(six), components: k,
       ...(r.clusters ? { clusterSizes: sizes } : {}),
       ...(st.mode === "fundamentals" ? { metrics: r.pca.variables, metricLoadings: r.pca.variables.map((_, v) => first(r.pca.loadings[v])) } : {}),
@@ -1375,6 +1475,7 @@ export const RESEARCH: Record<string, ResearchRun> = {
   "research-momentum": momentum,
   "research-combo": combo,
   "research-ma-slope": maSlope,
+  "research-ma-slope-shootout": maSlopeShootout,
   "research-ma-slope-evaluate": maSlopeEvaluate,
   "research-scanner-evaluate": scannerEvaluate,
   "research-fib-evaluate": fibEvaluate,
