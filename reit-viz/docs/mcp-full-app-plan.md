@@ -7,6 +7,11 @@ connector. Two examples set the bar:
 - "Make a chart with Heikin-Ashi and the 50- and 200-day averages for stock X", saved so that it is there to open
   in the app. Something set up in the app, for the person.
 
+**Status (2026-12-29): done.** Every step below is built and live (the last, B5's widening and PCA's run, landed
+2026-12-28 and 29, #354 to #364). Every line of the coverage list (`shared/mcpCoverage.json`, the table in §8) names the tool
+that covers it or why it stays off; none is left to a step. 120 tools. The "Under way" notes below are kept as the
+record of how each step went.
+
 `mcp-tools-sweep-plan.md` was the first pass (reads and saves that had a route to wrap, 2026-12-24 and 25). This
 plan takes over from it: what is left is mostly what had no route, because the page computes in the browser or
 keeps its state there.
@@ -539,7 +544,6 @@ of "twelve pages with projected bars" counted pages whose code names them but wh
   basket on the page, so none there; Dual MA's has no pair; the Z-Score, Momentum, Combo and Dual MA Screens take
   single names, as the pages' do; TVA's input is a price series, so it has no metric).
 
-Next: Range (its pair and basket loads move out of the page first), then a metric on Momentum and Combo.
 Momentum and Combo took a metric on their four tools (2026-12-28): the page's Input Series, read by the momentum
 and by every Combo leg, what followed read on the price; no page code changed.
 Oscillators, ROC, Slow Stochastic and HARSI took hourly bars on Optimize and Evaluate (2026-12-28), through each
@@ -994,17 +998,17 @@ They are the connector's (`mcp-connector.md`) and they are why the numbers can b
 3. **B2 with the next page**: the generic research tools, starting with ROC. Done.
 4. **B1**, the other optimizers, in the order step 0 gives (by use). Done (2026-12-26): all sixteen Research
    pages with an Optimize run through `research_optimize` (the table in §4 says what each run leaves for B5).
-5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen. Under way: `research_screen`
+5. **B4 and A3** together, page by page: Screen, and saving it as a nightly screen. Done (2026-12-28): `research_screen`
    and `save_research_screen` take RSI Regime, Oscillators, Slow Stochastic, ROC, TVA, HARSI, Momentum, Z-Score, Combo,
    Dual MA, MA Cross, Gap Fill, Fibonacci, MA Slope, the Reversion Scanner, Fractal Trendline, the Pattern
    Screener, Range, Macro Sensitivity, Levels & Trendlines, the Valuation Screener's two tabs, the Stock
    Screener and Universal Hit-Rate: every page with a Screen.
-6. **B3**, Evaluate on the pages `condition_history` can't answer.
+6. **B3**, Evaluate on the pages `condition_history` can't answer. Done.
 7. **B5**, widening. Done (2026-12-28).
 8. **A2 and A4**, the presets and the small saves, each beside the page it belongs to where a step above is
-   already there.
-9. **B6**, the pages outside Research.
-10. **C**, and whatever step 0's table still shows open. Under way (2026-12-26), in the session that built B6 (§4).
+   already there. Done.
+9. **B6**, the pages outside Research. Done (PCA's on 2026-12-28, as a run of `research_optimize`).
+10. **C**, and whatever step 0's table still shows open. Done (2026-12-27); nothing in the table is open.
 
 Roughly 40 to 50 pull requests. Steps 1 to 3 are five or six of them and change what can be asked the most.
 
