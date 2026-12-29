@@ -591,6 +591,8 @@ the two together (`UPDATE_FUTURES=1 go test ./calendar`).
 - They are in no list of companies (`universeSync.ts`), and have no dollar volume.
 - Prices are raw. Roll days are estimated (`futuresRollDays`) by rules read off the overnight gap in FMP's bars (plan §3),
   marked on Charts and noted on alerts; say "estimated". None before 2023, nor for five contracts that show none.
+- A one-price daily bar from the last few days is FMP not done yet: no writer stores it, the worker builds the day from
+  hourly candles (`calendar.UnfinishedFuturesDay`, `price/futures_day.go`). Never read a roll off the newest bars.
 - Hourly alerts are checked only on an hour the contract traded (skip reason `no_new_bar`).
 - Tests: `futures`, `go test ./calendar`.
 

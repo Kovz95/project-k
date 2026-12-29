@@ -75,8 +75,9 @@ ordinary night.
 - **They are estimates.** The biggest gap of the days around was on the rule's day in most rolls, not all (hogs 23 of 24, natural gas 37
   of 47, crude 17 of 47, whose spread is small). Volume was a worse guide: for crude, gasoline and heating oil it moves
   to the new contract a day away from the price.
-- **December 2026**: FMP moved four energy contracts days early, natural gas (12-24), Brent (12-23), gasoline and heating
-  oil (12-22). They are listed by hand (`rollsSeen`). One like it can't be known ahead.
+- **Never read a roll off the newest bars.** Until 2026-12-29 four early energy rolls (natural gas 12-24, Brent 12-23,
+  gasoline and heating oil 12-22) were listed by hand. FMP then revised those days back to the old contract (natural
+  gas's 12-24 close went from 3.1 to 3.444), so the list is gone and the rules stand.
 
 ## 4. Known limits
 
@@ -86,9 +87,13 @@ ordinary night.
 - Half days aren't known: the hourly job runs to 17:00, and finds no new candle.
 - FMP writes a few hourly candles with one price and no volume (corn, three on 2026-12-25). No writer stores them
   (`calendar.EmptyFuturesCandle`), and migration 037 removed the stored ones.
+- **FMP can still be filling a day in when the daily job runs** (90 minutes after the close). On 2026-12-28 seven of the
+  eleven contracts looked at had one price for the whole day. No writer stores such a bar in its first five days
+  (`calendar.UnfinishedFuturesDay`): the worker builds the day from FMP's hourly candles (`price/futures_day.go`), and
+  the next runs replace it with FMP's own. Around a roll the hourly candles can be on the next contract a few days
+  before the daily bars are, so a day built then can be at the other contract's price until FMP's bar comes.
 - A ratio of a future and a US stock has no hourly bars in common (:00 against :30). Daily works.
 - `MGCUSD` and `SILUSD` follow the same prices as `GCUSD` and `SIUSD`.
-
 - **FMP's older cattle and cocoa bars mix contracts**: in 2021 and 2022 most Friday bars of live cattle (71 of 101) and
   feeder cattle (83 of 101), and a third of cocoa's, are at another contract's price, 2-5% off the days around them.
   From 2023 they aren't. An indicator that reads those years reads them.

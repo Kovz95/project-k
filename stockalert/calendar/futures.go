@@ -147,16 +147,6 @@ var futureBySymbol = func() map[string]Future {
 // moved most series on other days, near the contract's expiry.
 const futuresRollsFrom = "2023-01-01"
 
-// rollsSeen are rolls FMP made on another day than its rule gives, by symbol and
-// the rule's day. In December 2026 it switched four energy contracts days early,
-// which it hadn't in the Decembers before.
-var rollsSeen = map[string]map[string]string{
-	"NGUSD": {"2026-12-29": "2026-12-24"},
-	"BZUSD": {"2026-12-29": "2026-12-23"},
-	"RBUSD": {"2026-12-30": "2026-12-22"},
-	"HOUSD": {"2026-12-30": "2026-12-22"},
-}
-
 // FutureOf is the future FMP publishes under symbol, if it is one.
 func FutureOf(symbol string) (Future, bool) {
 	f, ok := futureBySymbol[symbol]
@@ -303,9 +293,6 @@ func FuturesRollDays(symbol string, from, to time.Time) []time.Time {
 			continue
 		}
 		d := f.Roll.day(m)
-		if seen, err := time.Parse(dateLayout, rollsSeen[symbol][d.Format(dateLayout)]); err == nil {
-			d = seen
-		}
 		if !d.Before(from) && !d.After(to) {
 			out = append(out, d)
 		}
@@ -426,4 +413,20 @@ func RollNote(tickers []string, now time.Time) string {
 // kept whatever its volume: FMP has no volume for some contracts.
 func EmptyFuturesCandle(exchange string, open, high, low, close, volume float64) bool {
 	return exchange == ExchangeFutures && volume == 0 && open == close && high == close && low == close
+}
+
+// futuresDaySettles is how long after its date FMP may still be filling a
+// futures bar in: past it, a one-price bar is taken as FMP's final word (a thin
+// contract such as milk does trade at one price for a day).
+const futuresDaySettles = 5 * 24 * time.Hour
+
+// UnfinishedFuturesDay reports a futures daily bar FMP hasn't filled in yet: one
+// price for the whole session, dated in the last few days. Its volume says
+// nothing: some stubs carry the day's. On 2026-12-28, 90 minutes after the
+// close, seven of the eleven contracts looked at were such a stub (the S&P 500
+// at 7480.25, a price of the next session). No writer stores one; the worker
+// builds the day from its hourly candles instead (price/futures_day.go).
+func UnfinishedFuturesDay(exchange string, date time.Time, open, high, low, close float64, now time.Time) bool {
+	return exchange == ExchangeFutures && open == close && high == close && low == close &&
+		now.Before(civilDate(date).Add(futuresDaySettles))
 }

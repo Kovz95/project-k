@@ -120,14 +120,6 @@ function rollDay(r: RollRule, y: number, m: number): string {
 
 /** The first day a roll is estimated for: before 2023 FMP moved most series on other days. */
 export const FUTURES_ROLLS_FROM = "2023-01-01";
-/** Rolls FMP made on another day than its rule gives, by symbol and the rule's day (futures.go rollsSeen). */
-const ROLLS_SEEN: Record<string, Record<string, string>> = {
-  NGUSD: { "2026-12-29": "2026-12-24" },
-  BZUSD: { "2026-12-29": "2026-12-23" },
-  RBUSD: { "2026-12-30": "2026-12-22" },
-  HOUSD: { "2026-12-30": "2026-12-22" },
-};
-
 const LETTERS = "FGHJKMNQUVXZ";
 
 /** The days from `from` to `to` (YYYY-MM-DD, both included) on which FMP's series is estimated to have moved to its
@@ -142,8 +134,7 @@ export function futuresRollDays(symbol: string, from: string, to: string): strin
   const out: string[] = [];
   for (let k = 0; k <= count; k++) {
     if (!f.months.includes(LETTERS[(m0 + k) % 12])) continue;
-    const rule = rollDay(f.roll, y0, m0 + k);
-    const d = ROLLS_SEEN[f.symbol]?.[rule] ?? rule;
+    const d = rollDay(f.roll, y0, m0 + k);
     if (d >= from && d <= to) out.push(d);
   }
   return out.sort();

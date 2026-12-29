@@ -443,7 +443,8 @@ func storableDailyRows(exchange string, rows []dailyRow, now time.Time) []dailyR
 	out := make([]dailyRow, 0, len(rows))
 	for i, r := range rows {
 		if parsed[i] && (dup[i] || calendar.ClosedDayBar(exchange, dates[i]) || calendar.BeforeHistoryStart(dates[i]) ||
-			!calendar.DailyBarFinal(exchange, dates[i], now)) {
+			!calendar.DailyBarFinal(exchange, dates[i], now) ||
+			calendar.UnfinishedFuturesDay(exchange, dates[i], r.Open, r.High, r.Low, r.Close, now)) {
 			continue
 		}
 		out = append(out, r)
