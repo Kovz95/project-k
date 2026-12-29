@@ -601,8 +601,9 @@ routed (Discord, the Inbox's portfolio rules) and picked like a list's.
   counts equal the browser's (Direction Ranks' picker), tags aside. `what=lists` prints the auto counts on both sides.
 - **Live (PR #198, 2026-12-25 21:18 UTC).**
 
-**Still open:** your call on the one imported list renamed "… (portfolio)" (L-D: merge or keep both, on the Lists
-page), and a look at the first real fiscal-year rolls in late January (`GET /api/valuation-inputs`: `lastRun.ahead`).
+**Still open:** a look at the first real fiscal-year rolls in late January (`GET /api/valuation-inputs`:
+`lastRun.ahead`). L-D was decided on 2026-12-29: the owner kept the imported "… (portfolio)" list apart from every
+list it was offered beside (keep both, four pairs); "Lists that look the same" offers none now.
 
 ## 5. Order
 
