@@ -10,6 +10,8 @@ import { useTickerClassFilter, ClassFilterRow, TagPills } from "@/components/Cla
 import { tagSearchText } from "@/lib/tickerTags";
 import { searchSourceTag, useYahooSearch } from "@/lib/useYahooSearch";
 import { rememberSymbolName } from "@/lib/symbolNames";
+import { FuturesResults } from "@/components/FuturesResults";
+import { isFuture, searchFutures } from "@shared/futures";
 
 export interface PickerTicker { ticker: string; name?: string; subindustry?: string; [k: string]: unknown }
 
@@ -34,8 +36,8 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
     if (name) rememberSymbolName(sym, name);
     onPick(sym.toUpperCase());
   };
-  const yahooHits = yahoo.results.filter((r) => r.symbol && !inWorkbook(r.symbol)).slice(0, 8);
-  const showTyped = !!q && !q.includes("/") && !inWorkbook(up) && !yahooHits.some((r) => r.symbol.toUpperCase() === up);
+  const yahooHits = yahoo.results.filter((r) => r.symbol && !inWorkbook(r.symbol) && !isFuture(r.symbol)).slice(0, 8);
+  const showTyped = !!q && !q.includes("/") && !inWorkbook(up) && !isFuture(up) && !yahooHits.some((r) => r.symbol.toUpperCase() === up);
 
   return (
     <GlobalPickerSwitch workbook={tickers as any[]} onPick={(sym, name) => pick(sym, name)} testIdPrefix={testIdPrefix} height={height}>
@@ -43,7 +45,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
       <Command>
         <CommandInput value={query} onValueChange={setQuery} placeholder={placeholder} className="h-8 text-xs" data-testid={`${testIdPrefix}-search`} />
         <CommandList style={{ maxHeight: height }}>
-          <CommandEmpty>{q ? "No workbook match." : "No ticker found."}</CommandEmpty>
+          {!searchFutures(q).length && <CommandEmpty>{q ? "No workbook match." : "No ticker found."}</CommandEmpty>}
           <CommandGroup heading={q ? "Workbook" : undefined}>
             {clf.filtered.map((t) => (
               <CommandItem
@@ -60,6 +62,7 @@ export function StockSymbolPicker({ tickers, onPick, selected, testIdPrefix, hei
               </CommandItem>
             ))}
           </CommandGroup>
+          <FuturesResults query={q} onPick={(s) => pick(s)} testIdPrefix={testIdPrefix} />
           {q && !q.includes("/") && (
             // forceMount: cmdk would otherwise filter these out (their values don't fuzzy-match).
             <CommandGroup heading="Price database (daily prices)" forceMount>

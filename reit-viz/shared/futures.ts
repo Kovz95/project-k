@@ -77,6 +77,41 @@ const key = (s: string | null | undefined) => String(s ?? "").trim().toUpperCase
 export const futureOf = (symbol: string | null | undefined): Future | undefined => BY_SYMBOL.get(key(symbol));
 export const isFuture = (symbol: string | null | undefined): boolean => BY_SYMBOL.has(key(symbol));
 
+/** Words people type for a future that its name and sector lack. */
+const SEARCH_WORDS: Record<string, string> = {
+  ESUSD: "s&p sp500 spx", NQUSD: "ndx", YMUSD: "djia", RTYUSD: "small caps", ZTUSD: "bonds", ZFUSD: "bonds", ZNUSD: "bonds",
+  ZBUSD: "bonds", ZQUSD: "federal", DXUSD: "dxy", CLUSD: "oil", BZUSD: "oil", NGUSD: "natgas henry hub",
+  ALIUSD: "aluminium", ZCUSX: "maize", KEUSX: "kansas", ZSUSX: "beans", LEUSX: "beef", HEUSX: "pork", OJUSX: "oj fcoj",
+};
+const words = (s: string) => s.toLowerCase().split(/[\s/.,()-]+/).filter(Boolean);
+const FUTURE_WORDS = FUTURES.map((f) => ({
+  f, root: f.symbol.slice(0, -3).toLowerCase(), name: f.name.toLowerCase(),
+  all: words(`${f.name} ${f.sector} ${SEARCH_WORDS[f.symbol] ?? ""}`),
+}));
+
+export interface FutureHit {
+  future: Future;
+  /** 0: its symbol or root ("CLUSD", "CL", "/CL", "CL=F"); 1: its whole name ("gold"); 2: every word typed starts one
+   *  of its words; 3: only "futures" was typed, which finds them all. */
+  rank: 0 | 1 | 2 | 3;
+}
+/** The futures a search box's text finds, best first (then in the table's order). "futures" beside other words says
+ *  only what to look for ("gold futures"). Under three letters only a symbol or a root counts: "GO" isn't gold. */
+export function searchFutures(query: string): FutureHit[] {
+  const q = query.trim().toLowerCase().replace(/^\//, "").replace(/=f$/, "");
+  const typed = words(q), rest = typed.filter((w) => !(w.length >= 3 && "futures".startsWith(w)));
+  if (!typed.length) return [];
+  if (!rest.length) return FUTURES.map((future) => ({ future, rank: 3 as const }));
+  const text = rest.join(" ");
+  const out: FutureHit[] = [];
+  for (const { f, root, name, all } of FUTURE_WORDS) {
+    if (text === root || text === f.symbol.toLowerCase()) out.push({ future: f, rank: 0 });
+    else if (text === words(name).join(" ")) out.push({ future: f, rank: 1 });
+    else if (text.length >= 3 && rest.every((w) => all.some((x) => x.startsWith(w)) || (w.length > root.length && f.symbol.toLowerCase().startsWith(w)))) out.push({ future: f, rank: 2 });
+  }
+  return out.sort((a, b) => a.rank - b.rank); // stable: the table's order within a rank
+}
+
 const DAY_MS = 86_400_000;
 const isoOf = (ms: number) => new Date(ms).toISOString().slice(0, 10);
 const msOf = (iso: string) => Date.parse(`${iso}T00:00:00Z`);

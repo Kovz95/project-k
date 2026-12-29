@@ -8,6 +8,7 @@ import { useFundamentalPeriods, latestPrint } from "@/lib/fundamentalPeriods";
 import { Hinted } from "@/components/Hinted";
 import { SHARED_PICKER_HINTS } from "@/lib/hints/sharedPickers";
 import type { Hint } from "@/lib/hints/types";
+import { isFuture, searchFutures } from "@shared/futures";
 import "@/lib/hints/sharedPickers"; // registers the shared picker hints wherever this mounts
 
 // Callers usually pass full TickerMeta objects; classification fields (economy,
@@ -85,17 +86,19 @@ function UnifiedTickerPicker({
   const filteredTickers = useMemo(() => {
     const query = inputValue.trim().toLowerCase();
     const safe = classFiltered.filter((t) => t && typeof t.ticker === "string");
+    // Futures are in no universe: found by symbol or name here, after the workbook's names, where a symbol off it may be picked.
+    const futures: TickerEntry[] = allowYahoo ? searchFutures(query).map(({ future: f }) => ({ ticker: f.symbol, name: f.name })) : [];
     return query
-      ? safe
+      ? [...safe
           .filter(
             (t) =>
               t.ticker.toLowerCase().includes(query) ||
               (t.name && t.name.toLowerCase().includes(query)) ||
               tagSearchText(t).includes(query)
           )
-          .slice(0, 50)
+          .slice(0, 50), ...futures.filter((f) => !safe.some((t) => t.ticker === f.ticker))]
       : safe.slice(0, 50);
-  }, [classFiltered, inputValue]);
+  }, [classFiltered, inputValue, allowYahoo]);
 
   const isInUniverse = useMemo(
     () => tickers.some((t) => (t?.ticker ?? "").toUpperCase() === (value || "").toUpperCase()),
@@ -242,7 +245,7 @@ function UnifiedTickerPicker({
                       ) : null;
                     })()}
                     <span className="text-[9px] font-mono px-1 rounded bg-blue-500/15 text-blue-700 dark:text-blue-400 shrink-0">
-                      Universe
+                      {isFuture(entry.ticker) ? "Future" : "Universe"}
                     </span>
                   </button>
                 ))

@@ -5,7 +5,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import fs from "node:fs";
 import path from "node:path";
-import { FUTURES, futureOf, futuresOpen, futuresRollDays, futuresSessionDay, isFuture, recentRoll, rollMarks } from "../shared/futures";
+import { FUTURES, futureOf, futuresOpen, futuresRollDays, futuresSessionDay, isFuture, recentRoll, rollMarks, searchFutures } from "../shared/futures";
 import { isReferenceSeries } from "../server/bars/hub";
 import { searchStore, seriesHits } from "../server/bars/search";
 import { marketStateOf, quoteDayOf } from "../server/bars/quotes";
@@ -74,6 +74,40 @@ test("a future is never read as an exchange rate", () => {
   const hits = searchStore("silver", listings, () => true, seriesHits(["GBPUSD"]));
   assert.deepEqual(hits.map((x) => x.symbol).sort(), ["SILUSD", "SIUSD"]);
   assert.equal(searchStore("RTYUSD", listings, () => true, [])[0].name, "E-Mini Russell 2000");
+});
+
+test("search: a future is found by symbol, root, name, sector and \"futures\"", () => {
+  const f = (q: string) => searchFutures(q).map((h) => h.future.symbol);
+  for (const q of ["CL", "clusd", "/CL", "CL=F", " cl "]) assert.equal(f(q)[0], "CLUSD", q);
+  assert.deepEqual(f("gold"), ["GCUSD", "MGCUSD"], "the name itself before a name with it");
+  assert.deepEqual(f("gold futures"), f("gold"));
+  assert.deepEqual(f("oil").slice(0, 2), ["CLUSD", "BZUSD"]);
+  assert.deepEqual(f("10-year"), ["ZNUSD"]);
+  assert.deepEqual(f("s&p"), ["ESUSD"]);
+  assert.deepEqual(f("cattle"), ["LEUSX", "GFUSX"]);
+  assert.equal(f("energy").length, 5);
+  for (const q of ["futures", "fut", "Futures "]) assert.equal(f(q).length, 40, q);
+  for (const q of ["", "  ", "g", "go", "fu", "AAPL", "microsoft"]) assert.deepEqual(f(q), [], q);
+  for (const x of FUTURES) assert.equal(f(x.name)[0], x.symbol, x.name);
+});
+
+test("the store's search: a future isn't hidden by companies named alike, and doesn't take their place", () => {
+  const co = (symbol: string, name: string, marketValue: number) => ({ symbol, name, exchange: "NYSE", marketValue });
+  const listings = [
+    ...FUTURES.map((x) => ({ symbol: x.symbol, name: x.name, exchange: "FUTURES" })),
+    co("GOLD", "Gold.com, Inc.", 1), ...Array.from({ length: 15 }, (_, i) => co(`G${i}Q`, `Gold Miner ${i}`, i)),
+    co("CL", "Colgate-Palmolive", 9), co("MSFT", "Microsoft", 99), co("NF", "Nanhua Futures", 5),
+  ];
+  const find = (q: string) => searchStore(q, listings, () => true, []).map((h) => h.symbol);
+  assert.deepEqual(find("gold").slice(0, 2), ["GOLD", "GCUSD"]);
+  assert.equal(find("gold").at(-1), "MGCUSD", "found past the ten");
+  assert.deepEqual(find("CL").slice(0, 2), ["CL", "CLUSD"], "a listing's own symbol first");
+  assert.equal(find("micro")[0], "MSFT");
+  assert.ok(find("micro").includes("MGCUSD"));
+  assert.equal(find("futures").slice(0, 40).length, 40);
+  assert.deepEqual([find("futures")[0], find("futures")[40]], ["ESUSD", "NF"]);
+  const none = searchStore("gold", listings, (s) => !s.endsWith("USD"), []).map((h) => h.symbol);
+  assert.ok(!none.includes("GCUSD") && !none.includes("MGCUSD"), "only futures the store holds");
 });
 
 test("quotes: the session's state and day; cents are a hundredth of a dollar", () => {
