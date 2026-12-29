@@ -8,14 +8,16 @@ import { MA_TYPES, type MaType } from "@/lib/maEngine";
 import { computeMaByType, harsiCompute, stochSeries, wilderRSI } from "@/lib/engine/charts";
 import { weeklyDownsample } from "@/lib/weeklyDownsample";
 import { inputMetricOf, isMetricInput, loadSignalSeries } from "@/lib/signalSeries";
+import { getYahooPairsRatio } from "@/lib/yahooPairsRatio";
+import { getBasketOhlc, type BasketDef } from "@/lib/basketOhlc";
 import {
-  RANGE_HORIZONS, DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel,
+  RANGE_HORIZONS, DEFAULT_HARSI_OPTS, INDICATOR_KINDS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel,
   type HarsiOpts, type Indicator, type IndicatorKind,
 } from "@/lib/rangeDefaults";
 
 // The indicators' types, names and opening list live with the page's other settings (lib/rangeDefaults), which the
 // connector reads too.
-export { DEFAULT_HARSI_OPTS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel };
+export { DEFAULT_HARSI_OPTS, INDICATOR_KINDS, createIndicator, defaultIndicators, genId, getFmtType, getIndicatorLabel, getMaLabel, harsiIndicatorLabel };
 export type { HarsiOpts, Indicator, IndicatorKind };
 
 // HARSI feature series. The reconstructed page used to call window.__harsiCompute /
@@ -154,21 +156,6 @@ export interface ProgressState {
 // The horizons live with the page's other settings (lib/rangeDefaults), which the connector reads too.
 export const HORIZON_OPTIONS = RANGE_HORIZONS;
 
-export const INDICATOR_KINDS: { kind: IndicatorKind; group: string; label: string }[] = [
-  { kind: "rsi", group: "Oscillators", label: "RSI" },
-  { kind: "roc", group: "Oscillators", label: "Rate of Change" },
-  { kind: "stoch_k", group: "Oscillators", label: "Stochastic %K" },
-  { kind: "stoch_d", group: "Oscillators", label: "Stochastic %D" },
-  { kind: "stoch_kd", group: "Oscillators", label: "Stochastic %K − %D" },
-  { kind: "ma_slope", group: "Moving Averages", label: "MA Slope" },
-  { kind: "price_vs_ma", group: "Moving Averages", label: "Price vs MA" },
-  { kind: "ma_spread", group: "Moving Averages", label: "MA Spread (fast/slow)" },
-  { kind: "harsi_rsi", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI RSI line" },
-  { kind: "harsi_ha_close", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI HA-Candle Close" },
-  { kind: "harsi_stoch_k", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K" },
-  { kind: "harsi_stoch_d", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %D" },
-  { kind: "harsi_stoch_kd", group: "HARSI (Heikin-Ashi RSI)", label: "HARSI Stoch %K − %D" },
-];
 
 // ─── Helpers ──────────────────────────────────────────────────────────────────
 
@@ -443,4 +430,166 @@ export async function rangeSingleRun(
     },
   };
   return { dates: ds.dates, payload, transfers: [flat.buffer] };
+}
+
+// ─── The page's other runs: Pair, Pair Combo, Pool and Basket (moved out of pages/RangeOptimizer.tsx as they stood) ──
+
+/** The search's settings a run reads beside its data (pages/RangeOptimizer.tsx runPair, runPairCombo, runPool,
+ *  runBasket). */
+export interface RangeSearchSettings {
+  activeIndicators: Indicator[]; horizonDays: number; bins: number; comboSize: number; minHits: number; minLiftPct: number; walkForwardEnabled: boolean; trainPct: number;
+}
+/** One dataset of a pool search: a name (or a pair, by its label), its closes, dates and indicator features. */
+export interface RangePoolItem { ticker: string; closes: number[]; dates: string[]; featureSeriesFlat: Float64Array; featureSeriesLen: number }
+
+/** The pool search's payload, as runPool, runBasket (stock by stock) and runPairCombo each wrote it: no walk-forward
+ *  split (the page's pool runs have none). */
+export function rangePoolPayload(items: RangePoolItem[], st: RangeSearchSettings, warmupBars: number) {
+  return {
+    mode: "pool" as const,
+    features: st.activeIndicators,
+    horizonDays: st.horizonDays,
+    bins: st.bins,
+    comboSize: st.comboSize,
+    minHits: st.minHits,
+    minLift: st.minLiftPct / 100,
+    warmupBars,
+    pool: items,
+  };
+}
+
+/** Five at a time, as the page's runs load: `load(k)` for each index, `onFetched` after each with the count so far.
+ *  What each load gives is kept in the order asked (the page kept the order they arrived in, so a pool's sums moved in
+ *  their last digits with the network, and the nightly screen already keeps the order asked); null or a throw skips. */
+async function fiveAtATime<T>(n: number, load: (k: number) => Promise<T | null>, onFetched?: (fetched: number) => void): Promise<T[]> {
+  const CONCURRENCY = 5;
+  const slots: (T | null)[] = new Array(n).fill(null);
+  let fetched = 0;
+  const queue = Array.from({ length: n }, (_, k) => k);
+  const workers = Array.from({ length: CONCURRENCY }, async () => {
+    while (queue.length > 0) {
+      const k = queue.shift();
+      if (k === undefined) break;
+      try {
+        slots[k] = await load(k);
+      } catch { /* skip */ } finally {
+        fetched++;
+        onFetched?.(fetched);
+      }
+    }
+  });
+  await Promise.all(workers);
+  return slots.filter((x): x is T => x != null);
+}
+
+/** A list's pool datasets as runPool and runBasket (stock by stock) load them (rangePoolItem each): a name with no
+ *  data or too little history skipped. */
+export function rangePoolItems(
+  tickers: string[],
+  st: { inputSelection: any; freqMode: string; activeIndicators: Indicator[] },
+  ctx: { onFetched?: (fetched: number) => void } = {},
+): Promise<RangePoolItem[]> {
+  return fiveAtATime(tickers.length, (k) => rangePoolItem(tickers[k], st), ctx.onFetched);
+}
+
+/** One pair's dataset as runPair and runPairCombo build it: the ratio of the two names' prices on the date axis
+ *  (lib/yahooPairsRatio, daily), its highs and lows the ratio itself, and the indicator features on it. null = no
+ *  ratio, or under 252 days of it. `onCompute` is runPair's progress line, between the two. */
+export async function rangePairDataset(
+  a: string, b: string, label: string, activeIndicators: Indicator[], dates: string[], onCompute?: () => void,
+): Promise<RangePoolItem | null> {
+  const ratio = await (getYahooPairsRatio as any)(a, b, dates);
+  if (!ratio || ratio.indices.length < 252) return null;
+
+  const prices = ratio.prices.slice();
+  const highs = prices.slice();
+  const lows = prices.slice();
+  const ratDates = ratio.indices.map((i: number) => dates[i] || "");
+
+  onCompute?.();
+
+  const cache = makeCache();
+  const seriesList = activeIndicators.map((ind) =>
+    computeIndicatorSeries(ind, prices, highs, lows, cache, ratDates)
+  );
+  const flat = flattenFeatureMatrix(seriesList, prices.length);
+  return { ticker: label, closes: prices, dates: ratDates, featureSeriesFlat: flat, featureSeriesLen: prices.length };
+}
+
+/** The page's Pair mode: one pair's search on its ratio, with the walk-forward split when it is on. It throws the
+ *  page's own message for a pair with under 252 days. */
+export async function rangePairRun(
+  a: string, b: string, st: RangeSearchSettings, dates: string[], ctx: { onCompute?: () => void } = {},
+): Promise<{ dates: string[]; payload: any; transfers: ArrayBuffer[] }> {
+  const d = await rangePairDataset(a, b, "", st.activeIndicators, dates, ctx.onCompute);
+  if (!d) {
+    throw new Error(`Insufficient pair-ratio history for ${a}/${b} (need ≥252 daily bars).`);
+  }
+  const payload = {
+    mode: "single",
+    features: st.activeIndicators,
+    horizonDays: st.horizonDays,
+    bins: st.bins,
+    comboSize: st.comboSize,
+    minHits: st.minHits,
+    minLift: st.minLiftPct / 100,
+    warmupBars: 252,
+    walkForward: st.walkForwardEnabled ? { enabled: true, trainPct: st.trainPct / 100 } : undefined,
+    single: {
+      closes: d.closes,
+      dates: d.dates,
+      featureSeriesFlat: d.featureSeriesFlat,
+      featureSeriesLen: d.featureSeriesLen,
+    },
+  };
+  return { dates: d.dates, payload, transfers: [d.featureSeriesFlat.buffer] };
+}
+
+/** The page's Pair Combo mode: each pair's dataset (by its label), a pair with under 252 days skipped. */
+export function rangePairComboItems(
+  pairs: { a: string; b: string; label: string }[], activeIndicators: Indicator[], dates: string[],
+  ctx: { onFetched?: (fetched: number) => void } = {},
+): Promise<RangePoolItem[]> {
+  return fiveAtATime(pairs.length, (k) => rangePairDataset(pairs[k].a, pairs[k].b, pairs[k].label, activeIndicators, dates), ctx.onFetched);
+}
+
+/** The page's Basket mode, combined: one search on the basket's index (lib/basketOhlc, daily bars), with the
+ *  walk-forward split when it is on. The basket is built as the other optimizers build theirs
+ *  (`buildBasketOhlc(basketTickers, baskets)`): the page had handed getBasketOhlc the ticker list where it takes a
+ *  basket, so the server read no names and the combined mode never had bars. It throws the page's own message under
+ *  252 bars; `onFetched` is the page's progress line once the index is in. */
+export async function rangeBasketRun(
+  basket: BasketDef, st: RangeSearchSettings, ctx: { onFetched?: () => void } = {},
+): Promise<{ dates: string[]; payload: any; transfers: ArrayBuffer[] }> {
+  const combined = await getBasketOhlc(basket);
+  if (!combined || combined.closes.length < 252) {
+    throw new Error("Insufficient history for basket combined series (need ≥252 bars).");
+  }
+  ctx.onFetched?.();
+
+  const WARMUP = 252;
+  const cache = makeCache();
+  const seriesList = st.activeIndicators.map((ind) =>
+    computeIndicatorSeries(ind, combined.closes, combined.highs, combined.lows, cache, (combined as any).dates)
+  );
+  const flat = flattenFeatureMatrix(seriesList, combined.closes.length);
+
+  const payload = {
+    mode: "single",
+    features: st.activeIndicators,
+    horizonDays: st.horizonDays,
+    bins: st.bins,
+    comboSize: st.comboSize,
+    minHits: st.minHits,
+    minLift: st.minLiftPct / 100,
+    warmupBars: WARMUP,
+    walkForward: st.walkForwardEnabled ? { enabled: true, trainPct: st.trainPct / 100 } : undefined,
+    single: {
+      closes: combined.closes,
+      dates: combined.priceDates,
+      featureSeriesFlat: flat,
+      featureSeriesLen: combined.closes.length,
+    },
+  };
+  return { dates: combined.priceDates, payload, transfers: [flat.buffer] };
 }

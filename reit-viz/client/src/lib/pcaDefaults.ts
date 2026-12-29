@@ -23,6 +23,10 @@ export const PCA_DEFAULTS = {
   residSortDir: "desc" as "asc" | "desc",
 };
 
+/** Above this many names the page's own eigensolve gets slow, so its group run (a worker) takes over; names outside the
+ *  workbook always go there (pages/PCA.tsx `groupRun`, and the connector's run). */
+export const PCA_GROUP_RUN_NAMES = 150;
+
 /** Min obs is entered in trading days; weekly counts weeks (floor 26). */
 export const pcaMinObsEff = (minObs: number, weeklyRet: boolean): number => (weeklyRet ? Math.max(26, Math.round(minObs / 5)) : minObs);
 

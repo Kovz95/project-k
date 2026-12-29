@@ -486,9 +486,32 @@ With `viz:write`:
   - The answer is a name's long and short ranges (two or three indicators' buckets), strongest first, each with the
     bars in it, its mean and median return, the lift over every bar's mean, when the name was last in it and whether
     it is in it now. With walk-forward each range is read again on the bars it wasn't found on (`unseen`).
-  - No date range and no target. The indicators are the six the page opens with; others are for B5.
+  - No date range and no target. The indicators are the six the page opens with unless others are asked (below).
   - `last_in_it` is the last bar in the range that already has an outcome, so it can be months old while
     `in_it_now` is true: the tool's text says so.
+  - **Its other modes** (2026-12-28, B5). The page's Pair, Pair Combo, Pool and Basket runs were inline too: they are
+    `rangePairRun`, `rangePairComboItems`, `rangePoolItems`, `rangeBasketRun` and the pool's payload `rangePoolPayload`
+    in `rangeEngine.ts`, which the page calls. Pairs each are its Pair (the ratio of the legs' prices, daily), pairs
+    with `pool: true` its Pair Combo, names with `pool: true` its Pool (its Basket stock by stock is the same run on
+    the basket's names), `as_basket` its Basket combined. A pool's range lists the names (pairs) in it now
+    (`names_in_it_now`) and has no walk-forward split, as on the page.
+    - Two things the page did that changed. Its loads put a pool's names in the order their prices arrived, so a
+      pool's sums moved in their last digits with the network: they keep the order asked now (the nightly screen
+      already did). Its Basket combined handed `getBasketOhlc` the ticker list where it takes a basket, so the server
+      read no names and the mode always ended "Insufficient history": the basket is built as the other optimizers
+      build theirs (`buildBasketOhlc(basketTickers, baskets)`).
+    - A metric or another price series (the page's Input Series) on a name and a pool of names, on Optimize and on the
+      Screen and its saved screen (the page's Alert me is its Pool's). The page's restore read only the close and a
+      metric back, so a workspace or a saved screen on hl2 reopened on the close: it reads the price series too now.
+  - **Its other indicators** (2026-12-28, B5). `indicators` on Optimize, the Screen and its saved screen: a list of
+    up to 12, each a kind from the page's Add menu (`INDICATOR_KINDS`, moved to `rangeDefaults.ts`, which
+    `rangeEngine` re-exports) with the editor's fields for it (periods, averages, the slope's lookback, HARSI's eight,
+    and the timeframe), each left out at the page's default. `rangeIndicatorsOf` makes the page's own Indicator
+    objects: its Add menu's `createIndicator` with the fields set, labelled as its Save labels one, under fixed ids
+    (`open-1`, …), so the same ask is the same spec. The six it opens with, however written, leave the spec as it was.
+    A field a kind doesn't read and fewer indicators than `combo_size` are refused (the latter in the page's words);
+    an average's own options (T3's, ALMA's, FRAMA's, LSMA's) stay at the page's defaults. A saved screen reopens with
+    the indicators asked, all selected. No page code changed.
 - **Pair Optimizer** (2026-12-26) is the fourteenth page, and the first whose rows are pairs. Its analysis of one
   pair was inline in the page: it is `runPairAnalysis` in `client/src/lib/pairOptEngine.ts` (only its exits changed:
   the page hands it its saved lists and its worker pool's sweep), and the scan's pair list is `scanPairsOf` there.
@@ -534,8 +557,19 @@ With `viz:write`:
     metric's loadings.
   - The window is the one every name kept shares, so one short history shortens it for all; the tool's text says so.
   - Daily and weekly only (`frequencies` on an `OPTIMIZE` entry; monthly is refused). No date range and no target.
-  - Not offered: names outside the workbook (the page's group run, in its own worker), a metric's changes in place
-    of price returns (both stay in the page), and the charts.
+  - Not offered: the charts.
+  - **Its other runs** (2026-12-28, B5 and B6's PCA). The page's run on a metric's changes and its group run were
+    inline too. The first is `pcaMetricRun` in `pcaRun.ts`, beside `METRIC_MIN_COVERAGE`. The group run's page side
+    (the workbook names' closes it gathers, `pcaGroupGiven`, and how it reads the answer, `pcaGroupResult`) is there
+    too, and its worker's run (the store's bars, the alignment, the factoring) is `pcaGroupCompute` in
+    `client/src/lib/pcaGroupRun.ts`, which loads only `pcaMath` and the bar loader, as the worker did; the worker
+    calls it. The threshold past which the page sends workbook names to the group run is `PCA_GROUP_RUN_NAMES`
+    (`pcaDefaults.ts`). The worker's `research-pca` picks the run as the page's does: a metric (`metric`, `change`)
+    runs its changes on the workbook names, a name outside the workbook or more than 150 names go to the group run,
+    and the rest run on the page's own. The answer's `group.run` says which ran, and a name left out says why in the
+    page's own words (no prices, a short history, stopped trading, the metric too sparse or too thin).
+    - Fixed in the page: the group run kept the workbook names in the order their closes arrived, so the group's
+      columns, and a component's sign, could move from one run to the next. They keep the order asked now.
   - `research_pages` says "this page has no Optimize" for a page without one, where it said no tool ran it yet.
 - **`research_screen`** (2026-12-26, `server/mcp/researchScreen.ts`) is the hub's Screen: which names fire one
   configuration now. On the page it is "Screen this config"; the nightly screens already run it for every page

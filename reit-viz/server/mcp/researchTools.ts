@@ -26,12 +26,12 @@ import { COMBO_DEFAULTS, COMBO_DIRECTIONS, COMBO_HORIZONS, COMBO_RANK_BY, comboR
 import { RANGE_BINS, RANGE_COMBO_SIZES, RANGE_DEFAULTS, RANGE_HORIZONS, rangeFreqMode } from "@/lib/rangeDefaults";
 import { GROUP_BY_OPTIONS, PAIR_OPT_DEFAULTS, PAIR_SIGNALS, PAIR_SPREADS } from "@/lib/pairOptDefaults";
 import { ATL_CROSS_KINDS, ATL_DEFAULTS, ATL_HORIZONS, ATL_N_MAX, ATL_N_MIN, parseNList } from "@/lib/autoTrendlineDefaults";
-import { PCA_CLUSTERS, PCA_COMPONENTS, PCA_DEFAULTS, PCA_MIN_OBS_FLOOR, PCA_MODE_VALUES, PCA_RET_FREQS, PCA_STANDARDIZE, pcaMinObsEff } from "@/lib/pcaDefaults";
+import { PCA_CLUSTERS, PCA_COMPONENTS, PCA_DEFAULTS, PCA_GROUP_RUN_NAMES, PCA_MIN_OBS_FLOOR, PCA_MODE_VALUES, PCA_RET_FREQS, PCA_STANDARDIZE, pcaMinObsEff } from "@/lib/pcaDefaults";
 import { MA_SLOPE_DEFAULTS, MA_SLOPE_DET_DEFAULTS, MA_SLOPE_HOLDOUT_PCTS, MA_SLOPE_MEASURES, MA_SLOPE_NORMALIZATIONS, MA_SLOPE_THRESHOLD_MODES, MA_SLOPE_TREND_FILTERS, SLOPE_HORIZONS } from "@/lib/maSlopeDefaults";
 import { FORWARD_HORIZONS } from "@/lib/forwardReturns";
 import type { Ctx } from "./tools";
 import { tryKit, type Kit } from "./siteTools";
-import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, PRICE_SERIES_DOC, PRICE_SERIES_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, priceSeriesAsked, priceSeriesNote, priceSeriesRefusal, priceSeriesSpec, modeOf, optimizerSubjects } from "./researchInput";
+import { DAILY_ON_HOURLY, HOURLY, HOURLY_NOTE, HOURLY_SKIPPED, HOURLY_SKIPPED_ALL, MA_SLOPE_HOURLY_NOTE, MA_SLOPE_HOURLY_SKIPPED, METRIC_DOC, METRIC_SHAPE, PRICE_SERIES_DOC, PRICE_SERIES_SHAPE, RANGE_INDICATORS_DOC, RANGE_INDICATORS_SHAPE, WITH_PROJECTED, hourlyCapRefusal, hourlyRefusal, inputOf, isHourlyAsk, metricAsked, metricOf, priceSeriesAsked, priceSeriesNote, priceSeriesOf, priceSeriesRefusal, priceSeriesSpec, modeOf, optimizerSubjects, rangeIndicatorsAsked, rangeIndicatorsAskedOut, rangeIndicatorsRefusal } from "./researchInput";
 import { SUBJECT_IN, readSubject, subjectAsked, subjectMetas, subjectNote, subjectPeriod, subjectPeriodRefusal, subjectRefusal, subjectSettled, subjectTakers, subjectsOffered, type Subject, type SubjectArgs, type SubjectsTaken } from "./researchSubject";
 import { ATL_KIND_SETTING, SCREENS, researchScreenTool, screenEveryRun } from "./researchScreen";
 import { EVALUATE, evaluateEveryRun, evaluateSettings, researchEvaluateTool, slopeConfigRow } from "./researchEvaluate";
@@ -735,7 +735,7 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "range", kind: "research-range",
-    sweeps: "Which ranges of indicator readings were followed by unusual returns on a name's own history. The six indicators the page opens with (RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into `bins` buckets of equal size, and every pair (or triple) of indicators' buckets is a range. A range is kept when at least `min_hits` bars fell in it and the mean return `horizon_bars` later differs from every bar's mean by `min_lift_pct` points: above is a long range, below a short one, strongest first. `in_it_now` says the name's newest bar is inside the range; `last_in_it` is the last bar in it that already has an outcome, so it can be older. With `walk_forward` the ranges are found on the first `train_pct` of the bars and each is read again on the rest (`unseen`).",
+    sweeps: "Which ranges of indicator readings were followed by unusual returns on a name's own history. The indicators (`indicators`, by default the six the page opens with: RSI 14, 20-bar rate of change, Stochastic %K, the 50-bar EMA's slope, price against its 200-bar SMA, the 50/200 SMA spread) are each cut into `bins` buckets of equal size, and every pair (or triple) of indicators' buckets is a range. A range is kept when at least `min_hits` bars fell in it and the mean return `horizon_bars` later differs from every bar's mean by `min_lift_pct` points: above is a long range, below a short one, strongest first. `in_it_now` says the name's newest bar is inside the range; `last_in_it` is the last bar in it that already has an outcome, so it can be older. With `walk_forward` the ranges are found on the first `train_pct` of the bars and each is read again on the rest (`unseen`). Names are each searched on their own (the page's Single), or with `pool: true` as one pool (its Pool, and its Basket stock by stock): each name's readings cut into buckets of its own, every name's bars in one search, and each range with the names in it now (`names_in_it_now`). Pairs are each searched on the ratio of their legs' prices (its Pair), or pooled (its Pair Combo); `as_basket` searches the names' equal-weighted index (its Basket combined). A pool has no walk-forward split, as on the page.",
     defaults: { frequency: RANGE_DEFAULTS.frequency },
     noPeriod: "the page has no date range: it reads every bar the name has",
     noTarget: "a range's return at the horizon is read against every bar's, not against a target",
@@ -748,8 +748,13 @@ export const OPTIMIZE: OptimizePage[] = [
       min_lift_pct: z.number().min(0).max(100).default(RANGE_DEFAULTS.minLiftPct),
       walk_forward: z.boolean().default(RANGE_DEFAULTS.walkForwardEnabled),
       train_pct: z.number().int().min(30).max(95).default(RANGE_DEFAULTS.trainPct),
+      pool: z.boolean().default(false),
+      ...RANGE_INDICATORS_SHAPE, ...METRIC_SHAPE, ...PRICE_SERIES_SHAPE,
     }).strict(),
     doc: {
+      ...RANGE_INDICATORS_DOC, ...METRIC_DOC,
+      price_series: "the price series the run reads, the page's Input Series: close, hl2 ((high + low) / 2), ohlc4 (the average of the open, high, low and close), heikin (Heikin-Ashi's close, the same number as ohlc4) or log (the log of the close); a name's, or a pool of names'",
+      pool: "search the names (or the pairs) as one pool, the page's Pool (its Basket stock by stock is the same run) and Pair Combo, in place of each on its own",
       combo_size: "indicators in one range: 2 or 3",
       bins: "buckets each indicator's readings are cut into: 3, 4, 5 or 10",
       horizon_bars: `bars ahead a range's return is read: ${RANGE_HORIZONS.map((h) => `${h.days} (${h.label})`).join(", ")} on daily bars; on weekly or monthly bars it is that many of those bars, so 21 is 21 weeks`,
@@ -759,23 +764,41 @@ export const OPTIMIZE: OptimizePage[] = [
       train_pct: "with walk_forward: the share of the bars, from the start, the ranges are found on",
     },
     classified: false,
-    notOffered: "other indicators than the six the page opens with, names pooled into one search (the page's Pool and Basket), pairs, a metric as the input series and the W/D and M/D frequencies: the page itself runs those",
+    notOffered: "an average's own options (T3's factor and source, ALMA's offset and sigma, FRAMA's FC and SC, LSMA's offset), which stay at the page's defaults: the page itself sets those",
+    subjects: optimizerSubjects({
+      basketDaily: true,
+      // The page's Basket is one index (combined) or its names each (stock by stock, which is the pool): one or the other.
+      also: (kind, s) => (kind === "basket" && s.pool ? "a basket is one series: the names as one basket, or the names pooled (pool: true without as_basket), not both" : undefined),
+    }),
+    refuse: (s) => rangeIndicatorsRefusal(s) ?? priceSeriesRefusal(s)
+      ?? (s.pool && s.walk_forward ? "a pool has no walk-forward split: the page's Pool and Pair Combo search every bar (walk_forward goes with a name, a pair or a basket searched on its own)" : undefined),
     // pages/RangeOptimizer.tsx runSingle's settings (lib/rangeEngine RangeSingleSettings), here the page's defaults
-    // (lib/rangeDefaults) with what was asked. The worker adds the page's opening indicators and its input series.
-    spec: (c, s) => ({ settings: {
+    // (lib/rangeDefaults) with what was asked. The worker adds the page's opening indicators and its input series, unless
+    // others are asked (`activeIndicators`, lib/rangeDefaults rangeIndicatorsOf: the page's Add menu and editor).
+    // The worker reads the page's run for what was asked: a name, a pair or the basket each (Single, Pair, Basket
+    // combined), or a pool (Pool and Basket stock by stock, Pair Combo); the page's Input Series where it isn't the close.
+    spec: (c, s, subject = { kind: "names" }) => ({ settings: {
       freqMode: rangeFreqMode(c.frequency), horizonDays: s.horizon_bars, bins: s.bins, comboSize: s.combo_size, minHits: s.min_hits,
       minLiftPct: s.min_lift_pct, walkForwardEnabled: s.walk_forward, trainPct: s.train_pct,
-    } }),
-    asked: (s) => ({ combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct, walk_forward: s.walk_forward, ...(s.walk_forward ? { train_pct: s.train_pct } : {}) }),
+    }, ...(s.pool ? { pool: true } : {}), ...(metricOf(s) || priceSeriesOf(s) ? { inputSelection: inputOf(s) } : {}),
+      ...(rangeIndicatorsAsked(s) ? { activeIndicators: rangeIndicatorsAsked(s) } : {}),
+      ...(subject.kind === "basket" ? { combinedBasket: subject.def } : {}) }),
+    asked: (s) => ({
+      ...rangeIndicatorsAskedOut(s), ...metricAsked(s), ...priceSeriesAsked(s), ...(s.pool ? { pool: true } : {}),
+      combo_size: s.combo_size, bins: s.bins, horizon_bars: s.horizon_bars, min_hits: s.min_hits, min_lift_pct: s.min_lift_pct, walk_forward: s.walk_forward, ...(s.walk_forward ? { train_pct: s.train_pct } : {}),
+    }),
     row: (r) => {
       const band = (b: Row) => ({
         range: b.parts, bars_in_it: b.hits, mean_return_pct: pct(b.meanReturn, 3), median_return_pct: pct(b.medianReturn, 3), went_up_pct: pct(b.winRate, 3),
         // `last_in_it` is the last bar in the range that already has an outcome: it can be months old while `in_it_now` is true.
         lift_points: pct(b.lift, 3), t: three(b.tStat), last_in_it: b.lastDate, in_it_now: b.currentlyIn,
+        // A pool's range: which names (pairs) sit in it now, each read on its own buckets.
+        ...(b.namesNow ? { names_in_it_now: b.namesNow } : {}),
         // The same range on the bars it wasn't found on.
         ...(b.oosHits != null ? { unseen: { bars_in_it: b.oosHits, mean_return_pct: pct(b.oosMean, 3), lift_points: pct(b.oosLift, 3), went_up_pct: pct(b.oosWinRate, 3) } } : {}),
       });
       return {
+        ...(r.pool ? { pooled: r.pool } : {}),
         indicators: r.features, every_bar: { bars: r.baselineN, mean_return_pct: pct(r.baselineMean, 3), ...(r.walkForward ? { unseen_bars: r.oosBaselineN, unseen_mean_return_pct: pct(r.oosBaselineMean, 3) } : {}) },
         long_ranges_found: r.longsFound, short_ranges_found: r.shortsFound,
         long: (r.longs as Row[]).map(band), short: (r.shorts as Row[]).map(band),
@@ -900,7 +923,7 @@ export const OPTIMIZE: OptimizePage[] = [
   },
   {
     key: "pca", kind: "research-pca",
-    sweeps: "Not a sweep: one principal-component analysis of the whole group given, by the page's workbook-sized run. `factors` finds the common factors in the names' returns (PC1 is usually the market) and answers each name's loading on the first `components`. `clustering` groups the names by those loadings into `clusters` groups. `residual` regresses each name on the first `components` factors and answers the s-score of its cumulative residual (plus: it has run ahead of its factors) with its half-life, largest s-score first. `fundamentals` is a PCA of a snapshot of `metrics` across the names: each name's score on each component, and each metric's loading. The answer says how much of the variance each component explains. `frequency` is the returns' (weekly lines up names on different calendars); fundamentals reads no returns. The window is the one every name kept shares (the answer gives its dates), so one short history shortens it for all: a higher `min_obs` drops such a name.",
+    sweeps: "Not a sweep: one principal-component analysis of the whole group given, by the page's own runs. Workbook names, " + PCA_GROUP_RUN_NAMES + " at most, run on the page itself; a name outside the workbook, or more names, go to its group run (the store's closes over its last three years; a name too short to cover the group's usual history is left out and named, so it doesn't shorten everyone's window). `metric` decomposes a workbook metric's daily changes in place of price returns, on workbook names only, as the page does. `factors` finds the common factors in the names' returns (PC1 is usually the market) and answers each name's loading on the first `components`. `clustering` groups the names by those loadings into `clusters` groups. `residual` regresses each name on the first `components` factors and answers the s-score of its cumulative residual (plus: it has run ahead of its factors) with its half-life, largest s-score first. `fundamentals` is a PCA of a snapshot of `metrics` across the names: each name's score on each component, and each metric's loading. The answer says how much of the variance each component explains. `frequency` is the returns' (weekly lines up names on different calendars); fundamentals reads no returns. The window is the one every name kept shares (the answer gives its dates), so one short history shortens it for all: a higher `min_obs` drops such a name.",
     defaults: { frequency: PCA_DEFAULTS.retFreq },
     frequencies: PCA_RET_FREQS,
     noPeriod: "the page has no date range: it reads the window every name kept has prices for",
@@ -913,6 +936,8 @@ export const OPTIMIZE: OptimizePage[] = [
       standardize: z.enum(PCA_STANDARDIZE).default(PCA_DEFAULTS.standardizeMode),
       clusters: z.number().int().min(PCA_CLUSTERS.min).max(PCA_CLUSTERS.max).default(PCA_DEFAULTS.kClusters),
       metrics: z.string().min(1).max(600).default("page"),
+      metric: z.string().min(1).max(80).default("close"),
+      change: z.enum(["own", "pct", "level"]).default("own"),
     }).strict(),
     doc: {
       mode: "factors (each name's loadings), clustering (names grouped by loadings), residual (each name's s-score against its factors) or fundamentals (a snapshot of metrics)",
@@ -921,27 +946,36 @@ export const OPTIMIZE: OptimizePage[] = [
       standardize: "correlation (each name's returns scaled to one volatility) or covariance (volatile names weigh more); fundamentals is always correlation",
       clusters: "with mode: clustering, how many groups",
       metrics: "with mode: fundamentals, the metrics as a comma list of names from list_metrics, or `page` for the six the page opens with",
+      metric: "the page's Series: close (price returns), or a workbook metric by its exact name from list_metrics, whose daily changes are decomposed in place of returns (workbook names only; a metric that updates quarterly or barely moves is refused, as on the page). Not with fundamentals",
+      change: "with a metric: own (the metric's own change, as the page opens on it), pct (a % change) or level (in its unit)",
     },
     classified: false,
-    notOffered: "names outside the workbook (the page's group run), a metric's changes in place of price returns, and the charts (scree, scatter, factor series): the page itself runs those",
+    notOffered: "the charts (scree, scatter, factor series): the page itself draws those",
     refuse: (s, names) => (names
       ? (names.length < 3 ? `it needs at least 3 names, and ${names.length} ${names.length === 1 ? "was" : "were"} given` : undefined)
+      : s.mode === "fundamentals" && metricOf(s) ? "fundamentals reads a snapshot of metrics (`metrics`), not a series' changes: no `metric` with it"
+      : s.change !== "own" && !metricOf(s) ? "`change` is a metric's: the price's returns are always a % change"
       : s.mode === "fundamentals" && listOf(s.metrics, "page").length === 1 ? "fundamentals needs at least 2 metrics" : undefined),
-    // What pages/PCA.tsx run hands pcaWorkbookRun, here the page's defaults (lib/pcaDefaults) with what was asked.
-    // No metrics named: the worker reads the ones the page opens with from the workbook.
+    // What pages/PCA.tsx run hands its runs, here the page's defaults (lib/pcaDefaults) with what was asked; the worker
+    // picks the run as the page does. No metrics named: the worker reads the ones the page opens with from the
+    // workbook. A metric is the page's Series (metricView of the metric and its change).
     spec: (c, s) => ({
       settings: {
         mode: s.mode, selectedMetrics: listOf(s.metrics, "page"), weeklyRet: c.frequency === "weekly", minObsEff: pcaMinObsEff(s.min_obs, c.frequency === "weekly"),
         numComponents: s.components, standardizeMode: s.standardize, kClusters: s.clusters,
       },
+      ...(metricOf(s) ? { metric: metricOf(s), ...(s.change !== "own" ? { change: s.change } : {}) } : {}),
     }),
     asked: (s) => ({
       mode: s.mode, components: s.components,
       ...(s.mode === "fundamentals" ? { metrics: listOf(s.metrics, "page").length ? listOf(s.metrics, "page") : "the page's own" } : { min_obs: s.min_obs, standardize: s.standardize }),
+      ...(metricOf(s) ? { metric: metricOf(s), change: s.change === "own" ? "the metric's own" : s.change } : {}),
       ...(s.mode === "clustering" ? { clusters: s.clusters } : {}),
     }),
     summary: (sum) => ({
       group: {
+        // Which of the page's runs ran: its own (workbook), its group run, or a metric's changes.
+        run: sum.run === "group" ? "the page's group run" : sum.run === "metric" ? `the changes of ${sum.metric}` : "the page's own (workbook names)",
         names_in: sum.names, observations: sum.observations, ...(sum.from ? { from: sum.from, to: sum.to } : {}),
         variance_explained_pct: (sum.variance as unknown[]).map((v) => pct(v, 3)), cumulative_pct: (sum.cumulative as unknown[]).map((v) => pct(v, 3)),
         ...(sum.clusterSizes ? { names_in_each_cluster: sum.clusterSizes } : {}),
@@ -1082,19 +1116,20 @@ export function researchTools(k: Kit): void {
     inputSchema: {
       page: z.enum(KEYS), tickers: z.array(z.string()).max(400).optional(), list: z.string().max(120).optional(), ...SUBJECT_IN,
       frequency: z.enum(ASK_FREQUENCIES).optional(), period: z.enum(RESEARCH_PERIODS).optional(), target_return_pct: z.number().min(0.1).max(200).optional(),
-      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean()])).optional(),
+      // A list of small objects is Range's `indicators`.
+      settings: z.record(z.string(), z.union([z.string(), z.number(), z.boolean(), z.array(z.record(z.string(), z.union([z.string(), z.number(), z.boolean()]))).max(12)])).optional(),
       top: z.number().int().min(1).max(20).default(3), horizons: z.boolean().default(false), fresh: z.boolean().default(false),
     },
     annotations: { ...READ_ONLY, title: "Research: optimize" },
   }, (async (a: SubjectArgs & {
     page: string; frequency?: string; period?: string; target_return_pct?: number;
-    settings?: Record<string, string | number | boolean>; top: number; horizons: boolean; fresh: boolean;
+    settings?: Record<string, string | number | boolean | Record<string, string | number | boolean>[]>; top: number; horizons: boolean; fresh: boolean;
   }, ctx: Ctx) => {
     const p = byKey.get(a.page);
     if (!p) throw new Error(`no Optimize run for "${a.page}": one of ${KEYS.join(", ")}`);
     const parsed = p.settings.safeParse(a.settings ?? {});
     if (!parsed.success) {
-      const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `no setting ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
+      const why = parsed.error.issues.map((i) => (i.code === "unrecognized_keys" ? `${i.path.length ? `${i.path.join(".")}: no field` : "no setting"} ${(i as { keys: string[] }).keys.map((x) => `"${x}"`).join(", ")}` : `${i.path.join(".") || "settings"}: ${i.message}`)).join("; ");
       throw new Error(`${a.page}'s settings: ${why}. Its settings are ${Object.keys(p.settings.shape).join(", ")} (research_pages page: "${a.page}")`);
     }
     const s = parsed.data as Row;
