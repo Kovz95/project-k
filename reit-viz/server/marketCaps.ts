@@ -87,10 +87,14 @@ export function cachedCapRows(ticker: string): [string, number][] | null {
   return readCache(ticker)?.rows ?? null;
 }
 
-/** Cached rows for a ticker, refreshing from FMP when stale (never throws). */
-async function ensureTicker(ticker: string): Promise<CapFile | null> {
+/** Cached rows for a ticker, refreshing from FMP when stale (never throws). `fmpSymbol`: FMP's spelling when it isn't
+ *  the workbook rule's (a name off the workbook, by the copy of the store's symbol); a cache kept under another
+ *  spelling is fetched again whole. */
+async function ensureTicker(ticker: string, fmpSymbol?: string): Promise<CapFile | null> {
   const k = ticker.toUpperCase();
-  const cached = readCache(k);
+  const symbol = fmpSymbol ?? fmpCapSymbol(k);
+  const kept = readCache(k);
+  const cached = kept && kept.symbol && kept.symbol !== symbol ? null : kept;
   const fresh = cached && Date.now() - Date.parse(cached.fetchedAt) < REFRESH_MS;
   if (fresh || !fmpKey()) return cached;
   if (Date.now() - (failedAt.get(k) ?? 0) < BACKOFF_MS) return cached;
@@ -98,7 +102,6 @@ async function ensureTicker(ticker: string): Promise<CapFile | null> {
   if (running) return running;
   const p = (async () => {
     const today = new Date().toISOString().slice(0, 10);
-    const symbol = fmpCapSymbol(k);
     try {
       const lastDate = cached?.rows.length ? cached.rows[cached.rows.length - 1][0] : null;
       const from = lastDate ? isoDaysAgo(lastDate, TAIL_DAYS) : FULL_FROM;
@@ -134,13 +137,14 @@ async function ensureTicker(ticker: string): Promise<CapFile | null> {
   return p;
 }
 
-/** Market caps by date for each ticker (refreshes stale caches, bounded concurrency). */
-export async function getMarketCaps(tickers: string[]): Promise<Map<string, Map<string, number>>> {
+/** Market caps by date for each ticker (refreshes stale caches, bounded concurrency). `symbolOf` gives FMP's
+ *  spelling of a ticker when the workbook rule (`fmpCapSymbol`) isn't it. */
+export async function getMarketCaps(tickers: string[], symbolOf?: (ticker: string) => string | undefined): Promise<Map<string, Map<string, number>>> {
   const out = new Map<string, Map<string, number>>();
   const queue = [...new Set(tickers.map((t) => t.toUpperCase()))];
   const worker = async () => {
     for (let t = queue.shift(); t; t = queue.shift()) {
-      const f = await ensureTicker(t);
+      const f = await ensureTicker(t, symbolOf?.(t));
       if (f?.rows.length) out.set(t, new Map(f.rows));
     }
   };

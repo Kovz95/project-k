@@ -39,7 +39,7 @@ import { reportedPrintDates } from "@shared/reportedPrints";
 import { nyClock } from "@shared/usMarketCalendar";
 import { EVENT_WINDOWS, EVENT_WINDOWS_POST, eventHasPreWindows, fillEventStats, isMacroEvent, type EventType } from "@/lib/eventWindowStats";
 import { computeBasketIndex, DenseSeries, type BasketSpec, type MemberSeries } from "./basketIndex";
-import { capSnapshotIndex, capWeightNote, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
+import { capSnapshotIndex, capWeightNote, outsideCapSeries, yahooMemberSeries, yahooOwnCloses, type BasketCoverage } from "./basketYahoo";
 import { getMarketCaps, marketCapStatus } from "./marketCaps";
 import { getMarketHolidays } from "./marketHolidays";
 import { derivedPairs, isDerivedSeriesMetric, isFreshAt, maxStaleLag, RENAMED_METRICS } from "@shared/derivedMetrics";
@@ -7255,6 +7255,9 @@ export async function registerRoutes(server: Server, app: Express) {
   const YAHOO_MEMBER_CACHE_MAX = 400;
   const YAHOO_MEMBER_TTL_MS = 15 * 60 * 1000;
   const BASKET_COLD_BUDGET_MS = 8_000;
+  // A cap scheme's names off the workbook take FMP's cap history when a basket has at most this many of them (the
+  // Book's legs, a saved list); a bigger one (a whole Global group) keeps the universe file's snapshot.
+  const OUTSIDE_CAP_MAX = 60;
   // Current caps from the active mode's universe file, for Yahoo members of a cap
   // scheme. Free: no FMP calls.
   const capSnapshots = new Map<string, Map<string, number>>();
@@ -7277,8 +7280,8 @@ export async function registerRoutes(server: Server, app: Express) {
       try { onDisk.set(tk, fs.statSync(path.join(modeDataDir(), "tickers", `${tk}.json`)).mtimeMs); }
       catch { memberCache.delete(tk); outside.push(tk); }
     }
-    // FMP caps stay workbook-only: a global basket must not spend FMP calls name by
-    // name. Its Yahoo members take the universe file's snapshot below.
+    // FMP caps for the workbook names here; the names off it take FMP's history below when there are few of them (a
+    // global basket must not spend FMP calls name by name), else the universe file's snapshot.
     const wantCaps = CAP_WEIGHTINGS.has(String(spec.weighting));
     const caps = wantCaps ? await getMarketCaps([...onDisk.keys()]) : new Map<string, Map<string, number>>();
     const dateIdx = caps.size ? new Map(dates.map((d, i) => [d, i])) : null;
@@ -7373,6 +7376,30 @@ export async function registerRoutes(server: Server, app: Express) {
         const m = members[i];
         const cap = snap.get(m.ticker) ?? snap.get(resolvePriceSymbol(m.ticker));
         if (cap) members[i] = { ...m, capSnapshot: cap };
+      }
+      // docs/book-baskets-plan.md B1b: FMP's history under the copy of the store's symbol (FMP's spelling). Not for
+      // "yahoo_cap", today's snapshot on every day by definition.
+      if (yahoo.length <= OUTSIDE_CAP_MAX && spec.weighting !== "yahoo_cap") {
+        const { storeDailySymbol } = await import("./bars");
+        const { listingCurrency } = await import("./universeSync");
+        const fmpOf = new Map<string, string>();
+        for (let i = workbook; i < members.length; i++) {
+          const t = members[i].ticker.toUpperCase();
+          const sym = storeDailySymbol(t, resolvePriceSymbol(t))?.symbol;
+          if (sym) fmpOf.set(t, sym);
+        }
+        if (fmpOf.size) {
+          const hist = await getMarketCaps([...fmpOf.keys()], (t) => fmpOf.get(t));
+          const axis = new Map(dates.map((d, i) => [d, i]));
+          for (let i = workbook; i < members.length; i++) {
+            const m = members[i];
+            const t = m.ticker.toUpperCase();
+            const sym = fmpOf.get(t);
+            if (!sym) continue;
+            const cap = outsideCapSeries(hist.get(t), axis, { usd: listingCurrency(sym) === "USD", snapshot: m.capSnapshot });
+            if (cap) members[i] = { ...m, cap };
+          }
+        }
       }
     }
     const coverage: BasketCoverage = {

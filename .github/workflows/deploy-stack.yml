@@ -183,6 +183,7 @@ jobs:
           npx tsx scripts/test-finra-si.ts
           npx tsx scripts/test-book-corr.ts
           npx tsx --tsconfig tsconfig.json --test scripts/book-ratios.test.ts
+          npx tsx --tsconfig tsconfig.json --test scripts/book-baskets.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/book-finder-study.test.ts
           npx tsx --tsconfig tsconfig.json --test scripts/harsi-setup.test.ts
           npx tsx scripts/test-valuation-rules.ts

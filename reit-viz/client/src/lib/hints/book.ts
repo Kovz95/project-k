@@ -13,6 +13,7 @@ export const HINT_PAGE: HintPageSpec = {
     "client/src/components/book/BookWholeGrid.tsx",
     "client/src/components/book/ratioParts.tsx",
     "client/src/components/book/BookFind.tsx",
+    "client/src/components/book/BookBaskets.tsx",
   ],
 };
 
@@ -27,6 +28,22 @@ export const BOOK_HINTS: HintCatalog = {
   },
   "book-topk": { does: "How many correlated names each position lists." },
   "book-hide-book": { does: "Leave names you already hold out of each position's list, so it shows only new candidates (hedges for a long, offsets for a short)." },
+  // ── The legs as baskets (docs/book-baskets-plan.md) ──────────────────────
+  "book-baskets-weighting": {
+    does: "How both legs' baskets are weighted: your sizes (each position's Size %), equal, market cap (as of each day) or inverse volatility.",
+    read: "Within a leg the weights are shares of that leg, so how big each leg is against capital changes neither basket. A position with no size takes its side's average; a side with no sizes is equal weight.",
+    note: "Saved for every device. The same baskets are in every basket picker as \"Book: longs\" and \"Book: shorts\".",
+  },
+  "book-baskets-rebalance": {
+    does: "How often each basket goes back to its weights: every day (held at the weights), monthly, quarterly, or never (each name drifts with its price).",
+    note: "Off for market cap, which reads the caps afresh every day.",
+  },
+  "book-baskets-chart-long": { does: "Open the long leg on Charts as one stock: candles, any indicator, weekly and monthly bars. Your Charts layout is kept and comes back with Restore." },
+  "book-baskets-chart-short": { does: "Open the short leg on Charts as one stock. It is the shorts' own prices, so a rising chart is the shorts going up (against you)." },
+  "book-baskets-chart-ratio": {
+    does: "Open the long basket ÷ the short basket on Charts as a pair.",
+    read: "Rising = your longs beating your shorts. It isn't your P&L when the two legs are different sizes.",
+  },
   "book-settings": { does: "Lookback, daily or weekly bars, how many correlated names to list, hiding book names, the Compare against pool, and refreshing prices." },
   "book-compare-toggle": {
     does: "Where each position's top correlated names come from: the REIT workbook unless you change it. Click to change it.",

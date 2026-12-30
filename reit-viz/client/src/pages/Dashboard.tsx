@@ -28,7 +28,7 @@ import { peekResearchView, clearResearchView, handoffSeriesLabel, derivedSeriesN
 import type { RegimeBand } from "@/lib/regimeShading";
 import { useBaskets } from "@/lib/useBaskets";
 import type { Basket } from "@/lib/useBaskets";
-import { isBasketTicker, extractBasketId } from "@/lib/basketUtils";
+import { isBasketTicker, extractBasketId, basketDisplayName } from "@/lib/basketUtils";
 import { fetchBasketOhlcFor, basketOhlcField, basketWeightedMetricSeries, BASKET_PRICE_METRICS } from "@/lib/basketMetricSeries";
 import type { BasketOhlcResult } from "@/lib/basketOhlc";
 import { getRerateMetric, LOOKBACKS } from "@/lib/valuationRerate";
@@ -1825,7 +1825,8 @@ export default function Dashboard() {
         if (paneGeneration !== myGeneration) { setIsLoadingView(false); return; }
         nextPaneId = 1;
         const paneId = nextPaneId++;
-        const label = `${tickerA} / ${tickerB} — ${metric === "close" ? "Price" : metric}`;
+        // A basket leg by its name ("Book: longs"), not its id.
+        const label = `${basketDisplayName(tickerA, basketsRef.current)} / ${basketDisplayName(tickerB, basketsRef.current)} — ${metric === "close" ? "Price" : metric}`;
         setPanes([{ id: paneId, label, ticker: tickerA }]);
         setPlottedSeries([
           {
@@ -1856,7 +1857,7 @@ export default function Dashboard() {
   const loadResearchView = useCallback(
     async (req: ResearchViewRequest) => {
       const tile = req.tile;
-      const seriesLabel = req.rerate ? `${req.rerate.metricKey} re-rate` : tile ? tile.metrics.join(" + ") + (tile.overlayClose ? " + Price" : "") : handoffSeriesLabel(req.series);
+      const seriesLabel = req.rerate ? `${req.rerate.metricKey} re-rate` : tile ? tile.metrics.join(" + ") + (tile.overlayClose ? " + Price" : "") : handoffSeriesLabel(req.series, (t) => basketDisplayName(t, basketsRef.current));
       const range = req.range ?? tile?.range;
       const rv = { label: req.label, seriesLabel, ticker: req.ticker, activatedAt: Date.now(), source: req.source, ...(range ? { range } : {}), ...(req.periods?.length ? { periods: req.periods } : {}) };
       researchViewRef.current = rv;
