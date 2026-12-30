@@ -1999,10 +1999,12 @@ const pairSignals: ResearchRun = async (spec) => {
 // ── The Long/Short Book (/book), its Matrix's Correlation view: the person's saved Book (lib/bookStore, as the page
 // reads it), correlated over its window and bar size against its saved scope as the pool (the kernel's date axis is
 // every series' days, so the pool moves the window: lib/bookRun), then each long against each short, the averages,
-// "Most hedged first", the overall and the long leg against the short leg (lib/bookMatrix). The live Book only.
+// "Most hedged first", the overall and the long leg against the short leg (lib/bookMatrix), each name weighted by its
+// weight today in its leg's basket under the Book's weighting choice (lib/bookLegs). The live Book only.
 const bookMatrix: ResearchRun = async (spec) => {
-  const [BS, BD, BR, BM, BC, GS, DS, GU, EX] = await Promise.all([
+  const [BS, BD, BR, BM, BC, GS, DS, GU, EX, BB, BL, SP] = await Promise.all([
     import("@/lib/bookStore"), import("@/lib/bookDefaults"), import("@/lib/bookRun"), import("@/lib/bookMatrix"), import("@/lib/bookCorr"), import("@/lib/groupScope"), import("@/lib/dataService"), import("@/lib/globalUniverse"), import("@/lib/excludedTickers"),
+    import("@shared/bookBaskets"), import("@/lib/bookLegs"), import("@/lib/serverPrefs"),
   ]);
   // Read again each run (the screens' worker outlives an edit to the Book; whenBookHydrated reads once).
   await BS.hydrateBook(true);
@@ -2015,7 +2017,11 @@ const bookMatrix: ResearchRun = async (spec) => {
     return x;
   };
   const freq = choice("freq", spec.freq, b.freq, BD.BOOK_FREQS);
-  const weighting = choice("weighting", spec.weighting, BD.MATRIX_CORR_DEFAULTS.weighting, BD.MATRIX_WEIGHTINGS);
+  // The weights are the Book's two baskets' (docs/book-baskets-plan.md B2): the Book's weighting choice, read again each
+  // run, or the scheme asked for (with that scheme's own rebalance, as picking it on the page sets).
+  const saved = BB.normBookBasketChoice(await SP.loadServerPref(BB.BOOK_BASKETS_PREF));
+  const weighting = choice("weighting", spec.weighting, saved.weighting, BB.BOOK_BASKET_SCHEMES);
+  const basketChoice = weighting === saved.weighting ? saved : { ...saved, weighting, rebalance: BB.BOOK_BASKET_DEFAULT_REBALANCE[weighting] };
   const order = choice("order", spec.order, BD.MATRIX_CORR_DEFAULTS.order, BD.MATRIX_ORDERS);
   const shape = choice("shape", spec.shape, BD.MATRIX_CORR_DEFAULTS.shape, BD.MATRIX_SHAPES);
   const every = String(spec.every ?? "none");
@@ -2041,7 +2047,10 @@ const bookMatrix: ResearchRun = async (spec) => {
     earliest: BR.bookEarliestAt(longs, shorts), asOf: "", find: false,
   }, { workbookSet: new Set(wbRows.map((t) => String(t.ticker).toUpperCase())), cache: new Map() });
   const r = out!.result;
-  const M = BM.bookMatrixOf(r, longs, shorts, weighting, order);
+  const legSpecs = BL.bookLegSpecs(longs, shorts, basketChoice);
+  const [wl, ws] = await Promise.all([BL.legWeightsFor(legSpecs.long, weighting), BL.legWeightsFor(legSpecs.short, weighting)]);
+  if (!wl || !ws) throw new Error(`the legs' ${BB.BOOK_BASKET_SCHEME_LABELS[weighting].toLowerCase()} weights couldn't be read from the basket index`);
+  const M = BM.bookMatrixOf(r, longs, shorts, { long: wl, short: ws }, order);
   const pairs = BM.bookPairsOf(r, longs, shorts);
   const avg = BM.avgRhoOf(pairs);
   const cellsOf = (row: string, cols: string[]) => Object.fromEntries(cols.filter((c) => c !== row).map((c) => [c, six(M.rho(row, c).rho)]));
@@ -2055,8 +2064,9 @@ const bookMatrix: ResearchRun = async (spec) => {
     // A blank scope (nothing picked: the page's isBlank) leaves the book's names alone as the pool.
     scope: { source: st.source, names: members.length, ...(st.start === "blank" && !st.manual.size && !GS.hasScopeFilters(sel) ? { blank: true } : {}) },
     pool: r.candidateCount,
-    weighting: M.bySize ? "by size" : "equal",
-    ...(weighting === "size" && !M.allSized ? { weighting_note: "By size needs a size on every position: equal weights." } : {}),
+    weighting: BB.BOOK_BASKET_SCHEME_LABELS[weighting].toLowerCase(),
+    weighting_rule: { long: BB.bookLegRuleText(legSpecs.long, basketChoice), short: BB.bookLegRuleText(legSpecs.short, basketChoice) },
+    weights_now: { long: Object.fromEntries(Object.entries(wl).map(([t, w]) => [t, six(w)])), short: Object.fromEntries(Object.entries(ws).map(([t, w]) => [t, six(w)])) },
     ...(r.tooShort.some((t) => inBook.has(t)) ? { too_little_history: r.tooShort.filter((t) => inBook.has(t)) } : {}),
     ...(out!.report.missing.some((t) => inBook.has(t)) ? { no_prices: out!.report.missing.filter((t) => inBook.has(t)) } : {}),
     hedged: { avg_hedge_rho: six(avg.hedge), hedge_pairs: pairs.filter((p) => p.kind === "hedge").length, avg_same_side_rho: six(avg.same), same_side_pairs: pairs.filter((p) => p.kind !== "hedge").length },

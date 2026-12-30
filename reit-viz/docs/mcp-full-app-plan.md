@@ -715,8 +715,8 @@ the two; Similar Setups and the Setups Screener, one search on two pages, in one
 15. **The Long/Short Book's Matrix** (run `book_matrix`, built 2026-12-26). The Correlation view on the person's saved
    Book: its window and bars (or the ones asked), with its saved scope as the pool (the kernel's dates are every
    series' days, so the pool moves the window), each long against each short (`shape` all: every name against every
-   other, with its average to the other side and to its own), the averages weighted by size where every position has
-   one, in book order or most hedged first, the overall, the Hedged tile and the long leg against the short leg (ρ, the
+   other, with its average to the other side and to its own), the averages with each name weighted by its weight
+   today in its leg's basket under the Book's weighting choice (since book-baskets B2), in book order or most hedged first, the overall, the Hedged tile and the long leg against the short leg (ρ, the
    longs' beta on the shorts, the rolling ρ and with `every` its line). The page's run moved as it stood into
    `client/src/lib/bookRun.ts`, the Matrix's block into `lib/bookMatrix.ts`, the scope's restore out of
    `lib/useGroupScope.ts` into `lib/groupScope.ts` (`initialScopeState`, `savedScopeFields`), the Book's choices and the

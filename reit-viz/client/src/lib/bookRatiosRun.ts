@@ -5,9 +5,9 @@ import { createSweepPool, type SweepPool } from "./sweepPool";
 import { pairIndexOf, type ChunkPayload, type ChunkResult } from "./pairRank";
 import { fetchHarsi, gridCharts, harsiTile } from "./harsiSetupClient";
 import {
-  LEG_BARS, SPARK_BARS, callOf, bothCall, cellsOf, judgeTf, legLogIndex, legPayload, minBarsOk, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf, tilePayload,
+  LEG_BARS, SPARK_BARS, callOf, bothCall, cellsOf, judgeTf, legPanel, legPayload, minBarsOk, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf, tilePayload,
   wholeCells, wholePayload, wholeRank, wholeSizes, findPayload, findRows, rankFind,
-  type FindRow, type FindSide, type LegMember, type RatioCall, type RatioCell, type RatioJudge, type RatioLegInput, type RatioPanel, type RatioTf, type ShapeRead,
+  type FindRow, type FindSide, type LegIndexInput, type RatioCall, type RatioCell, type RatioJudge, type RatioLegInput, type RatioPanel, type RatioTf, type ShapeRead,
   type WholeCell, type WholeMember, type WholeRank, type WholeSizes,
 } from "./bookRatios";
 
@@ -24,9 +24,9 @@ async function score(payload: ChunkPayload): Promise<ChunkResult> {
 export interface RatioGridInput {
   /** Every book name's prices. */
   legs: RatioLegInput[];
-  /** Each side in book order, with its weight for the leg chart. */
-  longs: LegMember[];
-  shorts: LegMember[];
+  /** Each side in book order. */
+  longs: string[];
+  shorts: string[];
   /** As-of view: every series cut at this day. */
   endDay?: number;
   judgeId: string;
@@ -59,7 +59,6 @@ export interface RatioGridResult {
   /** Per cell: the last SPARK_BARS bars of long ÷ short, rebased to 1, and their shape. */
   sparks: Float64Array[];
   shapes: ShapeRead[];
-  leg: LegRatio | null;
   judge: RatioJudge;
   tf: RatioTf;
   /** The newest bar on the axis. */
@@ -78,10 +77,9 @@ export async function runRatioGrid(input: RatioGridInput): Promise<RatioGridResu
   input = { ...input, tf: judgeTf(judge, input.tf) };
   const panel = ratioPanel(input.legs, input.endDay);
   const priced = new Set(panel.labels.filter((_, i) => panel.series[i].some((v) => v === v)));
-  const longs = input.longs.filter((m) => priced.has(m.label));
-  const shorts = input.shorts.filter((m) => priced.has(m.label));
-  const missing = [...input.longs, ...input.shorts].map((m) => m.label).filter((l) => !priced.has(l));
-  const L = longs.map((m) => m.label), S = shorts.map((m) => m.label);
+  const L = input.longs.filter((t) => priced.has(t));
+  const S = input.shorts.filter((t) => priced.has(t));
+  const missing = [...input.longs, ...input.shorts].filter((l) => !priced.has(l));
   const freqs: ("daily" | "weekly")[] = input.tf === "both" ? ["daily", "weekly"] : [input.tf];
 
   const tiles = judge.kind === "harsi"
@@ -97,15 +95,34 @@ export async function runRatioGrid(input: RatioGridInput): Promise<RatioGridResu
   const sparks = cells.map((c) => sparkOf(panel.series[idx.get(c.long)!], panel.series[idx.get(c.short)!], panel.dates, SPARK_BARS).values);
   const shapes = shapeReads(sparks, SPARK_BARS);
 
-  const leg = L.length && S.length ? await legRatio(panel, longs, shorts, judge, input.tf, input.today) : null;
-
-  return { longs: L, shorts: S, missing, cells, sparks, shapes, leg, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
+  return { longs: L, shorts: S, missing, cells, sparks, shapes, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
 }
 
-/** The long leg ÷ the short leg, scored like a cell, with its last year as a chart. */
-async function legRatio(panel: RatioPanel, longs: LegMember[], shorts: LegMember[], judge: RatioJudge, tf: RatioTf, today: string): Promise<LegRatio> {
+export interface LegRatioInput {
+  /** Each leg's index (lib/bookLegs fetchLegIndex): the Book's two baskets. */
+  long: LegIndexInput;
+  short: LegIndexInput;
+  /** As-of view: both cut at this day. */
+  endDay?: number;
+  judgeId: string;
+  tf: RatioTf;
+  /** YYYY-MM-DD, as the grid's. */
+  today: string;
+}
+
+/** The long leg ÷ the short leg: the Book's two baskets (docs/book-baskets-plan.md B2), scored like a cell, with its
+ *  last year as a chart. Null when the legs share no bar. */
+export async function runLegRatio(input: LegRatioInput): Promise<LegRatio | null> {
+  const judge = ratioJudge(input.judgeId);
+  const panel = legPanel(input.long, input.short, input.endDay);
+  if (!panel.dates.length) return null;
+  return legRatio(panel, judge, judgeTf(judge, input.tf), input.today);
+}
+
+/** The leg panel's long ÷ short (series 0 over series 1), scored like a cell, with its last year as a chart. */
+async function legRatio(panel: RatioPanel, judge: RatioJudge, tf: RatioTf, today: string): Promise<LegRatio> {
   const freqs: ("daily" | "weekly")[] = tf === "both" ? ["daily", "weekly"] : [tf];
-  const ll = legLogIndex(panel, longs), sl = legLogIndex(panel, shorts);
+  const ll = panel.series[0], sl = panel.series[1];
   if (judge.kind === "harsi") {
     // The legs together are an index of closes: no candles for a HARSI, so the leg chart is drawn but not judged.
     const chart = sparkOf(ll, sl, panel.dates, LEG_BARS);
@@ -142,8 +159,6 @@ export interface WholeInput {
   legs: RatioLegInput[];
   /** Every book name in book order (longs, then shorts), with its side and size. */
   members: WholeMember[];
-  /** Weights for the leg chart (the matrix's Equal / By size). */
-  weightOf: (t: string) => number;
   endDay?: number;
   judgeId: string;
   tf: RatioTf;
@@ -164,7 +179,6 @@ export interface WholeResult {
   unranked: string[];
   /** Daily Ranks' sizes on the Book's totals; null unless every ranked name has a size. */
   sizes: WholeSizes | null;
-  leg: LegRatio | null;
   judge: RatioJudge;
   tf: RatioTf;
   lastDate: string;
@@ -201,11 +215,7 @@ export async function runWholeBook(input: WholeInput): Promise<WholeResult> {
   const ranked = rankTile && n >= 2 ? wholeRank(members, rankTile, judge, rankTf) : { rows: [], unranked: names };
   const sizes = wholeSizes(ranked.rows, members, judge.tau);
 
-  const longs = members.filter((m) => m.side === "long").map((m) => ({ label: m.label, weight: input.weightOf(m.label) }));
-  const shorts = members.filter((m) => m.side === "short").map((m) => ({ label: m.label, weight: input.weightOf(m.label) }));
-  const leg = longs.length && shorts.length ? await legRatio(panel, longs, shorts, judge, input.tf, input.today) : null;
-
-  return { members, missing, cells, sparks, shapes, rank: ranked.rows, rankTf, unranked: ranked.unranked, sizes, leg, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
+  return { members, missing, cells, sparks, shapes, rank: ranked.rows, rankTf, unranked: ranked.unranked, sizes, judge, tf: input.tf, lastDate: panel.dates[panel.dates.length - 1] ?? "" };
 }
 
 /** Every pair of `names` once, in Pair Rank's canonical order (pairIndexOf: the lower index over the higher). */

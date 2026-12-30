@@ -1,6 +1,7 @@
 // What the Book's two ratio-chart grids share (components/book/BookRatioGrid, BookWholeGrid): the marks, the small
 // chart in a cell, the shape words, and the long leg ÷ short leg chart.
 import { useMemo } from "react";
+import { LineChart as ChartIcon, Loader2 } from "lucide-react";
 import { Line, LineChart, ReferenceLine, ResponsiveContainer, Tooltip, XAxis, YAxis } from "recharts";
 import { Hinted } from "@/components/Hinted";
 import { useChartTheme } from "@/lib/chartTheme";
@@ -9,6 +10,8 @@ import type { LegRatio } from "@/lib/bookRatiosRun";
 import type { BookSide } from "@/lib/bookStore";
 import { openRatioInChartsWindow } from "@/lib/chartIndicatorHandoff";
 import { openHarsiOnCharts } from "@/lib/harsiSetupClient";
+import { BOOK_BASKET_IDS } from "@shared/bookBaskets";
+import { openBookBasket } from "./BookBaskets";
 
 export const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
 
@@ -83,8 +86,9 @@ export function shapeText(sh: ShapeRead | null | undefined, months: string): str
   return bits.join(" · ");
 }
 
-/** The whole long side ÷ the whole short side over the last year, rebased to 100, with its call. */
-export function LegCard({ leg, wLabel }: { leg: LegRatio; wLabel: string }) {
+/** The whole long side ÷ the whole short side over the last year, rebased to 100, with its call: the Book's two
+ *  baskets (docs/book-baskets-plan.md B2), so it opens on Charts as "Book: longs ÷ Book: shorts". */
+export function LegCard({ leg, scheme, asOf, busy }: { leg: LegRatio; scheme: string; asOf: string; busy?: boolean }) {
   const ct = useChartTheme();
   const data = useMemo(() => leg.dates.map((d, k) => ({ date: d, v: leg.values[k] * 100 })), [leg]);
   const ticks = useMemo(() => {
@@ -96,14 +100,21 @@ export function LegCard({ leg, wLabel }: { leg: LegRatio; wLabel: string }) {
   }, [data]);
   return (
     <Hinted id="book-ratio-leg">
-      <div className="flex-1 min-w-[300px] rounded border border-border/40 bg-card/40 px-1 pt-1" data-testid="book-ratio-leg" data-call={leg.call} data-chg={leg.shape.chg} data-points={data.length}>
+      <div className={`flex-1 min-w-[300px] rounded border border-border/40 bg-card/40 px-1 pt-1 ${busy ? "opacity-60 transition-opacity" : ""}`} data-testid="book-ratio-leg"
+        data-call={leg.call} data-chg={leg.shape.chg} data-points={data.length} data-scheme={scheme} data-busy={busy ? "1" : "0"}>
         <div className="flex items-center gap-2 px-1.5 text-[10px] text-muted-foreground flex-wrap" title={leg.why}>
-          <span className="uppercase tracking-wide">Long leg ÷ short leg{wLabel}</span>
+          <span className="uppercase tracking-wide">Long leg ÷ short leg ({scheme})</span>
           <span className={`px-1 rounded font-semibold ${CALL_CELL[leg.call]}`} data-testid="book-ratio-leg-call">
             {CALL_MARK[leg.call]} {CALL_WORD[leg.call]}
             {leg.daily && leg.weekly ? ` (daily ${CALL_WORD[leg.daily].toLowerCase()}, weekly ${CALL_WORD[leg.weekly].toLowerCase()})` : ""}
           </span>
           <span>{shapeText(leg.shape, "Last year")}</span>
+          <Hinted id="book-ratio-leg-chart"><button type="button" className="ml-auto inline-flex items-center gap-1 rounded border border-border/50 px-1.5 py-0.5 hover:bg-accent hover:text-foreground"
+            onClick={() => openBookBasket(BOOK_BASKET_IDS.long, BOOK_BASKET_IDS.short, `Book: longs ÷ shorts (${scheme})`)}
+            title={asOf ? `Opens Book: longs ÷ Book: shorts on Charts: the Book as it is now, not as on ${asOf}.` : "Opens Book: longs ÷ Book: shorts on Charts, the same two baskets."}
+            data-testid="book-ratio-leg-chart">
+            <ChartIcon className="w-3 h-3" />Open in Charts
+          </button></Hinted>
         </div>
         <div className="h-[96px]">
           <ResponsiveContainer width="100%" height="100%">
@@ -130,6 +141,16 @@ export function LegCard({ leg, wLabel }: { leg: LegRatio; wLabel: string }) {
         </div>
       </div>
     </Hinted>
+  );
+}
+
+/** Where the leg chart goes while the two baskets are read, or when they have nothing to chart. */
+export function LegCardNote({ text, loading }: { text: string; loading: boolean }) {
+  return (
+    <div className="flex-1 min-w-[300px] rounded border border-border/40 bg-card/40 px-2 py-3 text-[11px] text-muted-foreground flex items-center gap-1.5"
+      data-testid={loading ? "book-ratio-leg-loading" : "book-ratio-leg-none"}>
+      {loading && <Loader2 className="w-3 h-3 animate-spin" />}{text}
+    </div>
   );
 }
 

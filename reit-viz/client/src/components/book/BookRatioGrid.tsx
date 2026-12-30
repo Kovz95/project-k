@@ -3,17 +3,19 @@
 //   the short), with how many charts each long wins and how many longs beat each short.
 // - Whole book (components/book/BookWholeGrid): every name ÷ every other, in Daily Ranks' order, with what is out of
 //   line with your sides and sizes.
-// Both show the whole long leg ÷ the whole short leg. Kernel lib/bookRatios, run by lib/bookRatiosRun (Pair Rank's
-// judge, in Pair Rank's worker).
+// Both show the whole long leg ÷ the whole short leg: the Book's two baskets (docs/book-baskets-plan.md B2), each leg's
+// own index under the Book's weighting choice, as Charts draws them. Kernel lib/bookRatios, run by lib/bookRatiosRun
+// (Pair Rank's judge, in Pair Rank's worker).
 import { useEffect, useMemo, useState } from "react";
 import { Loader2 } from "lucide-react";
 import { Hinted } from "@/components/Hinted";
 import { useChartsEngineRev } from "@/lib/engine/chartsRev";
 import { RATIO_JUDGES, SPARK_BARS, passes, ratioJudge, tallies, type RatioCell, type RatioLegInput, type RatioTf, type ShapeRead, type Tally, type WholeMember } from "@/lib/bookRatios";
-import { runRatioGrid, runWholeBook, type RatioGridResult, type WholeResult } from "@/lib/bookRatiosRun";
+import { runLegRatio, runRatioGrid, runWholeBook, type LegRatio, type RatioGridResult, type WholeResult } from "@/lib/bookRatiosRun";
+import type { LegIndexes } from "@/lib/bookLegs";
 import type { PlaceList } from "@/lib/dailyPlaces";
 import type { BookPosition, BookSide } from "@/lib/bookStore";
-import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, Seg, SideTag, Spark, openBookRatio, shapeText } from "./ratioParts";
+import { CALL_CELL, CALL_MARK, CALL_WORD, LegCard, LegCardNote, Seg, SideTag, Spark, openBookRatio, shapeText } from "./ratioParts";
 import { WholeTable, WholeTiles, wholeRowInfo, type WholeOrder, type WholeRows } from "./BookWholeGrid";
 import { harsiJudgeRecordText } from "@/lib/harsiSetupRecord";
 
@@ -46,15 +48,17 @@ function TallyText({ t, threshold, testId, title }: { t: Tally; threshold: numbe
   );
 }
 
-export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, endDay, asOf, nameOf, dailyList, view, set }: {
+export function BookRatioGrid({ shape, legs, longs, shorts, legIndex, scheme, endDay, asOf, nameOf, dailyList, view, set }: {
   /** Longs × shorts, or the whole book against itself. */
   shape: "ls" | "all";
   /** Each book name's price closes (from the Book's loaded series). */
   legs: RatioLegInput[];
   longs: BookPosition[];
   shorts: BookPosition[];
-  weightOf: (t: string) => number;
-  wLabel: string;
+  /** The two legs' indexes (lib/bookLegs): the long leg ÷ short leg chart. */
+  legIndex: LegIndexes;
+  /** The weighting scheme in words ("your sizes"), for the leg chart's title. */
+  scheme: string;
   endDay?: number;
   asOf: string;
   nameOf: Map<string, string>;
@@ -66,12 +70,14 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
   const engineRev = useChartsEngineRev();
   const [res, setRes] = useState<RatioGridResult | null>(null);
   const [whole, setWhole] = useState<WholeResult | null>(null);
+  /** The leg chart, and whether its latest run has answered (the last one stays on screen meanwhile). */
+  const [leg, setLeg] = useState<{ r: LegRatio | null; done: boolean }>({ r: null, done: false });
   const [busy, setBusy] = useState(false);
   const [err, setErr] = useState<string | null>(null);
 
   const today = asOf || new Date().toISOString().slice(0, 10);
-  const L = longs.map((p) => ({ label: p.t, weight: weightOf(p.t) }));
-  const S = shorts.map((p) => ({ label: p.t, weight: weightOf(p.t) }));
+  const L = longs.map((p) => p.t);
+  const S = shorts.map((p) => p.t);
   const members: WholeMember[] = [
     ...longs.map((p): WholeMember => ({ label: p.t, side: "long", size: p.w == null ? null : Math.abs(p.w) })),
     ...shorts.map((p): WholeMember => ({ label: p.t, side: "short", size: p.w == null ? null : Math.abs(p.w) })),
@@ -85,16 +91,31 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
     setErr(null);
     const t = setTimeout(() => {
       const job = shape === "all"
-        ? runWholeBook({ legs, members, weightOf, endDay, judgeId: view.judge, tf: view.tf, today }).then((r) => { if (live) setWhole(r); })
+        ? runWholeBook({ legs, members, endDay, judgeId: view.judge, tf: view.tf, today }).then((r) => { if (live) setWhole(r); })
         : runRatioGrid({ legs, longs: L, shorts: S, endDay, judgeId: view.judge, tf: view.tf, today }).then((r) => { if (live) setRes(r); });
       job
         .catch((e) => { if (live) setErr(e?.message ?? String(e)); })
         .finally(() => { if (live) setBusy(false); });
     }, 30);
     return () => { live = false; clearTimeout(t); };
-    // L / S / members are rebuilt each render: sideKey stands for them (weights and sizes included).
+    // L / S / members are rebuilt each render: sideKey stands for them (sizes included).
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [legs, sideKey, endDay, view.judge, view.tf, today, engineRev, shape]);
+  // The long leg ÷ short leg: the two baskets' own indexes, judged like a cell.
+  useEffect(() => {
+    let live = true;
+    if (!legIndex.long || !legIndex.short) { setLeg({ r: null, done: legIndex.ready }); return; }
+    setLeg((x) => ({ r: x.r, done: false }));
+    void runLegRatio({ long: legIndex.long, short: legIndex.short, endDay, judgeId: view.judge, tf: view.tf, today })
+      .then((r) => { if (live) setLeg({ r, done: true }); })
+      .catch(() => { if (live) setLeg({ r: null, done: true }); });
+    return () => { live = false; };
+  }, [legIndex.long, legIndex.short, legIndex.ready, endDay, view.judge, view.tf, today, engineRev]);
+  const legCard = leg.r
+    ? <LegCard leg={leg.r} scheme={scheme} asOf={asOf} busy={!leg.done} />
+    : longs.length && shorts.length
+    ? <LegCardNote loading={!leg.done} text={!leg.done ? "Reading the two legs' baskets…" : "The legs' baskets have no prices in common to chart."} />
+    : null;
   const info = useMemo(() => (whole ? wholeRowInfo(whole, dailyList) : null), [whole, dailyList]);
 
   const side = useMemo(() => {
@@ -228,7 +249,7 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
         ) : (
           <div className={busy ? "opacity-60 transition-opacity" : ""}>
             <div className="flex items-stretch gap-2 px-2 pb-2 flex-wrap">
-              {whole.leg ? <LegCard leg={whole.leg} wLabel={wLabel} /> : null}
+              {legCard}
               <WholeTiles whole={whole} info={info} />
             </div>
             <WholeTable whole={whole} info={info} order={view.wholeOrder} rowFilter={view.wholeRows} nameOf={nameOf} dailyList={dailyList} />
@@ -256,7 +277,7 @@ export function BookRatioGrid({ shape, legs, longs, shorts, weightOf, wLabel, en
         <div className={busy ? "opacity-60 transition-opacity" : ""}>
           {/* Long leg ÷ short leg, and the three counts */}
           <div className="flex items-stretch gap-2 px-2 pb-2 flex-wrap">
-            {res.leg ? <LegCard leg={res.leg} wLabel={wLabel} /> : null}
+            {legCard}
             {grid && (
               <div className="flex flex-col gap-1.5 min-w-[150px]">
                 <Hinted id="book-ratio-tile-longs">

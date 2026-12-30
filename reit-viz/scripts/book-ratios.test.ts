@@ -3,11 +3,13 @@
 import test, { before } from "node:test";
 import assert from "node:assert/strict";
 import {
-  DEFAULT_PASS, LEG_BARS, RATIO_MIN_BARS, SPARK_BARS, bothCall, callOf, cellsOf, legLogIndex, outOfLine, passes, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf,
+  DEFAULT_PASS, LEG_BARS, RATIO_MIN_BARS, SPARK_BARS, bothCall, callOf, cellsOf, legPanel, outOfLine, passes, ratioJudge, ratioPanel, scoreTile, shapeReads, sparkOf,
   tallies, tilePayload, wholeCells, wholePayload, wholeRank, wholeSizes, type RatioCell, type RatioLegInput, type WholeMember, type WholeRank,
   cellsUpFirst, findPayload, findRatio, findRows, rankFind, type FindRow,
 } from "../client/src/lib/bookRatios";
-import { findSparks, runFind, runRatioGrid, runWholeBook } from "../client/src/lib/bookRatiosRun";
+import { findSparks, runFind, runLegRatio, runRatioGrid, runWholeBook } from "../client/src/lib/bookRatiosRun";
+import { computeBasketIndex, type MemberSeries, type SeriesLike } from "../server/basketIndex";
+import { BOOK_BASKET_DEFAULTS, bookLegSpec } from "../shared/bookBaskets";
 import { candidateLegRho, computeBookCorr, focusPairRho, vsOtherLegSince } from "../client/src/lib/bookCorr";
 import { engineOnNode } from "../server/engine";
 
@@ -135,26 +137,82 @@ test("daily and weekly: up only when both are up", () => {
   assert.equal(mixed.call, "unclear");
 });
 
-test("a leg is its names' weighted average daily return, compounded, carrying over a thin bar", () => {
-  // Two names, equal weight; B misses a day (a holiday in its market).
-  const days = [1, 2, 3, 4, 5];
-  const a = [100, 110, 99, 108.9, 108.9];
-  const b = [50, 50, NaN, 55, 60.5];
-  const panel = ratioPanel([{ label: "A", days, closes: a }, { label: "B", days, closes: b }]);
-  const idx = legLogIndex(panel, [{ label: "A", weight: 1 }, { label: "B", weight: 1 }]);
-  // Day 2: (+10% + 0%)/2. Day 3: only A has a return, half the weight: kept (minCover 0.5), A −10%.
-  // Day 4: A +10%, B +10% from its own previous bar (day 2). Day 5: (0% + 10%)/2.
-  let level = 0;
-  const expect = [0];
-  for (const r of [0.05, -0.1, 0.1, 0.05]) { level += Math.log1p(r); expect.push(level); }
-  idx.forEach((v, t) => assert.ok(Math.abs(v - expect[t]) < 1e-12, `day ${t}: ${v} vs ${expect[t]}`));
-  // By size: A three times B.
-  const sized = legLogIndex(panel, [{ label: "A", weight: 3 }, { label: "B", weight: 1 }]);
-  assert.ok(Math.abs(sized[1] - Math.log1p(0.075)) < 1e-12);
-  // A thin bar (under the cover) carries the index and reads NaN.
-  const thin = legLogIndex(panel, [{ label: "A", weight: 1 }, { label: "B", weight: 3 }]);
-  assert.ok(Number.isNaN(thin[2]));
-  assert.ok(Math.abs(thin[3] - (thin[1] + Math.log1p((3 * 0.1 + 1 * 0.1) / 4))) < 1e-12);
+// ── The long leg ÷ the short leg: the Book's two baskets (docs/book-baskets-plan.md B2) ──
+
+class Series implements SeriesLike {
+  constructor(private m: Map<number, number>) {}
+  get(i: number) { return this.m.get(i); }
+  has(i: number) { return this.m.has(i); }
+  get size() { return this.m.size; }
+  keys() { return this.m.keys(); }
+}
+/** A member on the workbook's axis (DAYS), without a bar on the days in `shut` (its market's holidays). */
+const memberOf = (ticker: string, closes: number[], shut: Set<number> = new Set()): MemberSeries =>
+  ({ ticker, close: new Series(new Map(closes.map((c, i) => [i, c] as [number, number]).filter(([i]) => !shut.has(i)))) });
+const AXIS = DAYS.map((d) => new Date(d * DAY).toISOString().slice(0, 10));
+/** A leg's index as lib/bookLegs fetchLegIndex hands it on: the route's bars (POST /api/basket/ohlc), by day. */
+function legIndexOf(positions: { t: string; w: number | null }[], members: MemberSeries[], weighting: "sizes" | "equal" = "sizes") {
+  const spec = bookLegSpec(positions, { ...BOOK_BASKET_DEFAULTS, weighting });
+  const { bars } = computeBasketIndex(spec, members, AXIS);
+  return { days: bars.map((b) => DAYS[b.i]), closes: bars.map((b) => b.close) };
+}
+const PL1 = prices(N, 0.0015, 61), PL2 = prices(N, 0.001, 62), PS1 = prices(N, -0.0002, 63);
+const SHUT = new Set([300, 301, 450]);
+const longMembers = [memberOf("L1", PL1), memberOf("L2", PL2, SHUT)];
+const shortMembers = [memberOf("S1", PS1)];
+
+test("the leg chart is the long basket's index ÷ the short basket's, judged as Pair Rank judges that one pair", async () => {
+  const L = legIndexOf([{ t: "L1", w: 3 }, { t: "L2", w: 1 }], longMembers);
+  const S = legIndexOf([{ t: "S1", w: null }], shortMembers);
+  assert.equal(L.days.length, N, "the index has a close on every day of the axis");
+  const leg = (await runLegRatio({ long: L, short: S, judgeId: "trend", tf: "daily", today: TODAY }))!;
+  assert.equal(leg.values.length, LEG_BARS);
+  const t0 = N - LEG_BARS;
+  leg.values.forEach((v, k) => {
+    const want = (L.closes[t0 + k] / S.closes[t0 + k]) / (L.closes[t0] / S.closes[t0]);
+    assert.ok(Math.abs(v - want) < 1e-9, `bar ${k}: ${v} vs ${want}`);
+  });
+  assert.equal(leg.dates[0], AXIS[t0]);
+  // Its call is the cell call of "Book: longs ÷ Book: shorts" as one pair of the grid.
+  const panel = ratioPanel([{ label: "BL", ...L }, { label: "BS", ...S }]);
+  const judge = ratioJudge("trend");
+  const tile = scoreTile(tilePayload(panel, ["BL"], ["BS"], judge, "daily", TODAY)!);
+  const [cell] = cellsOf(["BL"], ["BS"], judge, "daily", tile, null);
+  assert.deepEqual([leg.call, leg.s, leg.conf], [cell.call, cell.s, cell.conf]);
+  assert.equal(leg.call, "up", "longs drifting up against a flat short");
+  // Daily and weekly: up only when both are.
+  const both = (await runLegRatio({ long: L, short: S, judgeId: "trend", tf: "both", today: TODAY }))!;
+  assert.equal(both.call, bothCall(both.daily!, both.weekly!));
+});
+
+test("the leg's index holds a name's last close over its market's holiday (0% for it), at its size", () => {
+  const L = legIndexOf([{ t: "L1", w: 3 }, { t: "L2", w: 1 }], longMembers);
+  // Day 300: L2's market is shut, so it counts 0% at its quarter; L1 moves at three quarters.
+  const r = L.closes[300] / L.closes[299] - 1;
+  assert.ok(Math.abs(r - 0.75 * (PL1[300] / PL1[299] - 1)) < 1e-12, String(r));
+  // Day 302: L2 is back, from its last close (day 299).
+  const r2 = L.closes[302] / L.closes[301] - 1;
+  assert.ok(Math.abs(r2 - (0.75 * (PL1[302] / PL1[301] - 1) + 0.25 * (PL2[302] / PL2[299] - 1))) < 1e-12, String(r2));
+  // A blank size takes the side's average; equal ignores the sizes.
+  const half = legIndexOf([{ t: "L1", w: 4 }, { t: "L2", w: null }], longMembers);
+  const eq = legIndexOf([{ t: "L1", w: 3 }, { t: "L2", w: 1 }], longMembers, "equal");
+  assert.deepEqual(half.closes, eq.closes);
+});
+
+test("the leg chart as of a past day is the legs cut there", async () => {
+  const L = legIndexOf([{ t: "L1", w: 3 }, { t: "L2", w: 1 }], longMembers);
+  const S = legIndexOf([{ t: "S1", w: null }], shortMembers);
+  const endDay = DAYS[500];
+  const asOf = (await runLegRatio({ long: L, short: S, endDay, judgeId: "trend", tf: "daily", today: "2024-12-01" }))!;
+  const cut = (x: typeof L) => ({ days: x.days.slice(0, 501), closes: x.closes.slice(0, 501) });
+  const direct = (await runLegRatio({ long: cut(L), short: cut(S), judgeId: "trend", tf: "daily", today: "2024-12-01" }))!;
+  assert.equal(asOf.dates.at(-1), AXIS[500]);
+  assert.deepEqual([asOf.call, asOf.s, [...asOf.values]], [direct.call, direct.s, [...direct.values]]);
+  assert.equal(legPanel(L, S, endDay).dates.length, 501);
+  // Your HARSI pullback reads candles: the legs are closes, so the chart is drawn but not judged.
+  const harsi = (await runLegRatio({ long: L, short: S, judgeId: "harsi", tf: "daily", today: TODAY }))!;
+  assert.equal(harsi.call, "unclear");
+  assert.equal(harsi.values.length, LEG_BARS);
 });
 
 test("the small chart is the ratio rebased to 1 over the bars both legs have", () => {
@@ -181,12 +239,12 @@ test("shape readings come from the engine: a straight rise has R² 1 and sits at
   assert.ok(Number.isNaN(x.r2), "a short chart has no R²");
 });
 
-test("the whole grid: rows, columns, legs, missing names and the as-of cut", async () => {
+test("the whole grid: rows, columns, missing names and the as-of cut", async () => {
   const legs = [leg("L1", 0.0015, 21), leg("L2", 0.0012, 22), leg("S1", 0, 23), leg("S2", -0.0005, 24)];
   const r = await runRatioGrid({
     legs,
-    longs: [{ label: "L1", weight: 1 }, { label: "L2", weight: 1 }, { label: "GONE", weight: 1 }],
-    shorts: [{ label: "S1", weight: 1 }, { label: "S2", weight: 1 }],
+    longs: ["L1", "L2", "GONE"],
+    shorts: ["S1", "S2"],
     judgeId: "trend", tf: "daily", today: TODAY,
   });
   assert.deepEqual(r.longs, ["L1", "L2"]);
@@ -194,16 +252,13 @@ test("the whole grid: rows, columns, legs, missing names and the as-of cut", asy
   assert.equal(r.cells.length, 4);
   assert.ok(r.cells.every((c) => c.call === "up"), r.cells.map((c) => `${c.long}/${c.short} ${c.call} ${c.s.toFixed(2)}`).join(", "));
   assert.equal(r.sparks[0].length, SPARK_BARS);
-  assert.ok(r.leg, "the leg chart");
-  assert.equal(r.leg!.call, "up");
-  assert.equal(r.leg!.values.length, LEG_BARS);
   assert.equal(r.lastDate, new Date(DAYS[N - 1] * DAY).toISOString().slice(0, 10));
 
   // As of a past day: every series cut there, the same as scoring the cut prices.
   const endDay = DAYS[500];
-  const asOf = await runRatioGrid({ legs, longs: [{ label: "L1", weight: 1 }], shorts: [{ label: "S1", weight: 1 }], endDay, judgeId: "trend", tf: "daily", today: "2024-12-01" });
+  const asOf = await runRatioGrid({ legs, longs: ["L1"], shorts: ["S1"], endDay, judgeId: "trend", tf: "daily", today: "2024-12-01" });
   const cutLegs = legs.map((l) => ({ label: l.label, days: DAYS.slice(0, 501), closes: (l.closes as number[]).slice(0, 501) }));
-  const cut = await runRatioGrid({ legs: cutLegs, longs: [{ label: "L1", weight: 1 }], shorts: [{ label: "S1", weight: 1 }], judgeId: "trend", tf: "daily", today: "2024-12-01" });
+  const cut = await runRatioGrid({ legs: cutLegs, longs: ["L1"], shorts: ["S1"], judgeId: "trend", tf: "daily", today: "2024-12-01" });
   assert.equal(asOf.lastDate, new Date(endDay * DAY).toISOString().slice(0, 10));
   assert.equal(asOf.cells[0].s, cut.cells[0].s);
   assert.deepEqual([...asOf.sparks[0]], [...cut.sparks[0]]);
@@ -306,7 +361,7 @@ test("whole book: Daily Ranks' sizes on the Book's own totals", () => {
 
 test("whole book: the run", async () => {
   const members = wholeMembers([8, 6, 5, 5]);
-  const r = await runWholeBook({ legs: wholeLegs(), members: [...members, { label: "GONE", side: "short", size: 1 }], weightOf: () => 1, judgeId: "trend", tf: "daily", today: TODAY });
+  const r = await runWholeBook({ legs: wholeLegs(), members: [...members, { label: "GONE", side: "short", size: 1 }], judgeId: "trend", tf: "daily", today: TODAY });
   const n = 4;
   assert.deepEqual(r.missing, ["GONE"]);
   assert.equal(r.cells.length, n * n);
@@ -319,10 +374,9 @@ test("whole book: the run", async () => {
     assert.equal(a.length, SPARK_BARS);
     assert.ok(Math.abs(a[a.length - 1] * b[b.length - 1] - 1) < 1e-9, "a cell's chart is its mirror's upside down");
   }
-  assert.ok(r.leg && r.leg.values.length === LEG_BARS);
-  const weekly = await runWholeBook({ legs: wholeLegs(), members, weightOf: () => 1, judgeId: "trend", tf: "weekly", today: TODAY });
+  const weekly = await runWholeBook({ legs: wholeLegs(), members, judgeId: "trend", tf: "weekly", today: TODAY });
   assert.equal(weekly.rankTf, "weekly");
-  const both = await runWholeBook({ legs: wholeLegs(), members, weightOf: () => 1, judgeId: "trend", tf: "both", today: TODAY });
+  const both = await runWholeBook({ legs: wholeLegs(), members, judgeId: "trend", tf: "both", today: TODAY });
   assert.equal(both.rankTf, "daily", "daily + weekly is ordered on the daily charts");
   assert.deepEqual(both.rank.map((x) => x.t), r.rank.map((x) => x.t));
 });

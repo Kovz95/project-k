@@ -90,8 +90,9 @@ export const BOOK_HINTS: HintCatalog = {
   },
   "book-matrix-order": { does: "Book order, or most hedged first: rows by their average ρ to the other side, highest first, so the least hedged longs (and the shorts that cover least) sit last." },
   "book-matrix-weights": {
-    does: "How the averages and the long-vs-short-leg figures weigh positions: equally, or by size (needs a size on every position).",
-    note: "By size, a pair counts by the two sizes multiplied, and each leg is the size-weighted average of its names' returns.",
+    does: "How the averages and the long-vs-short-leg figures weigh each name: its weight today in its leg's basket. It is the same choice as Legs as baskets above, so picking here changes both, and the leg chart and Charts' Book: longs and Book: shorts.",
+    read: "Your sizes: each position's Size % as a share of its side (a blank size takes its side's average; no sizes = equal). Equal: every name the same. Market cap and inverse volatility: each name's weight in its basket today, as the basket index holds it.",
+    note: "A pair counts by the two weights multiplied, and each leg's returns are its names' returns at those weights.",
   },
   "book-matrix-metric": {
     does: "Charts: each cell is the long ÷ the short as a ratio chart, marked up when the long is beating the short. Correlation: each cell is how closely the two move together (how well the short hedges the long).",
@@ -117,9 +118,11 @@ export const BOOK_HINTS: HintCatalog = {
     note: "Hover for the move, how straight it is (R²), how far below its high, and each part of the judge. Click to open the ratio in Charts in a new window.",
   },
   "book-ratio-leg": {
-    does: "Your whole long side ÷ your whole short side over the last year (100 = a year ago), each side the average of its names' daily price returns (by size when weighting by size), judged like the cells.",
+    does: "Your whole long side ÷ your whole short side over the last year (100 = a year ago), judged like the cells. Each side is its basket (Book: longs, Book: shorts) under the weighting picked: the same index Charts draws for them.",
     read: "This is the line you want going up: one leg of the book beating the other.",
+    note: "On a day one name's market is shut its basket holds that name's last close (0% for it), as the index does. On a snapshot or a past date it is that Book's names under today's weighting, to that date.",
   },
+  "book-ratio-leg-chart": { does: "Opens Book: longs ÷ Book: shorts on Charts: the same two baskets, with every indicator. Charts draws the Book as it is now, also when you're viewing an earlier one." },
   "book-ratio-tile-longs": { does: "How many longs beat at least the pass share of your shorts." },
   "book-ratio-tile-shorts": { does: "How many shorts are beaten by at least the pass share of your longs. A short that fails is beating your book." },
   "book-ratio-tile-up": { does: "How many of the long ÷ short charts go up, and how many go down (the rest are unclear)." },
@@ -253,7 +256,7 @@ export const BOOK_HINTS: HintCatalog = {
     note: "Correlation is not a hedge ratio: a high ρ names a candidate pair; size it on volatility or beta.",
   },
   "book-col-vsleg": {
-    does: "The position's price return since you added it, against the other leg's average over the same days (each name counted once): a long against your shorts, a short against your longs.",
+    does: "The position's price return since you added it, against the other leg's basket over the same days (Book: shorts for a long, Book: longs for a short, under the weighting picked above).",
     read: "+ = on your side: a long ahead of the shorts, or a short behind the longs. Roughly the move of its ratio against the other leg since you added it.",
   },
   "book-col-hedge": {
