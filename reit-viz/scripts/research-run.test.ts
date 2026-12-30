@@ -1,6 +1,7 @@
 // Research runs (server/alerts/research.ts): a Research page's own engine run in the screens' worker, answering the
 // page's rows. Here the run itself, on the real engine and the page's own code, against a small fake site.
 // Run from reit-viz/: npx tsx --tsconfig tsconfig.json --test scripts/research-run.test.ts
+import "./fixed-clock"; // first: the fake site's prices end today
 import assert from "node:assert/strict";
 import { before, test } from "node:test";
 import { engineOnNode } from "../server/engine";
