@@ -1,7 +1,7 @@
 // Pick one name from the whole Global Universe inside a ticker popover. The file
 // loads only when opened, and the list is windowed: cmdk can't hold 9,414 rows.
 import { useEffect, useMemo, useState, type ReactNode } from "react";
-import { Globe, Search } from "lucide-react";
+import { ChartCandlestick, Globe, Search } from "lucide-react";
 import { FilterDropdown, TagFilterDropdowns, TagPills } from "@/components/ClassificationFilters";
 import { tagSearchText } from "@/lib/tickerTags";
 import { Hinted } from "@/components/Hinted";
@@ -12,6 +12,7 @@ import { levelOptions, type ScopeRow } from "@/lib/groupScope";
 import { useGroupScope } from "@/lib/useGroupScope";
 import { useUniverse } from "@/lib/universeContext";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
+import { FUTURES, searchFutures } from "@shared/futures";
 import "@/lib/hints/sharedPickers";
 
 const ROW_H = 26;
@@ -53,6 +54,15 @@ function GlobalTickerList({
     return [...hits].sort((a, b) => (b.marketCapMM ?? -1) - (a.marketCapMM ?? -1));
   }, [base, query]);
 
+  // Futures are in no universe file (docs/futures-plan.md): listed first when the search finds them ("gold", "CL",
+  // "futures"), and all of them on the Futures button.
+  const futures = useMemo(
+    (): ScopeRow[] => searchFutures(query).map(({ future: f }) => ({ ticker: f.symbol, name: f.name, future: f.sector }) as unknown as ScopeRow),
+    [query],
+  );
+  const items = useMemo(() => [...futures, ...rows], [futures, rows]);
+  const onlyFutures = query.trim().toLowerCase() === "futures";
+
   return (
     <div data-testid={`${testIdPrefix}-global-list`}>
       <div className="flex flex-wrap gap-1 p-1.5 border-b border-border">
@@ -68,6 +78,16 @@ function GlobalTickerList({
           />
         ))}
         <TagFilterDropdowns pool={scope.pool} filters={scope.filters} onChange={(k, next) => scope.setLevel(k, next)} testIdPrefix={testIdPrefix} />
+        <button
+          type="button"
+          onClick={() => setQuery(onlyFutures ? "" : "futures")}
+          aria-pressed={onlyFutures}
+          className={`inline-flex items-center gap-1 px-2 py-0.5 rounded border text-[11px] ${onlyFutures ? "bg-primary text-primary-foreground border-primary" : "border-border text-muted-foreground hover:text-foreground"}`}
+          title="List every futures contract"
+          data-testid={`${testIdPrefix}-global-futures`}
+        >
+          <ChartCandlestick className="w-3 h-3" /> Futures ({FUTURES.length})
+        </button>
       </div>
       <div className="relative p-1.5 border-b border-border">
         <Search className="absolute left-3.5 top-1/2 -translate-y-1/2 w-3 h-3 text-muted-foreground" />
@@ -80,18 +100,19 @@ function GlobalTickerList({
           data-testid={`${testIdPrefix}-global-search`}
         />
       </div>
-      {scope.error ? (
+      {scope.error && !futures.length ? (
         <div className="px-3 py-2 text-xs text-rose-400">Global universe failed to load: {scope.error}</div>
-      ) : rows.length === 0 ? (
+      ) : items.length === 0 ? (
         <div className="px-3 py-2 text-xs text-muted-foreground">{scope.loading ? "Loading…" : "No names match."}</div>
       ) : (
         <VirtualRows
-          items={rows}
+          items={items}
           rowHeight={ROW_H}
           height={height}
           testId={`${testIdPrefix}-global-rows`}
           renderRow={(r) => {
-            const sym = basketSymbolOf(r);
+            const future = (r as unknown as { future?: string }).future;
+            const sym = future ? String(r.ticker) : basketSymbolOf(r);
             return (
               <button
                 type="button"
@@ -99,12 +120,12 @@ function GlobalTickerList({
                 onClick={() => sym && onPick(sym, r.name ? String(r.name) : undefined)}
                 className="w-full h-full flex items-center gap-2 px-3 text-xs hover:bg-accent/50 disabled:opacity-40"
                 data-testid={`${testIdPrefix}-global-pick-${sym ?? r.ticker}`}
-                title={r.inWorkbook ? "In the workbook: full data" : "Price only: the alert price store's price and volume, local currency"}
+                title={future ? `Futures · ${future}` : r.inWorkbook ? "In the workbook: full data" : "Price only: the alert price store's price and volume, local currency"}
               >
                 <span className="font-mono font-semibold whitespace-nowrap">{sym ?? String(r.fdsTicker ?? r.ticker)}</span>
                 <span className="text-muted-foreground truncate flex-1 text-left">{r.name}</span>
-                <TagPills row={r} />
-                {!r.inWorkbook && <span className="text-[9px] text-sky-300 flex-shrink-0">price only</span>}
+                {future ? <span className="text-[9px] text-muted-foreground flex-shrink-0">Futures · {future}</span> : <TagPills row={r} />}
+                {!future && !r.inWorkbook && <span className="text-[9px] text-sky-300 flex-shrink-0">price only</span>}
               </button>
             );
           }}

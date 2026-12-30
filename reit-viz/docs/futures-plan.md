@@ -34,7 +34,12 @@ alerts.
     app's lists like every auto basket;
   - **Futures** in the asset type filters (Add Alert, the Scanner, the Alerts list, the Stock Database, MCP's
     `listings`);
-  - they are in no list of companies: the Global Universe leaves them out, and a "Stocks" filter does;
+  - a **Futures** section on Universe › Global (`components/FuturesSection.tsx`): the 40 by sector with last price and
+    change, a name search, and a click to the chart or Add Alert; and a Futures button in the pickers' Global list;
+  - they are in no list of companies: the Global Universe's table and scopes leave them out, and a "Stocks" filter does;
+  - **search** (2026-12-29, `searchFutures`): "gold", "GC", "/GC", "GC=F", "energy" or "futures" finds them in Charts'
+    ticker box, "+ Add stock" and the other symbol pickers, the sidebar's "Any symbol" box, the research pages' ticker
+    boxes and the site-wide search. Charts' ticker box takes them as a ratio's legs too (`CLUSD/GCUSD`);
   - live quotes carry the session's state and day; no dollar volume (the contract's multiplier isn't held).
 
 ## 3. Rolls

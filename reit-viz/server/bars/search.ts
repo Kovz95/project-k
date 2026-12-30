@@ -4,6 +4,7 @@
 // the names the copy doesn't hold (fmpSearch, step 8 part 3), marked `source: "fmp"`, in FMP's spelling: opening one
 // asks the store to keep it (keep.ts).
 import { toChartSymbol } from "../../shared/alertSymbols";
+import { FUTURES_EXCHANGE, searchFutures } from "../../shared/futures";
 import { yahooSpelling } from "./hub";
 
 export interface SearchHit { symbol: string; name: string; exchange: string; source: "store" | "fmp" }
@@ -81,13 +82,25 @@ function rank(q: string, symbol: string, alt: string, name: string, isin = ""): 
 }
 
 /** The store's hits for `q`: held listings (charted under toChartSymbol's spelling; bigger companies first on a tie)
- *  and held series, at most `limit`. */
+ *  and held series, at most `limit`. A future (searchFutures) comes right after an exact symbol when its root or whole
+ *  name was typed ("GC", "gold"), and first when only "futures" was. The others found by a word follow the rest, past the
+ *  limit, so companies named alike neither hide them nor move down for them. */
 export function searchStore(q: string, listings: SearchListing[], isHeld: (symbol: string) => boolean, series: SearchHit[], limit = 10): SearchHit[] {
   const query = q.trim();
   if (!query) return [];
   const scored: Array<{ hit: SearchHit; r: number; mv: number }> = [];
+  const futures = searchFutures(query), futureRank = new Map(futures.map((h) => [h.future.symbol, h.rank]));
+  const heldFutures = new Set<string>();
   for (const l of listings) {
     if (!l.symbol || !isHeld(l.symbol)) continue;
+    if (l.exchange === FUTURES_EXCHANGE) {
+      heldFutures.add(l.symbol);
+      const f = futureRank.get(l.symbol);
+      if (f === 0 || f === 1) {
+        scored.push({ hit: { symbol: l.symbol, name: l.name || "", exchange: l.exchange, source: "store" }, r: f === 0 ? 0.5 : 1.5, mv: 0 });
+      }
+      continue;
+    }
     const c = toChartSymbol(l.symbol, l.exchange, l.isin ?? "");
     const symbol = c.kind === "symbol" ? c.symbol : l.symbol;
     const r = rank(query, symbol, l.symbol.toUpperCase(), l.name || "", l.isin);
@@ -105,5 +118,7 @@ export function searchStore(q: string, listings: SearchListing[], isHeld: (symbo
     out.push(s.hit);
     if (out.length >= limit) break;
   }
-  return out;
+  const more = futures.filter((h) => h.rank >= 2 && heldFutures.has(h.future.symbol))
+    .map((h): SearchHit => ({ symbol: h.future.symbol, name: h.future.name, exchange: FUTURES_EXCHANGE, source: "store" }));
+  return futures[0]?.rank === 3 ? [...more, ...out] : [...out, ...more];
 }

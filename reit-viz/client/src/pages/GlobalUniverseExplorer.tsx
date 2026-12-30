@@ -34,6 +34,7 @@ import type { Hint } from "@/lib/hints/types";
 import { SaveGroupAsBasket } from "@/components/SaveGroupAsBasket";
 import { handOffScope, SCOPE_TARGETS } from "@/lib/scopeHandoff";
 import "@/lib/hints/sharedPickers";
+import { FuturesSection } from "@/components/FuturesSection";
 import { ClassOverrideCell } from "@/components/ClassOverrideCell";
 import { useReclassificationOverrides, revertClassificationOverride, type ClassificationField } from "@/lib/reclassificationOverrides";
 import { overrideKeyFor, overrideFor, overrideBaseFor, workbookKeyIndex, workbookRowsByKey, orphanOverrideKeys } from "@/lib/classOverrideApply";
@@ -740,6 +741,7 @@ export default function GlobalUniverseExplorer() {
             Price, market cap, sales, volume and P/E FY2 are from the screen export of <span className="text-foreground font-semibold">{exportDate}</span>. They don't update daily.
           </div>
         )}
+        <FuturesSection />
         {/* Exclusions management panel (global namespace) */}
         <div className="mt-1 rounded border border-border bg-card/50 text-[10px] font-mono">
           <button

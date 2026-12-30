@@ -8,6 +8,7 @@ import { setThemePref, useThemePref, type ThemePref } from "@/lib/theme";
 import { getTickers, type TickerMeta } from "@/lib/dataService";
 import { loadServerPref } from "@/lib/serverPrefs";
 import { DISLOC_PRESETS_KEY } from "@/lib/dislocPresets";
+import { searchFutures } from "@shared/futures";
 
 export interface CommandPalettePage {
   path: string;
@@ -153,6 +154,10 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
           score,
         });
       }
+    }
+    // Futures, which the ticker list lacks: beside a ticker's exact match when the symbol, root or name was typed.
+    for (const { future: f, rank } of searchFutures(query)) {
+      scored.push({ item: { kind: "ticker", ticker: f.symbol, name: f.name, sector: `Futures · ${f.sector}` }, score: rank < 2 ? -99 : -20 });
     }
     for (const item of saved) {
       const label = `${SAVED_META[item.kind].prefix}: ${item.name}`;
@@ -360,7 +365,7 @@ export default function CommandPalette({ open, onClose, pages }: CommandPaletteP
                   data-testid={`cmd-ticker-${tk.ticker}`}
                 >
                   <TrendingUp className="w-3.5 h-3.5 text-muted-foreground" />
-                  <span className="font-mono font-semibold w-16">{tk.ticker}</span>
+                  <span className="font-mono font-semibold min-w-16">{tk.ticker}</span>
                   <span className="flex-1 truncate text-muted-foreground">{tk.name}</span>
                   <TagPills row={tk.ticker} />
                   {tk.sector && (

@@ -589,6 +589,9 @@ the two together (`UPDATE_FUTURES=1 go test ./calendar`).
 - `RTYUSD`, `MGCUSD`, `SILUSD` and `ALIUSD` look like exchange rates, and `USX` is US cents: ask `isFuture` / `FutureOf`
   before a pattern on the symbol.
 - They are in no list of companies (`universeSync.ts`), and have no dollar volume.
+- A search box finds them by name, root or sector with `searchFutures` (`shared/futures.ts`): Charts' boxes
+  (`components/FuturesResults.tsx`), the pickers, the store's search and the site-wide one. A new symbol box calls it too.
+  Universe › Global lists all 40 in its Futures section (`components/FuturesSection.tsx`).
 - Prices are raw. Roll days are estimated (`futuresRollDays`) by rules read off the overnight gap in FMP's bars (plan §3),
   marked on Charts and noted on alerts; say "estimated". None before 2023, nor for five contracts that show none.
 - A one-price daily bar from the last few days is FMP not done yet: no writer stores it, the worker builds the day from

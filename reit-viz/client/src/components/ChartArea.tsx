@@ -37,6 +37,8 @@ import type { PlottedSeries, ChartConfig, PaneInfo } from "@/pages/Dashboard";
 import { parsePairTicker, getMetricSeriesResolved } from "@/pages/Dashboard";
 import { useBaskets } from "@/lib/useBaskets";
 import { listedBaskets, isAutoBasketId } from "@/lib/autoBaskets";
+import { FuturesResults } from "@/components/FuturesResults";
+import { isFuture, searchFutures } from "@shared/futures";
 import { resolveRatioLeg, matchBasketsByName } from "@/lib/ratioLegSearch";
 import type { TickerMeta } from "@shared/schema";
 import type { ActiveIndicators, ChartPaneHandle, DrawingSpec } from "./ChartPane";
@@ -1821,7 +1823,7 @@ export default function ChartArea({
               />
               <CommandList className="max-h-[300px]">
                 {/* cmdk's empty state ignores forceMount rows (basket matches) */}
-                {!(tickerQuery.trim() && basketsGroup) && (
+                {!(tickerQuery.trim() && basketsGroup) && !searchFutures(tickerQuery).length && (
                   <CommandEmpty>No ticker or basket found. Tip: type AKR/BXP or WELL/health to plot a ratio.</CommandEmpty>
                 )}
                 {(() => {
@@ -1834,7 +1836,7 @@ export default function ChartArea({
                   const termA = q.slice(0, slash).trim();
                   const termB = q.slice(slash + 1).trim();
                   if (!termA || !termB) return null;
-                  const isTk = (up: string) => tickerList.some((t) => t.ticker === up);
+                  const isTk = (up: string) => tickerList.some((t) => t.ticker === up) || isFuture(up);
                   const resolveLeg = (term: string) => resolveRatioLeg(term, isTk, ratioBaskets);
                   const A = resolveLeg(termA);
                   const B = resolveLeg(termB);
@@ -1876,7 +1878,7 @@ export default function ChartArea({
                   const termA = q.slice(0, slash).trim();
                   const termB = q.slice(slash + 1).trim();
                   if (!termA) return null;
-                  const isTicker = (t: string) => tickerList.some((tk) => tk.ticker === t.toUpperCase());
+                  const isTicker = (t: string) => tickerList.some((tk) => tk.ticker === t.toUpperCase()) || isFuture(t);
                   const matchBaskets = (term: string) => matchBasketsByName(term, pickerBaskets, 40);
                   let fixedLeg: "A" | "B";
                   let fixed: string;
@@ -1913,6 +1915,11 @@ export default function ChartArea({
                     </CommandGroup>
                   );
                 })()}
+                <FuturesResults
+                  query={tickerQuery}
+                  onPick={(sym) => { onSelectTicker(sym); setTickerPopoverOpen(false); setTickerQuery(""); }}
+                  testIdPrefix="carousel"
+                />
                 {tickerQuery.trim() && basketsGroup}
                 {(() => {
                   // Off-universe symbol: anything typed that isn't a ratio and
@@ -1923,7 +1930,7 @@ export default function ChartArea({
                   const q = tickerQuery.trim();
                   if (!q || q.includes("/")) return null; // ratios handled above
                   const up = q.toUpperCase();
-                  if (tickerList.some((t) => t.ticker === up)) return null; // already in universe
+                  if (isFuture(up) || tickerList.some((t) => t.ticker === up)) return null; // listed above
                   return (
                     <CommandGroup heading="Off-universe" forceMount>
                       <CommandItem
