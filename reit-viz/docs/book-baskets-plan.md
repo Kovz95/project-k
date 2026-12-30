@@ -1,0 +1,196 @@
+# Long/Short Book: each leg as a basket, charted like one stock (plan)
+
+_Drafted 2026-12-30. Status: **plan, not built.** Steps B1–B5 in §8, decisions D1–D7 in §9 (each with a
+recommendation)._
+
+## 0. Ask (user's words)
+
+> "a way to take my long short book with the holdings and weights for each position and create a long basket and
+> short basket from each leg using their weights - then be able to plot them like they are a single stock"
+
+In short: the Book's longs become one basket and its shorts another, each weighted by the positions' Size %. Each
+basket opens on Charts like any stock, with candles, every indicator, weekly and monthly bars. The long basket ÷
+the short basket opens there too, as a pair.
+
+## 1. What exists today
+
+- **The Book keeps a size per position.** `BookPosition.w` (`lib/bookPositions.ts`) is the size in % of capital, or
+  null when not set. A short's size may be stored negative, so the Book reads it as `|w|`. The change log
+  (`lib/bookHistory.ts`) records every size change by day.
+- **A basket already charts like a stock.** Charts takes `BASKET:<id>` as a ticker. `Dashboard.tsx` draws its
+  candles from `POST /api/basket/ohlc` (`server/basketIndex.ts`, a chain-linked index). Where a pair has a basket
+  leg, that leg's candles come from the same index, so `BASKET:a/BASKET:b` is a pair with candles. Every indicator
+  reads the pane's candles, so it works on a basket. A workbook metric on a basket (P/FFO and the like) is the
+  members' average under the basket's own weighting (`lib/basketMetricSeries.ts`).
+- **The index can already weight by any numbers.** Weighting `custom` with `customWeights` sets each member's
+  target weight. `rebalance` is `none` (buy and hold), `monthly`, `quarterly` or `daily`. A member with no weight
+  gets the average of the others'.
+- **The Book is already a basket, but weighted the wrong way.** The Book is the built-in tag column `sys-book`, so
+  the auto baskets include "Auto Tag: Book › Long" and "› Short" (`auto:tag:sys-book:Long` / `:Short`). Like every
+  auto basket they are weighted by market cap and rebalanced monthly (`lib/autoBaskets.ts`), and the sizes are
+  ignored.
+- **The Book draws one leg chart of its own.** It is the long leg ÷ the short leg on the Long × short tab
+  (`legLogIndex` in `lib/bookRatios.ts`): the closes only, a year of daily bars, judged by Pair Rank's judge. Each
+  bar is the weighted average of the names' daily returns, so the weights are held fixed every day. Its weights
+  (`bookMatrixOf` in `lib/bookMatrix.ts`) are the sizes **only when every position has one**; otherwise every
+  name counts the same.
+- **The saved Book has no sizes set today**, so whatever is built here draws the legs equally weighted until the
+  sizes are filled in (§3).
+
+So most of the pieces exist. What's missing is a basket made from the Book's own sizes that stays in step with the
+Book, and a way to open it from the Book.
+
+## 2. What it is
+
+Two baskets the site builds from the Book. They are never saved, and like the auto baskets they are always the
+Book as it stands now:
+
+| Id | Name | Members | Weights |
+|---|---|---|---|
+| `book:long` | Book: longs | the Book's longs | each long's size ÷ the longs' total |
+| `book:short` | Book: shorts | the Book's shorts | each short's \|size\| ÷ the shorts' total |
+
+- The ids and names are the ones the Book's lists already use: the alert app's copy (`server/lists/copy.ts`) and
+  the connector's groups (`book:long`, `book:short`). One name for one thing.
+- **On Charts:** `BASKET:book:long`, `BASKET:book:short`, and the pair `BASKET:book:long/BASKET:book:short`.
+- **The short basket is drawn the right way up:** it is the shorts' own prices, so a rising short basket is the
+  shorts going up, which is bad for the Book. The pair rising is the longs beating the shorts.
+- They are read-only like the auto baskets: no rename, no member edits, no delete. `POST /api/baskets` refuses a
+  `book:` id, as it already refuses `auto:`.
+- They change when the Book does. Add a name, remove one or change a size on the Book, and an open chart of either
+  basket draws again.
+
+## 3. The weights
+
+- **Within a leg the sizes are shares of that leg.** Longs sized 5%, 3% and 2% hold 50%, 30% and 20% of the long
+  basket. How big each leg is against capital (gross long against gross short) changes neither basket. It matters
+  only to a net P&L line (D6).
+- **A name with no size** (blank, or 0) gets the average size of the sized names on its side. If no name on a side
+  has a size, that side is equally weighted (D2). The Book says which it is, for example "equal weight: no sizes
+  set" or "2 of 5 at the side's average".
+- **Held at those weights every day** (daily rebalance, D3). The chart is "this mix, kept at these weights", back
+  over the whole history. That is also how the Book's own leg chart reads a leg, so the two agree (B2).
+- **Today's Book over the whole history** (D4): the chart starts where the earliest member's prices start (a member
+  that lists later is bought in at its weight, as the index already does). It is not a record of the Book as it was
+  held. "As held" is B5.
+- **The rule is written once**, in a pure module `shared/bookBaskets.ts` (`bookLegSpec(book, side)` → the basket
+  spec: tickers, `weighting: "custom"`, `customWeights`, `rebalance: "daily"`, plus which rule set each weight).
+  The browser's baskets, the Book page and the connector all call it.
+
+## 4. On Charts
+
+Everything a basket already gets, with nothing new to draw:
+
+- daily candles over the workbook's whole date axis, and weekly and monthly bars by the one period rule;
+- every indicator: the engine reads the pane's candles;
+- the pair `book:long ÷ book:short` with the pair's indicators, from both legs' candles;
+- workbook metrics as panes: the long leg's P/FFO and the short leg's, size-weighted, where at least half the
+  members carry the metric;
+- the basket inspector's Weights tab (`BasketWeightsPanel`): each member's weight as set and as it stands now.
+
+What a basket draws differently from a stock, which the chart's header notes say once:
+
+- **Price only**, without dividends, like every basket chart and the Book's own P&L. For a book of REITs a year's
+  dividends are a few percent on each leg. Total return is D5.
+- **Each name in its own currency.** A non-US name's currency moves aren't in the index.
+- **High and low** are each member's own move to its high and low, weighted. That is a little wider than the
+  basket's true range, because members don't all peak at the same minute. ATR, Stochastic and the like read that
+  range.
+- **Volume** is the members' volumes in the index's proportions. Volume indicators run on it, but it means little.
+- **No hourly bars**, as for any basket.
+
+## 5. On the Book
+
+- Three buttons by the summary tiles: **Chart longs**, **Chart shorts**, **Chart longs ÷ shorts**. Each opens Charts
+  on that basket or pair through the existing ticker hand-off.
+- One line under them gives the weights: each name and its share of its leg, and which rule set them (§3).
+- The Long × short tab's leg chart gets "Open in Charts" too.
+- While the Book shows a snapshot or a past date, the buttons chart the Book as it is now and say so (D4).
+
+## 6. What else gets it for free
+
+These read the basket list, so they should pick the two baskets up without new code. B1 checks each one:
+
+- every basket picker: research pages that take a basket, ratio legs on Pairs › Compare and Pair Ratios, Basket
+  Performance and the Universe picker's basket groups;
+- the connector's `basket_index`, once it accepts `book: "long" | "short"` (B3).
+
+What it does **not** reach: alerts. The alert engine reads a list as its separate names, never as one index, and an
+alert on the Book's ratio would need the engine to hold the index's bars. That is out of scope here (§10).
+
+## 7. Replacing the market-cap Book baskets
+
+"Auto Tag: Book › Long / › Short" become the sized baskets. Weighting a book's leg by market cap answers no
+question anyone asks, and two baskets with the same members would be confusing.
+
+- The browser's auto baskets leave out the built-in `sys-` tag columns, and the Book's two baskets take their
+  place.
+- **Old ids still open.** `auto:tag:sys-book:Long` and `:Short` resolve to `book:long` and `book:short` (in
+  `findBasketSync` and wherever a basket id is looked up), so a saved chart, a research page's basket choice or a
+  workspace that named the old basket opens the new one.
+- The server's auto lists never had the Book's tag column (the Book goes as its own three lists), so the alert
+  app's copy doesn't change.
+
+## 8. Steps
+
+**B1: the two baskets, on Charts, from the Book.**
+- `shared/bookBaskets.ts`, the rule of §3, pure.
+- The baskets join the derived list (`lib/autoBaskets.ts` / `useBaskets`), built from `lib/bookStore.ts`. They must
+  exist before Charts resolves a saved `BASKET:book:*` ticker: today the auto baskets are built only once a basket
+  picker mounts. They are rebuilt when the Book changes (`useBookServerRev`).
+- Read-only (§2), and the old ids aliased (§7).
+- The basket candles' cache is keyed by the spec (members, weights, rebalance), not only by the id, so a size
+  change draws again. B1 checks how the cache is keyed now.
+- The Book's buttons and weights line (§5).
+- Tests: `scripts/book-baskets.test.ts`:
+  - the rule: all sized, none sized, some sized, a 0, a negative short size, an empty side, a name stored on both
+    sides (long, as `bookSides` reads it);
+  - the index on made-up bars: `custom` + `daily` equals compounding the weighted daily returns by hand;
+  - the alias, and the refusal of a `book:` id by `POST /api/baskets`.
+
+**B2: one long leg on the Book.** The Book's leg chart and its verdict read the same two baskets, and the
+matrix's size weighting uses the same rule. Then "the long leg" is one thing on the Book and on Charts (D7).
+- The two now differ in two ways:
+  - **Holidays.** On a day one name's market is shut, `legLogIndex` leaves that name out of the day. The index
+    carries the name's last close and counts it as 0%.
+  - **Sizes.** The matrix uses sizes only when every position has one; §3 fills a blank size.
+- A test holds the leg chart to the index on a fixture. The PR says which F1/F1b verdicts move on prod: none while
+  no sizes are set and every name is US-listed.
+
+**B3: the connector.** `basket_index` takes `book: "long" | "short"` (the spec from `shared/bookBaskets.ts`, the
+Book read as `siteTools.ts` already reads it), and `save_chart` takes the two basket tickers and the pair.
+`mcp.test.ts` holds the spec to the Book page's. No new route, so `mcpCoverage.json` only changes its notes.
+
+**B4 (optional): today so far.** While the members' markets trade, Charts draws the basket's forming day from the
+members' live quotes (`/api/quotes/live`): the weighted move since each name's last close. It is drawn apart, as
+a stock's "Day forming" is (`lib/liveBar.ts`), and never read by an indicator.
+
+**B5 (optional, by your call): as held, and with dividends.**
+- **As held:** a third pair of baskets built from the Book's change log. Each name enters on the day it was added,
+  at the size it had then, and leaves when removed, so it is the Book's real track record (before borrow costs).
+  The index then needs a weight schedule by date (new in `basketIndex.ts`).
+- **With dividends:** total-return closes for the members, from the copy of the store's dividends
+  (`shared/adjustedCloses.ts`).
+
+## 9. Decisions (recommendation first)
+
+- **D1. Where.** Baskets in the site's basket list, so Charts and every basket surface take them (§2). _Rejected:_
+  a chart on the Book page only, which wouldn't be "like a stock" (no indicators, no weekly bars).
+- **D2. A position with no size.** It gets its side's average size, and a side with no sizes is equally weighted.
+  _Or:_ the Book's current rule (sizes only when every position has one, otherwise every name counts the same),
+  where filling in 4 of 5 sizes still gives equal weights.
+- **D3. Rebalance.** Daily: held at the weights, as the Book's leg chart already reads it. _Or:_ monthly, or buy
+  and hold from the chart's start (over 16 years the winners would end up most of the basket, far from the sizes
+  you set).
+- **D4. History.** Today's Book over the whole history, with "as held" later (B5). A snapshot or past-date view
+  charts the current Book and says so.
+- **D5. Price or total return.** Price, like every chart on the site, with total return as a later switch (B5).
+- **D6. A net line.** Not now. The pair is "do the longs beat the shorts". The Book's P&L in % of capital (longs'
+  sized returns less shorts') is a different line, with no candles, and could come later on the Book.
+- **D7. One leg everywhere (B2).** Yes: the Book's leg chart moves onto the baskets after B1 ships.
+
+## 10. Not in this plan
+
+- Alerts on a basket or on the Book's ratio (the engine would need the index's bars).
+- Hourly bars for a basket.
+- Borrow costs on the shorts.
