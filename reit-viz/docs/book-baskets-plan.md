@@ -1,7 +1,8 @@
 # Long/Short Book: each leg as a basket, charted like one stock (plan)
 
-_Drafted 2026-12-30; the choice of weighting scheme (§3a) added the same day. Status: **plan, not built.** Steps
-B1–B6 in §8, decisions D1–D9 in §9 (each with a recommendation)._
+_Drafted 2026-12-30; the choice of weighting scheme (§3a) added the same day. Status: **B1 and B1b built** (§11, as
+built, which differs from §2 and §7 on the ids); B2–B6 open. Steps in §8, decisions D1–D9 in §9 (D2–D5 and D8 taken
+as recommended)._
 
 ## 0. Ask (user's words)
 
@@ -50,8 +51,8 @@ Book as it stands now:
 
 | Id | Name | Members | Weights |
 |---|---|---|---|
-| `book:long` | Book: longs | the Book's longs | the scheme picked on the Book (§3a); by default each long's size ÷ the longs' total |
-| `book:short` | Book: shorts | the Book's shorts | the same scheme; by default each short's \|size\| ÷ the shorts' total |
+| `book:long` (built as `auto:tag:sys-book:Long`, §11) | Book: longs | the Book's longs | the scheme picked on the Book (§3a); by default each long's size ÷ the longs' total |
+| `book:short` (built as `auto:tag:sys-book:Short`) | Book: shorts | the Book's shorts | the same scheme; by default each short's \|size\| ÷ the shorts' total |
 
 - The ids and names are the ones the Book's lists already use: the alert app's copy (`server/lists/copy.ts`) and
   the connector's groups (`book:long`, `book:short`). One name for one thing.
@@ -261,3 +262,59 @@ scheme gets an id of its own, `book:long~equal`, `book:long~cap` and so on.
 - Borrow costs on the shorts.
 - Schemes the index doesn't compute yet, such as dollar volume (liquidity), beta-adjusted, or your sizes scaled by
   volatility. Each would be a new case in `basketIndex.ts`'s `rawWeight` and a line in the picker.
+
+## 11. As built (B1, B1b)
+
+Built 2026-12-30 with D2–D5 and D8 as recommended: your sizes by default (a blank or 0 size takes its side's
+average, a side with no sizes is equal weight), daily, today's Book over the whole history, price only, one scheme
+for both legs.
+
+**The ids are the old tag baskets' own,** `auto:tag:sys-book:Long` and `auto:tag:sys-book:Short`, named
+"Book: longs" and "Book: shorts", not `book:long` / `book:short` (§2):
+- whatever named the old market-cap baskets (a saved chart, a wall, a research page's basket, a workspace) opens
+  the new ones with no alias to keep (§7's alias isn't needed);
+- the `auto:` prefix already makes them read-only everywhere (`isAutoBasketId`), and `POST /api/baskets` already
+  refuses it;
+- `book:long` is already the key of the Book's names as a list (the Universe picker, Weekly Ranks, the alert app's
+  copy): a basket under the same key would be a second thing with one name.
+
+The browser no longer builds tag baskets from the built-in `sys-` tag columns (`lib/autoBaskets.ts` `build`).
+
+**Where it lives:**
+- `shared/bookBaskets.ts`: the rule (§3), each scheme's spec for the index, the choice read back, the words for each
+  rule.
+- `client/src/lib/bookBaskets.ts`: the choice (server pref `reit-viz:book-baskets`, every device; a pick made before
+  the saved one has loaded wins and is saved) and the two baskets from the Book as it stands.
+- `lib/autoBaskets.ts` lists them first among the derived baskets (group "Your Book"). They are built when the
+  module loads, so Charts finds them on a fresh device (the Book store loads the Book at once), and rebuilt when the
+  Book or the choice changes, which fires `reit-viz:baskets:changed`: an open chart draws again.
+- `components/book/BookBaskets.tsx`: the strip under the Book's summary. Weighting and Rebalance (off for market
+  cap), Chart longs / Chart shorts / Chart longs ÷ shorts, and each leg's rule in words and its weights now (the
+  server's `latest` weights; a name weighted by today's snapshot or by the others' average is marked, a name with no
+  prices is named). Its hints are in `lib/hints/book.ts`.
+- `lib/basketSchemes.ts`: the schemes' names and formulas, moved out of `BasketManager.tsx`, which both read.
+
+**On Charts:** Chart longs and Chart shorts open the basket in Charts' research view (your layout parked, Restore
+brings it back). Chart longs ÷ shorts opens Charts' pair ticker `BASKET:…Long/BASKET:…Short`, which Charts draws as
+the ratio of the two baskets' closes (a line: Charts' pair path has no candles). Charts now names a basket leg of
+any pair by the basket's name, in the pane and the research view's banner, not by its id.
+
+**B1b:** in `loadBasketMembersReport` (`server/routes.ts`), a cap scheme's names off the workbook take FMP's market
+cap history when the basket holds at most 60 of them (`OUTSIDE_CAP_MAX`; a bigger one, a whole Global group, keeps
+the universe file's snapshot and spends no FMP calls name by name). Not for "today's snapshot" (`yahoo_cap`), which
+stays the snapshot by definition.
+- FMP's spelling is the copy of the store's symbol (`storeDailySymbol`); `getMarketCaps` takes it (`symbolOf`), and a
+  cached file kept under another spelling is fetched again whole.
+- A listing quoted in dollars takes FMP's caps as they are, as a workbook name does. FMP's caps are in the
+  listing's own currency, so any other keeps today's snapshot level and takes FMP's history for its shape
+  (`outsideCapSeries`, `server/basketYahoo.ts`); one with no snapshot keeps the snapshot path as before.
+- Check: `POST /api/basket/weights` gives each name's `sources`: `fmp` where it was `snapshot`.
+
+**Tests:** `scripts/book-baskets.test.ts` (in the deploy's tests): the rule's cases, each scheme's spec, the choice
+read back, the words, the ids and their refusal, the index on made-up bars (your sizes and equal, held daily, against
+hand compounding), B1b's caps (a dollar listing, another currency, none) and a name off the workbook weighted by its
+cap as of each day, and the browser's two baskets from a Book.
+
+**Checked locally** (scratch server on synthetic prices, headless Chrome, 22 checks): the weights for each scheme,
+the choice saved as a server pref, a size change moving the weights, the derived list, Chart longs and Chart longs ÷
+shorts asking each basket's candles and drawing, and a fresh browser opening Charts straight on the long basket.

@@ -245,6 +245,9 @@ function subscribe(cb: () => void): () => void {
   return () => { listeners.delete(cb); };
 }
 
+/** Called whenever the Book changes, here or from the server (lib/bookBaskets rebuilds the Book's baskets on it). */
+export const onBookChange = subscribe;
+
 export function useBook(): BookBlob {
   return useSyncExternalStore(subscribe, getBook, getBook);
 }

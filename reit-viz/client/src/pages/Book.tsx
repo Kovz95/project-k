@@ -41,6 +41,7 @@ import { avgRhoOf, bookPairsOf, type BookPairRow } from "@/lib/bookMatrix";
 import { BOOK_AUTO_MAX as AUTO_MAX, bookCandidates, bookCorrRun, bookEarliestAt, bookFocus, bookKernelK, bookWindowBars } from "@/lib/bookRun";
 import { BookMatrixPanel } from "@/components/book/BookMatrix";
 import { BookFind } from "@/components/book/BookFind";
+import { BookBaskets } from "@/components/book/BookBaskets";
 import type { RatioLegInput } from "@/lib/bookRatios";
 import { onDataCleared } from "@/lib/dataCaches";
 import { READING_LABEL, readingOf } from "@/lib/dailyRank";
@@ -592,6 +593,9 @@ export default function Book() {
             testId="book-tile-pnl"
           />
         </div>
+
+        {/* The legs as baskets, charted like a stock (docs/book-baskets-plan.md) */}
+        {(longs.length > 0 || shorts.length > 0) && <BookBaskets readOnly={readOnly} />}
 
         {/* Status */}
         <div className="flex items-center gap-2 text-[10px] text-muted-foreground -mt-1">

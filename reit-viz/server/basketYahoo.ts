@@ -90,6 +90,33 @@ export function capSnapshotIndex(records: CapRecord[]): Map<string, number> {
   return out;
 }
 
+/** A name off the workbook in a cap scheme (docs/book-baskets-plan.md B1b): FMP's market cap history (by date) laid
+ *  onto the date axis. A listing quoted in dollars takes FMP's caps as they are, as a workbook name does. Any other
+ *  keeps the universe file's level today (`snapshot`, the scheme's old figure for it) and takes FMP's history for its
+ *  shape: FMP's caps are in the listing's own currency. Null when there is nothing to use (no history, or a listing in
+ *  another currency with no snapshot): the name then keeps the snapshot, or the average of the others. */
+export function outsideCapSeries(
+  byDate: Map<string, number> | undefined,
+  axis: Map<string, number>,
+  opts: { usd: boolean; snapshot?: number },
+): Map<number, number> | null {
+  if (!byDate?.size) return null;
+  let scale = 1;
+  if (!opts.usd) {
+    if (!(opts.snapshot && opts.snapshot > 0)) return null;
+    let lastDay = "", last = 0;
+    for (const [d, v] of byDate) if (v > 0 && d > lastDay) { lastDay = d; last = v; }
+    if (!(last > 0)) return null;
+    scale = opts.snapshot / last;
+  }
+  const out = new Map<number, number>();
+  for (const [d, v] of byDate) {
+    const i = axis.get(d);
+    if (i !== undefined && v > 0) out.set(i, v * scale);
+  }
+  return out.size ? out : null;
+}
+
 /** Plain words for a cap scheme that lacked data. Null when nothing fell back. */
 export function capWeightNote(members: Pick<MemberSeries, "ticker" | "cap" | "ev" | "capSnapshot">[]): string | null {
   const noCap = members.filter((m) => !m.cap?.size && !m.ev?.size && !m.capSnapshot).length;

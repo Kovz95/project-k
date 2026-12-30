@@ -212,12 +212,12 @@ export function resolveHandoffSeries(ticker: string, series?: HandoffSeries): Ha
 }
 
 /** Human label for a series ("Price", "P/FFO LTM", "PLD / O ratio"). */
-export function handoffSeriesLabel(series: HandoffSeries): string {
+export function handoffSeriesLabel(series: HandoffSeries, nameOf: (ticker: string) => string = (t) => t): string {
   if (series.kind === "price") return series.variant && series.variant !== "close" ? PRICE_VARIANT_LABELS[series.variant] : "Price";
   if (series.kind === "metric") return series.metric;
   if (series.kind === "derived") return derivedSeriesName(series);
   const m = series.metric && series.metric !== "close" ? ` ${series.metric}` : "";
-  return `${series.a} / ${series.b}${m} ratio`;
+  return `${nameOf(series.a)} / ${nameOf(series.b)}${m} ratio`;
 }
 
 /** Pane/series name of a derived series ("RSI(14)", "ROC(21)", "Momentum(63)"). */

@@ -12,6 +12,10 @@
 // scopes, screeners) can use them like a saved basket. They are read-only:
 // update/delete are no-ops, and the Baskets tab renders them in their own
 // section without editing controls.
+//
+// The Book's two baskets (lib/bookBaskets, docs/book-baskets-plan.md) come first: built from the Book itself with the
+// weighting picked on the Book. They take the place of the built-in tag column's baskets ("Auto Tag: Book › Long"),
+// whose ids they keep, so the tag baskets leave out the built-in `sys-` columns.
 
 import { getClassTaxonomy } from "@/lib/classTaxonomy";
 import { fetchWorkbookTickers } from "@/lib/fetchWorkbookTickers";
@@ -24,6 +28,7 @@ import {
 import type { Basket } from "@/lib/useBaskets";
 import { getTagStore, tagKeysOf, TAGS_CHANGE_EVENT } from "@/lib/tickerTagsCore";
 import { buildAutoBasketDefs } from "@/lib/autoBasketsCore";
+import { bookBaskets, onBookBasketsChange } from "@/lib/bookBaskets";
 
 export const AUTO_BASKETS_CHANGED = "reit-viz:auto-baskets:changed";
 const AUTO_ID_PREFIX = "auto:";
@@ -37,6 +42,7 @@ export function isAutoBasketId(id: string): boolean {
 // per-subindustry country/exchange drill-downs fold into the Subindustry group.
 
 export const AUTO_BASKET_GROUP_ORDER = [
+  "Book",
   "Auto Tag",
   "Auto Econ",
   "Auto Sect",
@@ -57,7 +63,7 @@ const AUTO_GROUP_LEVEL: Record<string, string> = {
   "Auto Ind": "industry",
   "Auto Sub": "subindustry",
 };
-const AUTO_GROUP_OTHER: Record<string, string> = { "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Your tags", "Auto Fut": "Futures" };
+const AUTO_GROUP_OTHER: Record<string, string> = { Book: "Your Book", "Auto Ctry": "Country", "Auto Exch": "Exchange", "Auto Tag": "Your tags", "Auto Fut": "Futures" };
 
 /** Group heading per auto-basket kind, in the loaded data's level names
  *  (Bloomberg: "Sub-Industry"; FactSet: "Subindustry"). */
@@ -110,9 +116,36 @@ export function groupAutoBaskets(autos: Basket[]): [string, Basket[]][] {
 let cache: Basket[] = [];
 let initDone = false;
 let inflight: Promise<void> | null = null;
+let bookCache: Basket[] = [];
+let bookJson = "[]";
 
 export function getAutoBaskets(): Basket[] {
-  return cache;
+  return bookCache.length ? [...bookCache, ...cache] : cache;
+}
+
+/** Rebuild the Book's baskets; tell the basket lists and Charts (which redraws a plotted basket) when they changed. */
+function refreshBookBaskets(): void {
+  const next = bookBaskets();
+  const json = JSON.stringify(next);
+  if (json === bookJson) return;
+  bookCache = next;
+  bookJson = json;
+  if (typeof window !== "undefined") {
+    window.dispatchEvent(new CustomEvent(AUTO_BASKETS_CHANGED));
+    // lib/useBaskets' change event: Charts refetches every plotted basket series on it (Dashboard.tsx).
+    window.dispatchEvent(new CustomEvent("reit-viz:baskets:changed"));
+  }
+}
+
+if (typeof window !== "undefined") {
+  bookCache = bookBaskets();
+  bookJson = JSON.stringify(bookCache);
+  // A size typed digit by digit changes the Book several times: rebuild once it settles.
+  let bookTimer: ReturnType<typeof setTimeout> | null = null;
+  onBookBasketsChange(() => {
+    if (bookTimer) clearTimeout(bookTimer);
+    bookTimer = setTimeout(refreshBookBaskets, 300);
+  });
 }
 
 function mkBasket(id: string, name: string, tickers: string[]): Basket {
@@ -149,7 +182,10 @@ async function build(): Promise<Basket[]> {
   } catch {
     /* no geo data — classification baskets still build */
   }
-  return buildAutoBasketDefs({ workbook: merged, globalRecords, tags: getTagStore(), tagKeys: tagKeysOf }).map((d) => mkBasket(d.id, d.name, d.tickers));
+  return buildAutoBasketDefs({ workbook: merged, globalRecords, tags: getTagStore(), tagKeys: tagKeysOf })
+    // The built-in columns' values (the Book's Long / Short) are baskets of their own, built from the Book.
+    .filter((d) => !d.id.startsWith("auto:tag:sys-"))
+    .map((d) => mkBasket(d.id, d.name, d.tickers));
 }
 
 let again = false;
