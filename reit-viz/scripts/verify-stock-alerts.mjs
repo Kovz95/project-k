@@ -1208,8 +1208,9 @@ try {
     check("Delete Alerts' list picker offers All, the Book's three and every saved list", want !== null && rows === want, `${rows} rows, ${want ?? scrub(String(r.error ?? "no lists"))} wanted`);
     check("Delete Alerts' list picker offers the auto baskets, folded", autoN === 0 || groups > 0, `${groups} auto basket groups`);
     // The server's auto baskets are the browser's: Direction Ranks' group picker (built in the browser) folds the same
-    // kinds with as many baskets each. Tags aside: the browser adds the Book's own tag column, the Book's lists stand
-    // for it on the server. Opening the picker picks nothing.
+    // kinds with as many baskets each. Tags and the Book aside: the browser adds the Book's two baskets ("Book: longs",
+    // "Book: shorts", docs/book-baskets-plan.md) and its own tag column, the Book's lists stand for them on the server.
+    // Opening the picker picks nothing.
     const groupCounts = async (testId) => page.evaluate((id) => Object.fromEntries([...document.querySelectorAll(`[data-testid="${id}-group"]`)].map((b) => [b.dataset.group, Number(b.querySelector("span:last-child")?.textContent ?? "NaN")])), testId);
     let serverGroups = {}, browserGroups = {};
     try {
@@ -1226,7 +1227,7 @@ try {
     } catch (e) {
       check("the auto baskets' pickers open", false, scrub(String(e.message)));
     }
-    const kinds = (g) => Object.keys(g).filter((k) => k !== "Auto Tag").sort();
+    const kinds = (g) => Object.keys(g).filter((k) => k !== "Auto Tag" && k !== "Book").sort();
     const differ = [...new Set([...kinds(serverGroups), ...kinds(browserGroups)])].filter((k) => serverGroups[k] !== browserGroups[k]);
     check("the server builds the browser's auto baskets (each kind, as many baskets)", autoN === 0 || (kinds(browserGroups).length > 0 && differ.length === 0),
       `${kinds(serverGroups).length} kinds on the server, ${kinds(browserGroups).length} in the browser${differ.length ? `; differ: ${differ.map((k) => `${k} ${serverGroups[k] ?? 0}/${browserGroups[k] ?? 0}`).join(", ")}` : ""}`);
