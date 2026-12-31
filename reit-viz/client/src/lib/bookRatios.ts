@@ -5,8 +5,9 @@
 // - A cell's call comes from lib/pairRank's scorePairChunk on a longs × shorts tile (`crossAt`), so a pair gets the
 //   verdict Pair Rank gives it. Up = the judge prefers the long with at least its confidence floor and neutral band
 //   (Pair Rank's "decided"), down = it prefers the short, anything else unclear. Unclear never counts as a pass.
-// - The long leg and the short leg are each the weighted average of their names' daily price returns (as
-//   lib/bookCorr's legReturns, on this axis), compounded; their ratio is judged the same way.
+// - The long leg and the short leg are the Book's two baskets (docs/book-baskets-plan.md B2): each leg's own index, as
+//   the basket index builds it under the Book's weighting choice (the candles Charts draws for "Book: longs" and
+//   "Book: shorts"); their ratio is judged the same way.
 // - The shape readings (R² of the ratio's trend, distance below its high) are the engine's reg_r2 and drawdown,
 //   through the door.
 //
@@ -179,46 +180,18 @@ export function scoreTile(payload: ChunkPayload): ChunkResult {
 
 // ── Legs ─────────────────────────────────────────────────────────────────────────────────────────────────────────
 
-export interface LegMember { label: string; weight: number }
+/** A leg's index as the basket index gives it (lib/bookLegs fetchLegIndex): days since 1970-01-01, ascending, and
+ *  closes. */
+export interface LegIndexInput {
+  days: ArrayLike<number>;
+  closes: ArrayLike<number>;
+}
 
-/**
- * One side of the book as a log index on the panel's axis: each bar, the weighted average of its names' simple price
- * returns, each from the name's own previous bar, compounded. A bar where names holding less than `minCover` of the
- * side's weight have a return (a holiday in their market) is NaN and the index carries over it. The index starts at 0
- * on the first bar where names holding `minCover` of the weight have a price.
- */
-export function legLogIndex(panel: RatioPanel, members: LegMember[], minCover = 0.5): Float64Array {
-  const rows: { x: Float64Array; w: number }[] = [];
-  for (const m of members) {
-    const i = panel.labels.indexOf(m.label);
-    if (i >= 0 && m.weight > 0) rows.push({ x: panel.series[i], w: m.weight });
-  }
-  const T = panel.dates.length;
-  const out = new Float64Array(T).fill(NaN);
-  if (!rows.length) return out;
-  const total = rows.reduce((a, r) => a + r.w, 0);
-  const prev = new Float64Array(rows.length).fill(NaN);
-  let level = NaN;
-  for (let t = 0; t < T; t++) {
-    let present = 0, sw = 0, sr = 0;
-    for (let k = 0; k < rows.length; k++) {
-      const v = rows[k].x[t];
-      if (v !== v) continue;
-      present += rows[k].w;
-      const p = prev[k];
-      if (p === p) { sw += rows[k].w; sr += rows[k].w * Math.expm1(v - p); }
-      prev[k] = v;
-    }
-    if (level !== level) {
-      if (present >= minCover * total) { level = 0; out[t] = 0; }
-      continue;
-    }
-    if (sw > 0 && sw >= minCover * total) {
-      level += Math.log1p(sr / sw);
-      out[t] = level;
-    }
-  }
-  return out;
+/** The long leg and the short leg on one axis (the days either has), as log closes, cut at the as-of day: series 0 is
+ *  the long leg, 1 the short. The index carries a name's last close over a day its market is shut (it counts as 0%),
+ *  so a leg has a close on every day of the workbook's axis from its start. */
+export function legPanel(long: LegIndexInput, short: LegIndexInput, endDay?: number): RatioPanel {
+  return ratioPanel([{ label: "long", ...long }, { label: "short", ...short }], endDay);
 }
 
 /** The long leg ÷ the short leg as one Pair Rank pair (series 0 over series 1). */

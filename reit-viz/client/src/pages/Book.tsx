@@ -42,6 +42,9 @@ import { BOOK_AUTO_MAX as AUTO_MAX, bookCandidates, bookCorrRun, bookEarliestAt,
 import { BookMatrixPanel } from "@/components/book/BookMatrix";
 import { BookFind } from "@/components/book/BookFind";
 import { BookBaskets } from "@/components/book/BookBaskets";
+import { useBookBasketChoice } from "@/lib/bookBaskets";
+import { bookLegSpecs, useLegIndexes } from "@/lib/bookLegs";
+import { BOOK_BASKET_SCHEME_LABELS } from "@shared/bookBaskets";
 import type { RatioLegInput } from "@/lib/bookRatios";
 import { onDataCleared } from "@/lib/dataCaches";
 import { READING_LABEL, readingOf } from "@/lib/dailyRank";
@@ -222,6 +225,13 @@ export default function Book() {
   const readOnly = viewing.kind !== "live";
   const vLongs = view.longs as Position[];
   const vShorts = view.shorts as Position[];
+  // The two legs as baskets, for the positions on screen under the Book's weighting choice (docs/book-baskets-plan.md
+  // B2): the Matrix's leg chart and averages and each position's "vs the other leg" read them. On the live Book they
+  // are Charts' "Book: longs" and "Book: shorts".
+  const basketChoice = useBookBasketChoice();
+  const legSpecs = useMemo(() => bookLegSpecs(vLongs, vShorts, basketChoice), [vLongs, vShorts, basketChoice]);
+  const legIndex = useLegIndexes(legSpecs);
+  const legScheme = BOOK_BASKET_SCHEME_LABELS[basketChoice.weighting].toLowerCase();
   const asOf = view.asOf;
   const asOfDay = asOf ? isoToDay(asOf) : NaN;
   // A snapshot that's been deleted falls back to the live book.
@@ -354,7 +364,8 @@ export default function Book() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [vLongs, vShorts, result, asOf, asOfDay]);
 
-  // Each position against the other leg since it was added (plan §4's live record): to the as-of date in a past view.
+  // Each position against the other leg since it was added (plan §4's live record), to the as-of date in a past view:
+  // the other leg is its basket (docs/book-baskets-plan.md B2), read from its close on the position's entry day.
   const vsLeg = useMemo(() => {
     const m = new Map<string, VsLeg>();
     const end = asOf ? asOfDay : undefined;
@@ -362,19 +373,24 @@ export default function Book() {
       const c = cacheRef.current.get(t);
       return c ? cutSeries({ days: c.days, values: c.closes }, end) : null;
     };
-    const sides: [Position[], Position[]][] = [[vLongs, vShorts], [vShorts, vLongs]];
-    for (const [list, other] of sides) {
-      const others = other.map((p) => seriesOf(p.t)).filter((x): x is NonNullable<typeof x> => !!x);
+    const legOf = (s: Side) => {
+      const x = legIndex[s];
+      return x ? cutSeries({ days: x.days, values: x.closes }, end) : null;
+    };
+    const sides: [Position[], Side][] = [[vLongs, "short"], [vShorts, "long"]];
+    for (const [list, otherSide] of sides) {
+      const other = legOf(otherSide);
+      if (!other) continue;
       for (const p of list) {
         const self = seriesOf(p.t);
-        const r = self && others.length ? vsOtherLegSince(self, others, isoToDay(p.at)) : null;
+        const r = self ? vsOtherLegSince(self, [other], isoToDay(p.at)) : null;
         if (r) m.set(p.t, r);
       }
     }
     return m;
     // result: the cache fills during a run, which ends by setting a result.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [vLongs, vShorts, result, asOf, asOfDay]);
+  }, [vLongs, vShorts, result, asOf, asOfDay, legIndex.long, legIndex.short]);
 
   // The Matrix's ratio charts: each book name's price closes, as loaded.
   const ratioLegs = useMemo<RatioLegInput[]>(() => {
@@ -673,6 +689,7 @@ export default function Book() {
               nameOf={nameOf}
               perf={perf}
               vsLeg={vsLeg}
+              legScheme={legScheme}
               topK={topK}
               neighborsOf={neighborsOf}
               bestOtherSide={bestOtherSide}
@@ -729,7 +746,7 @@ export default function Book() {
           )}
           {tab === "pairs" && <BookPairsPanel pairs={bookPairs} hasResult={!!result} freq={result?.freq ?? freq} />}
           {tab === "matrix" && <BookMatrixPanel result={result} longs={vLongs} shorts={vShorts} nameOf={nameOf} freq={freq} hasResult={!!result}
-            ratioLegs={ratioLegs} asOf={asOf} endDay={asOf ? asOfDay : undefined} dailyList={daily} />}
+            ratioLegs={ratioLegs} legSpecs={legSpecs} legIndex={legIndex} asOf={asOf} endDay={asOf ? asOfDay : undefined} dailyList={daily} />}
           {tab === "top" && <TopPairsPanel result={result} nameOf={nameOf} sideOf={sideOf} />}
           {tab === "find" && (
             <BookFind
@@ -997,14 +1014,15 @@ function NeighborChip({ focus, nb, side, sideOf, nameOf, freq, testId, readOnly,
 
 // ── Longs / Shorts table ────────────────────────────────────────────────────
 
-/** A position against the other leg since added: + = on your side (a long ahead of the shorts, a short behind the longs). */
-function VsLegCell({ vs, side, t }: { vs: VsLeg | undefined; side: Side; t: string }) {
+/** A position against the other leg since added: + = on your side (a long ahead of the shorts, a short behind the longs).
+ *  The other leg is its basket (Book: shorts / Book: longs) under the Book's weighting. */
+function VsLegCell({ vs, side, t, scheme }: { vs: VsLeg | undefined; side: Side; t: string; scheme: string }) {
   const sign = side === "long" ? 1 : -1;
   const gap = vs ? sign * (vs.ret - vs.legRet) : NaN;
   const other = side === "long" ? "shorts" : "longs";
   return (
     <td className={`px-1 py-1 text-right font-mono ${pnlClass(gap)}`} data-testid={`book-vsleg-${side}-${t}`} data-gap={Number.isFinite(gap) ? gap : ""}
-      title={vs ? `From the ${dayToIso(vs.entryDay)} close to the ${dayToIso(vs.lastDay)} close: ${t} ${fmtPct(vs.ret)}, your ${other} ${fmtPct(vs.legRet)} on average (${vs.names} name${vs.names === 1 ? "" : "s"}, each counted once). The ${side === "long" ? `${t} ÷ ${other}` : `${other} ÷ ${t}`} ratio's move, roughly.` : `No ${other} priced over the same days`}>
+      title={vs ? `From the ${dayToIso(vs.entryDay)} close to the ${dayToIso(vs.lastDay)} close: ${t} ${fmtPct(vs.ret)}, your ${other} as one basket (Book: ${other}, ${scheme}) ${fmtPct(vs.legRet)}. The ${side === "long" ? `${t} ÷ ${other}` : `${other} ÷ ${t}`} ratio's move.` : `No ${other} priced over the same days`}>
       {vs ? fmtPct(gap) : "—"}
     </td>
   );
@@ -1021,6 +1039,8 @@ function SideCard(props: {
   perf: Map<string, Perf>;
   /** Each position against the other leg since added. */
   vsLeg: Map<string, VsLeg>;
+  /** The legs' weighting in words, for the column's hover. */
+  legScheme: string;
   topK: number;
   neighborsOf: (sym: string, k: number) => Neighbor[];
   bestOtherSide: (side: Side, sym: string) => { label: string; rho: number; n: number } | null;
@@ -1225,7 +1245,7 @@ function SideCard(props: {
                       data-testid={`book-pnl2-${side}-${pos.t}`}>
                       {pf ? fmtPct(sign * pf.ret2, asOf ? 1 : 2) : "—"}
                     </td>
-                    <VsLegCell vs={props.vsLeg.get(pos.t)} side={side} t={pos.t} />
+                    <VsLegCell vs={props.vsLeg.get(pos.t)} side={side} t={pos.t} scheme={props.legScheme} />
                     {daily && <td className="px-1.5 py-1 text-right whitespace-nowrap" data-testid={`book-daily-${side}-${pos.t}`}><DailyCell list={daily} t={pos.t} side={side} /></td>}
                     <td className="px-1.5 py-1">
                       <div className="flex flex-wrap gap-1" data-testid={`book-top-${side}-${pos.t}`}>

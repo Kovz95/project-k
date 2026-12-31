@@ -2,14 +2,14 @@
 // button for each leg and for longs ÷ shorts, and each name's weight now. The baskets themselves are lib/bookBaskets
 // (listed first among the derived baskets), so Charts draws them as it draws any basket.
 
-import { useEffect, useMemo, useState } from "react";
+import { useMemo } from "react";
 import { LineChart } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { Hinted } from "@/components/Hinted";
 import { sendConfigToCharts } from "@/lib/chartIndicatorHandoff";
 import { useBook } from "@/lib/bookStore";
 import { bookLegs, setBookBasketChoice, useBookBasketChoice, type BookLeg } from "@/lib/bookBaskets";
-import { fetchBasketWeights } from "@/lib/basketWeights";
+import { useLegWeights } from "@/lib/bookLegs";
 import { WEIGHTING_FORMULA } from "@/lib/basketSchemes";
 import {
   BOOK_BASKET_DEFAULT_REBALANCE,
@@ -39,35 +39,6 @@ export function openBookBasket(id: string, shortId: string | null, label: string
   sendConfigToCharts({ ticker, label, source: SOURCE, indicators: [] }, { keepSignals: true });
 }
 
-interface LegWeights { weights: Record<string, number>; sources: Record<string, string>; unpriced: string[]; loading: boolean }
-
-/** Each name's weight now, as the index holds it (the server's weight schedule), shown at once from the rule where
- *  the rule alone gives them (your sizes, equal). */
-function useLegWeights(leg: BookLeg, choice: BookBasketChoice): LegWeights {
-  const spec = leg.spec;
-  const local = useMemo((): Record<string, number> | null => {
-    if (choice.weighting === "sizes") return spec.sizes.weights;
-    if (choice.weighting === "equal") return Object.fromEntries(spec.tickers.map((t) => [t, 1 / spec.tickers.length]));
-    return null;
-  }, [spec, choice.weighting]);
-  const key = JSON.stringify([spec.tickers, spec.weighting, spec.customWeights, spec.rebalance, spec.volLookback]);
-  const [got, setGot] = useState<{ key: string; w: LegWeights } | null>(null);
-  useEffect(() => {
-    if (!spec.tickers.length) return;
-    let alive = true;
-    void fetchBasketWeights({ tickers: spec.tickers, weighting: spec.weighting, customWeights: spec.customWeights, volLookback: spec.volLookback, rebalance: spec.rebalance })
-      .then((r) => {
-        if (!alive || !r) return;
-        const cov = (r as unknown as { coverage?: { unpriced?: string[] } }).coverage;
-        setGot({ key, w: { weights: r.latest?.weights ?? {}, sources: r.sources ?? {}, unpriced: cov?.unpriced ?? [], loading: false } });
-      });
-    return () => { alive = false; };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [key]);
-  if (got && got.key === key) return got.w;
-  return { weights: local ?? {}, sources: {}, unpriced: [], loading: true };
-}
-
 const pct = (w: number) => `${(w * 100).toFixed(w >= 0.1 ? 1 : 2)}%`;
 const SOURCE_NOTE: Record<string, string> = {
   snapshot: "today's market cap on every day (no cap history)",
@@ -76,7 +47,7 @@ const SOURCE_NOTE: Record<string, string> = {
 };
 
 function LegLine({ leg, choice, tone }: { leg: BookLeg; choice: BookBasketChoice; tone: string }) {
-  const w = useLegWeights(leg, choice);
+  const w = useLegWeights(leg.spec, choice.weighting);
   const rows = Object.entries(w.weights).sort((a, b) => b[1] - a[1]);
   const shown = rows.slice(0, 8);
   const notes = rows.map(([t]) => (SOURCE_NOTE[w.sources[t]] ? `${t}: ${SOURCE_NOTE[w.sources[t]]}` : "")).filter(Boolean);
@@ -86,7 +57,7 @@ function LegLine({ leg, choice, tone }: { leg: BookLeg; choice: BookBasketChoice
       <span className={`font-semibold ${tone}`}>{leg.name}</span>
       <span className="text-muted-foreground" data-testid={`book-baskets-rule-${leg.side}`}>{bookLegRuleText(leg.spec, choice)}:</span>
       {!leg.spec.tickers.length ? <span className="text-muted-foreground">add a {leg.side} to chart it</span> : !rows.length ? (
-        <span className="text-muted-foreground">{w.loading ? "reading the weights…" : "no weights: no member has prices"}</span>
+        <span className="text-muted-foreground">{!w.loaded && !w.failed ? "reading the weights…" : w.failed ? "the weights couldn't be read" : "no weights: no member has prices"}</span>
       ) : (
         <span className="tabular-nums" title={all}>
           {shown.map(([t, v], k) => (

@@ -1,14 +1,16 @@
 // The Long/Short Book's Matrix in numbers (components/book/BookMatrix.tsx, docs/book-corr-matrix-plan.md): each long
-// against each short, each row's and column's average to the other side (equal or by size), "Most hedged first", the
-// long-vs-short overall and the long leg against the short leg; and the page's own pairs list and Hedged tile
-// (pages/Book.tsx). Moved here as they stood so the connector's run (server/alerts/pageRuns.ts, research-book-matrix)
+// against each short, each row's and column's average to the other side, "Most hedged first", the long-vs-short overall
+// and the long leg against the short leg; and the page's own pairs list and Hedged tile (pages/Book.tsx). The averages
+// and the legs weigh each name by its weight today in its leg's basket, under the Book's weighting choice
+// (docs/book-baskets-plan.md B2, lib/bookLegs useMatrixWeights). Moved here as they stood so the connector's run (server/alerts/pageRuns.ts, research-book-matrix)
 // reads the Book with the page's code. Everything comes from the result the page computed (lib/bookCorr).
 import { focusPairRho, legReturns, legStats, type BookCorrResult } from "@/lib/bookCorr";
 import type { BookPosition, BookSide } from "@/lib/bookStore";
 
 type Side = BookSide;
 export type MatrixOrder = "book" | "hedged";
-export type MatrixWeighting = "equal" | "size";
+/** Each name's share of its leg today (lib/bookLegs), per leg. */
+export interface MatrixWeights { long: Record<string, number>; short: Record<string, number> }
 
 /** Plain words for a pair's ρ: cover for long vs short, overlap for the same side. */
 export function pairWords(rho: number, hedge: boolean): string {
@@ -24,16 +26,16 @@ export function pairWords(rho: number, hedge: boolean): string {
   return "different bets";
 }
 
-/** The Matrix's numbers for a result and the book's sides, weighted and ordered as the panel's view says (by size
- *  only when every position has a size). */
-export function bookMatrixOf(result: BookCorrResult | null, longs: BookPosition[], shorts: BookPosition[], weighting: MatrixWeighting, order: MatrixOrder) {
+/** The Matrix's numbers for a result and the book's sides, weighted and ordered as the panel's view says: each name by
+ *  its share of its leg (`weights`; a name the leg's weights don't hold counts 0), or every name the same when the
+ *  weights are null (still being read, or unreadable). */
+export function bookMatrixOf(result: BookCorrResult | null, longs: BookPosition[], shorts: BookPosition[], weights: MatrixWeights | null, order: MatrixOrder) {
   const all = [...longs, ...shorts];
-  const allSized = all.length > 0 && all.every((p) => p.w != null && p.w > 0);
-  const bySize = allSized && weighting === "size";
   const weightOf = (() => {
     const m = new Map<string, number>();
-    for (const p of all) m.set(p.t, bySize ? Math.abs(p.w as number) : 1);
-    return (t: string) => m.get(t) ?? 1;
+    for (const p of shorts) m.set(p.t, weights ? weights.short[p.t] ?? 0 : 1);
+    for (const p of longs) m.set(p.t, weights ? weights.long[p.t] ?? 0 : 1);
+    return (t: string) => m.get(t) ?? (weights ? 0 : 1);
   })();
   const have = new Set(result?.focusLabels ?? []);
   const side = (() => {
@@ -67,7 +69,7 @@ export function bookMatrixOf(result: BookCorrResult | null, longs: BookPosition[
     });
   const rowsL = sortBy(L, S), colsS = sortBy(S, L);
 
-  // Overall long-vs-short average: each pair counts by the two sizes multiplied
+  // Overall long-vs-short average: each pair counts by the two weights multiplied
   // (equal weights → the plain mean, the same number as the Hedged tile).
   const overall = (() => {
     let s = 0, w = 0;
@@ -88,7 +90,7 @@ export function bookMatrixOf(result: BookCorrResult | null, longs: BookPosition[
     return legStats(result.axisDays, ll, sl, result.freq === "weekly" ? 13 : 63);
   })();
 
-  return { all, allSized, bySize, weightOf, have, side, rho, avgOf, L, S, rowsL, colsS, overall, legs };
+  return { all, weighted: weights !== null, weightOf, have, side, rho, avgOf, L, S, rowsL, colsS, overall, legs };
 }
 export type BookMatrix = ReturnType<typeof bookMatrixOf>;
 

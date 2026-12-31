@@ -142,6 +142,14 @@ export function bookLegSpec(positions: BookLegPosition[], choice: BookBasketChoi
   }
 }
 
+/** Each name's weight today where the rule alone gives it: your sizes (§3) and equal. Market cap and inverse
+ *  volatility come from the index's weight schedule (POST /api/basket/weights), so they are null here. */
+export function bookLegLocalWeights(spec: { tickers: string[]; sizes: BookLegWeights }, scheme: BookBasketScheme): Record<string, number> | null {
+  if (scheme === "sizes") return { ...spec.sizes.weights };
+  if (scheme === "equal") return Object.fromEntries(spec.tickers.map((t) => [t, 1 / spec.tickers.length]));
+  return null;
+}
+
 /** One line on how a leg is weighted, for the Book and the chart's notes. */
 export function bookLegRuleText(spec: { sizes: BookLegWeights }, choice: BookBasketChoice): string {
   if (spec.sizes.rule === "empty") return "no names";

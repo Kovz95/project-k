@@ -1586,7 +1586,9 @@ With `viz:write`:
   - its saved scope as the pool: the kernel's dates are every series' days, so the pool moves the window;
   - each long against each short with `pairWords`' reading, each row's and column's average and each long's best short
     (`shape` all: every name against every other, with its average to the other side and to its own);
-  - the averages by size where every position has one (`weighting`), in book order or most hedged first (`order`);
+  - the averages with each name weighted by its weight today in its leg's basket, under the Book's own weighting choice
+    or the one asked (`weighting`: sizes, equal, market_cap, inverse_vol; docs/book-baskets-plan.md B2), with each
+    leg's rule in words and the weights (`weighting_rule`, `weights_now`), in book order or most hedged first (`order`);
   - the overall long-vs-short ρ, the Hedged tile, and the long leg against the short leg: ρ, the longs' beta on the
     shorts, the rolling ρ now, lowest and highest (`every` adds its line).
   - The page's run moved as it stood into `client/src/lib/bookRun.ts`, the Matrix's block into `lib/bookMatrix.ts`, the

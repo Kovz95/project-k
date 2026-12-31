@@ -1,7 +1,7 @@
 # Long/Short Book: each leg as a basket, charted like one stock (plan)
 
-_Drafted 2026-12-30; the choice of weighting scheme (§3a) added the same day. Status: **B1 and B1b built** (§11, as
-built, which differs from §2 and §7 on the ids); B2–B6 open. Steps in §8, decisions D1–D9 in §9 (D2–D5 and D8 taken
+_Drafted 2026-12-30; the choice of weighting scheme (§3a) added the same day. Status: **B1, B1b and B2 built** (§11
+and §12, as built; §11 differs from §2 and §7 on the ids); B3–B6 open. Steps in §8, decisions D1–D9 in §9 (D2–D5 and D8 taken
 as recommended)._
 
 ## 0. Ask (user's words)
@@ -318,3 +318,56 @@ cap as of each day, and the browser's two baskets from a Book.
 **Checked locally** (scratch server on synthetic prices, headless Chrome, 22 checks): the weights for each scheme,
 the choice saved as a server pref, a size change moving the weights, the derived list, Chart longs and Chart longs ÷
 shorts asking each basket's candles and drawing, and a fresh browser opening Charts straight on the long basket.
+
+## 12. As built (B2)
+
+Built 2026-12-30. The Book reads one long leg and one short leg, Charts' "Book: longs" and "Book: shorts", under the
+one weighting choice (the strip's, saved as `reit-viz:book-baskets`).
+
+**The leg chart** (the Matrix's Charts view, both shapes): the long basket's index ÷ the short basket's, from the
+candles Charts draws (`POST /api/basket/ohlc`), judged as Pair Rank judges any one pair. Its title names the
+weighting ("Long leg ÷ short leg (your sizes)"), and its **Open in Charts** opens `Book: longs ÷ Book: shorts` on
+Charts. `legLogIndex` and its per-name weights are gone (`lib/bookRatios.ts` `legPanel`, `lib/bookRatiosRun.ts`
+`runLegRatio`); the grid and the whole book no longer compute a leg. On a snapshot or a past date the chart is that
+Book's names under today's choice, cut at the date, and Open in Charts says it opens the Book as it is now (D4).
+
+**The Matrix's weights:** the Equal / By size switch is a picker of the same four schemes ("Weights: …"); picking there
+changes the strip, the leg chart and Charts' baskets too, and picking on the strip changes the Matrix. Each name
+counts by its weight today in its leg's basket (`lib/bookMatrix.ts` takes `{ long, short }` weights): the rule's own
+for your sizes and equal (`bookLegLocalWeights`), the index's weights today for market cap and inverse volatility
+(`POST /api/basket/weights`' `latest`). Until those load the averages are equal and say so; if they can't be read,
+equal with the reason. A pair counts by the two weights multiplied, as by size did.
+
+**Also on the baskets** (not in §8's wording, the same rule): each position's "vs shorts" / "vs longs" is the
+position's price return since it was added against the other leg's basket over the same days, in place of the other
+names' plain average (each counted once, held from entry). The two differ by the basket's daily reweighting and its
+weights.
+
+**The connector:** `run_page book_matrix` weighs as the page does: the Book's choice read each run, or `weighting`
+(sizes, equal, market_cap, inverse_vol; the old `size` is refused). It answers the scheme in words, each leg's rule
+(`weighting_rule`) and today's weights (`weights_now`), and refuses rather than guesses when the index can't give a
+scheme's weights.
+
+**What moved, and why:**
+- **Holidays.** On a day one name's market is shut its basket holds that name's last close (0% for it); the old leg
+  left the name out of the day. Only a Book with names listed outside the US sees it.
+- **Sizes.** A blank size now takes its side's average (§3), where the Matrix's by size needed every position sized and
+  otherwise fell back to equal.
+- Where every name is US-listed and no position or every position has a size, the leg and the averages are as before.
+
+**Where it lives:** `client/src/lib/bookLegs.ts` (both legs' specs for the positions on screen, the index per spec,
+cached until the data changes, and the weights per scheme; shared by the strip, the Matrix and the leg chart),
+`components/book/BookRatioGrid.tsx` and `ratioParts.tsx` (`LegCard`, `LegCardNote`), `components/book/BookMatrix.tsx`,
+`pages/Book.tsx` (the legs and vs-leg), `server/alerts/pageRuns.ts` (`bookMatrix`), `server/mcp/pageTools.ts`.
+
+**Tests:** `scripts/book-ratios.test.ts` holds the leg chart to the index on made-up bars (the chart is the long
+index ÷ the short index rebased, its call is that pair's cell call, daily + weekly, the as-of cut, HARSI drawn but not
+judged) and the index's holiday and blank-size rules. `scripts/page-runs.test.ts` (`research-book-matrix`) holds the
+connector's run to `bookMatrixOf` under each scheme, your sizes on a fully sized Book to the old by size, a blank size
+to its side's average, market cap from the index's weights, and the refusal when they can't be read; `mcp.test.ts`
+the tool's settings.
+
+**Checked locally** (scratch server on synthetic prices, headless Chrome, 18 checks): the leg card from both baskets
+under your sizes, its year equal to the index ratio's, one choice between the Matrix and the strip (saved), equal and
+inverse volatility moving the overall and the leg, the vs-leg column equal to the baskets' returns since entry for a
+long and a short, and Open in Charts opening the pair of baskets.

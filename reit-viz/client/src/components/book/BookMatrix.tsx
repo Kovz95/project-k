@@ -5,7 +5,9 @@
 // grid: the long leg vs the short leg (ρ, β and a rolling ρ line).
 //
 // Everything comes from the result the page already computed (lib/bookCorr:
-// focusRho / focusN for the cells, focusReturns for the legs): no extra loading.
+// focusRho / focusN for the cells, focusReturns for the legs). The averages and the
+// legs weigh each name by its weight today in its leg's basket, under the Book's
+// weighting choice (docs/book-baskets-plan.md B2): the picker here is that choice.
 //
 // The Charts view (docs/long-short-candidates-plan.md §3.1, components/book/BookRatioGrid)
 // puts each long ÷ short ratio chart in the cell instead, judged up or down.
@@ -23,12 +25,14 @@ import type { BookFreq, BookPosition, BookSide } from "@/lib/bookStore";
 import { DEFAULT_PASS, DEFAULT_RATIO_JUDGE, type RatioLegInput } from "@/lib/bookRatios";
 import { BookRatioGrid, type RatioView } from "@/components/book/BookRatioGrid";
 import type { PlaceList } from "@/lib/dailyPlaces";
+import { setBookBasketChoice, useBookBasketChoice } from "@/lib/bookBaskets";
+import { useMatrixWeights, type BookLegSpecs, type LegIndexes } from "@/lib/bookLegs";
+import { BOOK_BASKET_DEFAULT_REBALANCE, BOOK_BASKET_SCHEMES, BOOK_BASKET_SCHEME_LABELS, type BookBasketScheme } from "@shared/bookBaskets";
 
 type Shape = "ls" | "all";
 type Order = "book" | "hedged";
-type Weighting = "equal" | "size";
 type Metric = "corr" | "charts";
-interface MatrixView extends RatioView { metric: Metric; shape: Shape; order: Order; weighting: Weighting }
+interface MatrixView extends RatioView { metric: Metric; shape: Shape; order: Order }
 const VIEW_DEFAULT: MatrixView = { metric: "charts", ...MATRIX_CORR_DEFAULTS, judge: DEFAULT_RATIO_JUDGE, tf: "daily", pass: DEFAULT_PASS, ratioOrder: "book", wholeOrder: "rank", wholeRows: "all" };
 
 const MONTHS = ["Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec"];
@@ -72,7 +76,7 @@ function Seg<K extends string>({ value, options, onChange, testId, hint }: {
   );
 }
 
-export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult, ratioLegs, asOf, endDay, dailyList }: {
+export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult, ratioLegs, legSpecs, legIndex, asOf, endDay, dailyList }: {
   result: BookCorrResult | null;
   longs: BookPosition[];
   shorts: BookPosition[];
@@ -81,6 +85,9 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
   hasResult: boolean;
   /** Each book name's price closes, for the Charts view. */
   ratioLegs: RatioLegInput[];
+  /** The two legs as baskets for these positions under the Book's weighting choice (lib/bookLegs), and their indexes. */
+  legSpecs: BookLegSpecs;
+  legIndex: LegIndexes;
   /** The as-of date on screen ("" = live), and its epoch day. */
   asOf: string;
   endDay?: number;
@@ -92,9 +99,13 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
   const set = (patch: Partial<MatrixView>) => setView({ ...v, ...patch });
   const ct = useChartTheme();
 
+  // The weights: each name's share of its leg's basket today, under the Book's choice (lib/bookLegs).
+  const choice = useBookBasketChoice();
+  const mw = useMatrixWeights(legSpecs, choice.weighting);
   // The numbers: lib/bookMatrix (the connector's run reads them with the same code).
-  const m = useMemo(() => bookMatrixOf(result, longs, shorts, v.weighting, v.order), [result, longs, shorts, v.weighting, v.order]);
-  const { all, allSized, bySize, weightOf, have, side, rho, avgOf, L, S, rowsL, colsS, overall, legs } = m;
+  const m = useMemo(() => bookMatrixOf(result, longs, shorts, mw.weights, v.order), [result, longs, shorts, mw.weights, v.order]);
+  const { all, weighted, have, side, rho, avgOf, L, S, rowsL, colsS, overall, legs } = m;
+  const scheme = BOOK_BASKET_SCHEME_LABELS[choice.weighting].toLowerCase();
   const rollData = useMemo(
     () => (legs ? legs.rolling.map((p) => ({ date: dayToIso(p.day), rho: Number.isFinite(p.rho) ? p.rho : null })) : []),
     [legs],
@@ -144,7 +155,7 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
     );
   };
 
-  const wLabel = bySize ? " (by size)" : "";
+  const wLabel = weighted ? ` (${scheme})` : mw.failed ? " (equal: the weights couldn't be read)" : " (equal until the weights load)";
   const noSides = !longs.length || !shorts.length;
   const charts = v.metric === "charts";
 
@@ -167,11 +178,19 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
             options={[{ k: "ls", label: "Longs × shorts" }, { k: "all", label: "Whole book" }]} />
           {!charts && <Seg value={v.order} onChange={(k) => set({ order: k })} testId="book-matrix-order" hint="book-matrix-order"
             options={[{ k: "book", label: "Book order" }, { k: "hedged", label: "Most hedged first" }]} />}
-          <Seg value={bySize ? "size" : "equal"} onChange={(k) => set({ weighting: k })} testId="book-matrix-weights" hint="book-matrix-weights"
-            options={[
-              { k: "equal", label: "Equal" },
-              { k: "size", label: "By size", disabled: !allSized, title: allSized ? undefined : "Give every position a size to weight by size" },
-            ]} />
+          <Hinted id="book-matrix-weights"><select
+            value={choice.weighting}
+            onChange={(e) => {
+              const weighting = e.target.value as BookBasketScheme;
+              setBookBasketChoice({ weighting, rebalance: BOOK_BASKET_DEFAULT_REBALANCE[weighting] });
+            }}
+            className="h-6 rounded border border-border/50 bg-background px-1.5 text-[10px]"
+            data-testid="book-matrix-weights"
+            data-ready={weighted ? "1" : "0"}
+            aria-label="How the averages and the legs weigh each name"
+          >
+            {BOOK_BASKET_SCHEMES.map((k) => <option key={k} value={k}>Weights: {BOOK_BASKET_SCHEME_LABELS[k]}</option>)}
+          </select></Hinted>
         </div>
       </div>
 
@@ -179,7 +198,7 @@ export function BookMatrixPanel({ result, longs, shorts, nameOf, freq, hasResult
         !hasResult ? (
           <div className="px-3 py-6 text-[11px] text-muted-foreground text-center">…</div>
         ) : (
-          <BookRatioGrid shape={v.shape} dailyList={dailyList} legs={ratioLegs} longs={longs} shorts={shorts} weightOf={weightOf} wLabel={wLabel} endDay={endDay} asOf={asOf} nameOf={nameOf}
+          <BookRatioGrid shape={v.shape} dailyList={dailyList} legs={ratioLegs} longs={longs} shorts={shorts} legIndex={legIndex} scheme={scheme} endDay={endDay} asOf={asOf} nameOf={nameOf}
             view={v} set={(patch) => set(patch)} />
         )
       ) : !hasResult || !result ? (
